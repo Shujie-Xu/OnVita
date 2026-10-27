@@ -4,7 +4,45 @@
 
 目标是让现有 ONS 游戏包在 PSV 上获得顺畅的阅读、及时的输入响应，以及简洁的游戏管理界面。
 
-项目处于立项阶段。目前交付项目方向、开发原则和实机验证路线；可运行引擎、VPK 和兼容性测试结果尚待开发。
+当前提供**基线构建**：以 ONScripter-jh-PSVita（yuri 分支 v0.5.1.3，提交 `01955d7`）为基础，修正编译优化，适配当前 VitaSDK。引擎逻辑、启动器和游戏目录与上游一致，用于在实机上确认编译优化的实际收益。兼容性测试结果尚未产出。
+
+## 基线构建
+
+上游官方 VPK 的引擎 C++ 代码未开启编译优化。VitaSDK 工具链默认 `CMAKE_CXX_FLAGS` 为空，上游只给 C 代码加了 `-O3`，也未指定构建类型，而引擎几乎全部是 C++。
+
+验证方式（桌面静态分析，非实机测量）：同一份源码分别以 `-O0`、`-O2` 编译。`-O0` 版本中，SIMD 包装函数作为 28 段独立函数体保留；`-O2` 版本中全部被内联，这类函数一个都不剩。在官方 v0.5.1.3 的 `onsjh.bin` 里，能逐字节找到其中 7 段 24–40 字节的 `-O0` 函数体，`-O2` 版本中一段也没有。也就是说，官方构建每混合一个像素，都要经过 `alphaBlendPixelCore32` 等函数调用，以及 NEON 寄存器的栈读写。
+
+本项目默认使用 `RelWithDebInfo`（`-O2 -g`），保留符号，便于解析实机崩溃地址。其余改动：
+
+- 适配 GCC 15 和新版 vita-headers：补全头文件，删除空的电源回调判断。
+- SDL2 系列库与 freetype 的静态链接顺序改由 pkg-config 提供；新版 SDL2_mixer、SDL2_image 依赖 opus、xmp、webpdemux。
+- 启动器字体换成 Noto Sans SC 子集，覆盖 GB2312、JIS X 0208 和启动器自身文字。上游附带的是苹方，不可再分发。游戏内文字仍使用游戏目录下的 `default.ttf`，与上游一致。
+- 应用名 OnVita，TITLEID `ONVT00001`，可与官方 Vita Ons（`VITAONSJH`）同时安装。两者共用 `ux0:onsemu/` 游戏目录和 `ux0:data/onsemu/ONSConfig.ini`。
+
+### 编译
+
+需要 VitaSDK 及以下 vdpm 包：
+
+```sh
+vdpm install sdl2 sdl2_image sdl2_mixer sdl2_ttf libvita2d libvita2d_ext luajit \
+  libwebp flac mpg123 libvorbis libogg libmikmod libmodplug freetype bzip2 \
+  libpng libjpeg-turbo taihen zlib
+
+cmake -S . -B build
+make -C build -j vpk          # 生成 build/OnVita.vpk
+```
+
+需要上游的未优化构建作对照时，用 `-DCMAKE_BUILD_TYPE=None` 配置。
+
+### 实机对比
+
+在同一台 PSV、同一个游戏、同一个存档上，分别用 Vita Ons 和 OnVita 打开，比较：
+
+1. 静止画面下的出字速度，以及出字过程中按键的响应；
+2. 打开菜单、移动选项的延迟；
+3. 立绘切换和全屏转场是否仍然卡顿。
+
+官方 VPK 使用 2023 年的依赖库，本构建使用 VitaSDK 2026.08 的依赖库。若需单独确认编译优化的作用，可再对比本仓库的 `None` 构建。
 
 ## 方向
 
@@ -48,11 +86,11 @@
 
 ## 实现顺序
 
-1. 打通无线部署、日志回收与可重复的实机测量。
-2. 建立正确优化的兼容引擎基线，确认《素晴日》等测试包的实际瓶颈。
+1. 建立正确优化的兼容引擎基线。已完成编译和静态验证，等待实机对比。
+2. 打通无线部署、日志回收与可重复的实机测量，确认《素晴日》等测试包的实际瓶颈。
 3. 按数据改造帧提交、文字与图片处理，再推进 GPU 绘图和资源缓存。
 
-每一步以可运行、可验证的结果收尾。当前阶段先完成立项，不预置空模块或占位实现。
+每一步以可运行、可验证的结果收尾，不预置空模块或占位实现。
 
 ## 参考项目
 
@@ -62,3 +100,7 @@
 - [Umineko Vita / ONScripter-RU](https://github.com/stoicpingu/umineko-vita)
 
 项目代码采用 **GPL-2.0-or-later**，见 [LICENSE](LICENSE)。后续引入的第三方代码保留各自的版权与许可说明。
+
+- 引擎（`src/onsjh`）源自 ONScripter（Ogapee）、ONScripter-Jh（jh10001）及其 PSV 移植（wetor、YuriSizuku），各文件头标明 GPL-2.0-or-later。
+- 启动器（`src/onsjh_vitagui`）沿用上游实现。wetor 的致谢列出了 VitaShell、vita-savemgr、vhbb 等项目；上游另附一份 CC BY-NC-SA 4.0 文本（`licenses/license.txt`），但未说明适用范围。启动器的来源未完全厘清，计划替换为本项目自己的实现。
+- 启动器字体是 Noto Sans SC 的子集，采用 SIL Open Font License 1.1，见 `licenses/NotoSansSC-OFL.txt`。

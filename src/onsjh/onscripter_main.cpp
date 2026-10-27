@@ -86,10 +86,6 @@ void optionVersion()
 #if defined(PSV)
 int VITA_SuspendCallback(int notifyId, int notifyCount, int powerInfo, void *common)
 {
-	if ((powerInfo >> 4) & SCE_POWER_CB_RESUMING) // FIXME: work but... meh ?
-	{
-
-	}
 	return 0;
 }
 
@@ -364,30 +360,6 @@ int main(int argc, char *argv[])
     {
         ons_main(sizeof(_argv)/sizeof(char*), _argv);
     }
-    
-}
-#endif
 
-#if defined(PSV) && defined(PSV_MODULE)
-extern "C"
-{
-    void _start() __attribute__ ((weak, alias("module_start")));
-    int module_start(SceSize args, void *argp) 
-    {
-        SDL_Log("onsjh module_start args=%d\n", args);
-        return SCE_KERNEL_START_SUCCESS;
-    }
-
-    int module_stop(SceSize args, void *argp) 
-    {
-        SDL_Log("onsjh module_stop\n");
-        return SCE_KERNEL_STOP_SUCCESS;
-    }
-
-    int module_exit()
-    {
-        SDL_Log("onsjh module_exit\n");
-        return SCE_KERNEL_STOP_SUCCESS;
-    }
 }
 #endif

@@ -1,19 +1,7 @@
-cmake_minimum_required(VERSION 2.8.12)
-
-if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
-  if(DEFINED ENV{VITASDK})
-    set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "toolchain file")
-  else()
-    message(FATAL_ERROR "Please define VITASDK to point to your SDK path!")
-  endif()
-endif()
-
 project(onsjh)
-include("${VITASDK}/share/vita.cmake" REQUIRED)
-message("in project " ${PROJECT_NAME})
 
-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -O3 -Wno-unused-variable -Wno-unused-but-set-variable -Wno-format-truncation -fno-lto")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -MMD -MT -MF -std=c++11 -fno-rtti -fno-exceptions -fno-optimize-sibling-calls")
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -Wno-unused-variable -Wno-unused-but-set-variable -Wno-format-truncation -fno-lto")
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++11 -fno-rtti -fno-exceptions -fno-optimize-sibling-calls")
 set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d PARENTAL_LEVEL=1")
 set(VITA_MAKE_FSELF_FLAGS "${VITA_MAKE_FSELF_FLAGS} -a 0x2808000000000001")
 
@@ -59,7 +47,6 @@ add_executable(${PROJECT_NAME}
   ScriptParser.cpp
   ScriptParser_command.cpp
   coding2utf16.cpp
-  # conv_shared.cpp
   gbk2utf16.cpp
   onscripter_main.cpp
   resize_image.cpp
@@ -70,11 +57,11 @@ add_executable(${PROJECT_NAME}
   builtin_dll/ONScripter_effect_cascade.cpp
 )
 
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(SDL2_LIBS REQUIRED SDL2_mixer SDL2_image SDL2_ttf)
+
 target_link_libraries(${PROJECT_NAME}
-  SDL2_mixer
-  SDL2_ttf
-  SDL2_image
-  SDL2
+  ${SDL2_LIBS_STATIC_LIBRARIES}
 
   vita2d
   vita2d_ext
@@ -124,17 +111,11 @@ target_link_libraries(${PROJECT_NAME}
 )
 
 target_compile_definitions(${PROJECT_NAME} PRIVATE
-  -DPSV # -DPSV_MODULE
+  -DPSV
   -DUSE_SDL_RENDERER -DUSE_OGG_VORBIS -DUSE_LUA
-  -DUSE_SIMD -DUSE_SIMD_ARM_NEON # -DUSE_STB
+  -DUSE_SIMD -DUSE_SIMD_ARM_NEON
   -DUSE_BUILTIN_EFFECTS -DUSE_BUILTIN_LAYER_EFFECTS
   -DUSE_PARALLEL
 )
 
 vita_create_self(${PROJECT_NAME}.self ${PROJECT_NAME})
-
-# module
-# vita_create_self(${PROJECT_NAME}.suprx ${PROJECT_NAME} 
-#   CONFIG ${CMAKE_CURRENT_SOURCE_DIR}/export.yml UNSAFE)
-# vita_create_stubs(${PROJECT_NAME}_stub ${PROJECT_NAME} 
-#   ${CMAKE_CURRENT_SOURCE_DIR}/export.yml)
