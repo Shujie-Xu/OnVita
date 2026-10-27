@@ -1,0 +1,8 @@
+.DS_Store
+/build/
+/local/
+*.vpk
+*.elf
+*.velf
+*.map
+*.log
