@@ -28,7 +28,13 @@
 #include <assert.h>
 
 namespace parallel {
+#if defined(PSV)
+  // Applications get three of the Vita's cores, but newlib's sysconf() cannot
+  // report them, so SDL_GetCPUCount() returns 1 there.
+  static const int thread_num = 3;
+#else
   static const int thread_num = SDL_GetCPUCount();
+#endif
 
   class ThreadPool {
     struct Thread {

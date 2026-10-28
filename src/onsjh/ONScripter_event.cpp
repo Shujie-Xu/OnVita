@@ -1358,7 +1358,7 @@ void ONScripter::runEventLoop()
             return;
           case SDL_WINDOWEVENT:  
               switch (event.window.event) {
-              case SDL_WINDOWEVENT_EXPOSED: SDL_RenderPresent(renderer); break;
+              case SDL_WINDOWEVENT_EXPOSED: presentScreen(); break;
               case SDL_WINDOWEVENT_FOCUS_LOST:
                   Mix_Pause(-1);
                   Mix_PauseMusic();
@@ -1376,7 +1376,6 @@ void ONScripter::runEventLoop()
 #endif
                   break;
               }
-              //SDL_RenderPresent(renderer);
               break;
           case SDL_QUIT:
             endCommand();
