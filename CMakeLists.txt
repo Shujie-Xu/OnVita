@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.20)
 
-if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
+# ONVITA_HOST builds only the engine for this machine, for the regression tests in test/.
+option(ONVITA_HOST "Build the engine for the host instead of the PS Vita" OFF)
+
+if(NOT ONVITA_HOST AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
   if(DEFINED ENV{VITASDK})
     set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "toolchain file")
   else()
@@ -9,7 +12,6 @@ if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
 endif()
 
 project(OnVita)
-include("${VITASDK}/share/vita.cmake" REQUIRED)
 
 # The toolchain leaves CMAKE_CXX_FLAGS empty, so a build without a type
 # compiles the engine at -O0. Default to an optimized build that keeps symbols.
@@ -17,6 +19,12 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Build type" FORCE)
 endif()
 
+if(ONVITA_HOST)
+  add_subdirectory(src/onsjh)
+  return()
+endif()
+
+include("${VITASDK}/share/vita.cmake" REQUIRED)
 add_subdirectory(src/onsjh)
 add_subdirectory(src/onsjh_vitagui)
 

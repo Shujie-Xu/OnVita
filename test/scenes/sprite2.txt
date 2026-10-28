@@ -1,0 +1,17 @@
+*define
+game
+*start
+bg "bg.png",1
+lsp2 1,"ring.png",160,240,100,100,0
+lsp2 2,"ring.png",320,240,150,80,45
+lsp2 3,"ring.png",480,240,70,120,-30,160
+lsp2add 4,"ring.png",320,110,100,100,0
+lsp2sub 5,"ring.png",320,370,100,100,0
+print 1
+getscreenshot 640,480
+savescreenshot "out/1.bmp"
+msp2 2,20,0,50,50,90
+print 1
+getscreenshot 640,480
+savescreenshot "out/2.bmp"
+end

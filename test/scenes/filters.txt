@@ -1,0 +1,26 @@
+*define
+game
+*start
+bg "bg.png",1
+lsp 1,"sp_alpha.png",100,100
+ld c,"tachi.png",1
+monocro #ffc080
+print 1
+getscreenshot 640,480
+savescreenshot "out/1.bmp"
+monocro off
+nega 1
+print 1
+getscreenshot 640,480
+savescreenshot "out/2.bmp"
+nega 2
+print 1
+getscreenshot 640,480
+savescreenshot "out/3.bmp"
+nega 0
+bar 0,70,20,20,300,24,100,#ff4040
+prnum 0,1234,400,20,24,24,#ffffff
+print 1
+getscreenshot 640,480
+savescreenshot "out/4.bmp"
+end

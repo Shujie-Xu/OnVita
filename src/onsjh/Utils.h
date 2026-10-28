@@ -25,33 +25,34 @@
 
 #include <stdio.h>
 #include <stdarg.h>
-#include <vitasdk.h>
-
-
-static char *config_path;
+#if defined(PSV)
+#include <psp2/kernel/clib.h>
+#endif
 
 namespace utils{
+
+	inline void vprint(FILE *stream, const char *format, va_list va){
+#if defined(PSV)
+		char str[512];
+		vsnprintf(str, sizeof(str), format, va);
+		sceClibPrintf("%s", str);
+#else
+		vfprintf(stream, format, va);
+#endif
+	}
 
 	inline void printInfo(const char *format, ...){
 		va_list va;
 		va_start(va, format);
-		char str[512] = { 0 };
-		vsnprintf(str, 512, format, va);
+		vprint(stdout, format, va);
 		va_end(va);
-
-		sceClibPrintf(str);
-
 	}
 
 	inline void printError(const char *format, ...) {
 		va_list va;
 		va_start(va, format);
-		char str[512] = { 0 };
-		vsnprintf(str, 512, format, va);
+		vprint(stderr, format, va);
 		va_end(va);
-
-		sceClibPrintf(str);
-
 	}
 }
 

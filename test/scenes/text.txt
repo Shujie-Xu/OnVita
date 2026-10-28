@@ -1,0 +1,20 @@
+*define
+game
+*start
+bg "bg.png",1
+setwindow 40,330,24,4,22,22,0,4,0,0,1,#404080,20,320,620,470
+!s0
+`Window text with a shadow.
+中文文字测试，阴影与窗口。
+#ff8080彩色文字
+getscreenshot 640,480
+savescreenshot "out/1.bmp"
+setwindow 60,40,30,6,16,16,0,2,0,1,0,#000000,0,0,0,0
+新的窗口，粗体，没有阴影。
+`Bold text without a shadow.
+getscreenshot 640,480
+savescreenshot "out/2.bmp"
+textclear
+getscreenshot 640,480
+savescreenshot "out/3.bmp"
+end

@@ -1,26 +1,9 @@
 project(onsjh)
 
-set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -Wno-unused-variable -Wno-unused-but-set-variable -Wno-format-truncation -fno-lto")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -std=c++11 -fno-rtti -fno-exceptions -fno-optimize-sibling-calls")
-set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d PARENTAL_LEVEL=1")
-set(VITA_MAKE_FSELF_FLAGS "${VITA_MAKE_FSELF_FLAGS} -a 0x2808000000000001")
+set(CMAKE_CXX_STANDARD 11)
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-rtti -fno-exceptions")
 
-include_directories(
-  ${CMAKE_CURRENT_SOURCE_DIR}/
-  ${CMAKE_CURRENT_SOURCE_DIR}/../common
-  $ENV{VITASDK}/include
-  $ENV{VITASDK}/arm-vita-eabi/include
-  $ENV{VITASDK}/arm-vita-eabi/include/luajit-2.1
-  $ENV{VITASDK}/share/gcc-arm-vita-eabi/samples/common/
-)
-
-link_directories(
-  ${CMAKE_CURRENT_BINARY_DIR}
-  $ENV{VITASDK}/arm-vita-eabi/lib
-)
-
-add_executable(${PROJECT_NAME}
-  ./../common/vita_sbrk.c # use this to solve heap alloc restriction
+set(ONSJH_SOURCES
   AnimationInfo.cpp
   DirectReader.cpp
   DirtyRect.cpp
@@ -58,64 +41,44 @@ add_executable(${PROJECT_NAME}
 )
 
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(SDL2_LIBS REQUIRED SDL2_mixer SDL2_image SDL2_ttf)
 
-target_link_libraries(${PROJECT_NAME}
-  ${SDL2_LIBS_STATIC_LIBRARIES}
+if(VITA)
+  set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wall -fno-lto")
+  set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-optimize-sibling-calls")
+  set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d PARENTAL_LEVEL=1")
+  set(VITA_MAKE_FSELF_FLAGS "${VITA_MAKE_FSELF_FLAGS} -a 0x2808000000000001")
 
-  vita2d
-  vita2d_ext
-  ScePgf_stub
-  SceHid_stub
-  bz2
-  m
-  c
-  png
-  jpeg
-  webp
-  z
-  SceNetCtl_stub 
-  SceNet_stub
-  ScePaf_stub 
+  pkg_check_modules(ENGINE_LIBS REQUIRED SDL2_mixer SDL2_image SDL2_ttf luajit bzip2)
 
-  FLAC
-  FLAC++
-  mpg123
-  vorbisfile
-  vorbis
-  ogg
-  mikmod
-  modplug
-  SceAudioIn_stub
-  SceAudio_stub
-  SceAppUtil_stub
-  SceAvPlayer_stub 
-  SceAppMgr_stub 
+  # vita_sbrk.c lifts newlib's 32 MiB heap limit.
+  add_executable(${PROJECT_NAME} ../common/vita_sbrk.c ${ONSJH_SOURCES})
+  target_link_libraries(${PROJECT_NAME}
+    ${ENGINE_LIBS_STATIC_LIBRARIES}
+    SceAvPlayer_stub
+    SceKernelThreadMgr_stub
+    ScePower_stub
+    SceRtc_stub
+    SceSblSsMgr_stub
+    taihen_stub
+    pthread
+  )
+  target_compile_definitions(${PROJECT_NAME} PRIVATE PSV)
+  vita_create_self(${PROJECT_NAME}.self ${PROJECT_NAME})
+else()
+  pkg_check_modules(ENGINE_LIBS REQUIRED IMPORTED_TARGET sdl2 SDL2_mixer SDL2_image SDL2_ttf luajit bzip2)
 
-  luajit-5.1
-  freetype
-  SceCommonDialog_stub
-  SceCtrl_stub
-  SceDisplay_stub
-  SceGxm_stub
-  ScePower_stub
-  SceTouch_stub
-  SceSysmodule_stub
-  SceMotion_stub 
-  SceShellSvc_stub 
+  add_executable(${PROJECT_NAME} ${ONSJH_SOURCES})
+  target_link_libraries(${PROJECT_NAME} PkgConfig::ENGINE_LIBS)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE $<IF:$<BOOL:${APPLE}>,MACOSX,LINUX>)
+endif()
 
-  dl
-  pthread
-  SceSblSsMgr_stub
-  taihen_stub
+target_include_directories(${PROJECT_NAME} BEFORE PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}
+  ${CMAKE_CURRENT_SOURCE_DIR}/../common
+  ${ENGINE_LIBS_INCLUDE_DIRS}
 )
-
 target_compile_definitions(${PROJECT_NAME} PRIVATE
-  -DPSV
-  -DUSE_SDL_RENDERER -DUSE_OGG_VORBIS -DUSE_LUA
-  -DUSE_SIMD -DUSE_SIMD_ARM_NEON
-  -DUSE_BUILTIN_EFFECTS -DUSE_BUILTIN_LAYER_EFFECTS
-  -DUSE_PARALLEL
+  USE_LUA USE_SIMD USE_SIMD_ARM_NEON
+  USE_BUILTIN_EFFECTS USE_BUILTIN_LAYER_EFFECTS
+  USE_PARALLEL
 )
-
-vita_create_self(${PROJECT_NAME}.self ${PROJECT_NAME})

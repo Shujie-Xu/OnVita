@@ -34,6 +34,19 @@ make -C build -j vpk          # 生成 build/OnVita.vpk
 
 需要上游的未优化构建作对照时，用 `-DCMAKE_BUILD_TYPE=None` 配置。
 
+### 回归测试
+
+引擎也可以在电脑上编译。`test/scenes` 里的脚本覆盖立绘、透明通道、旋转缩放、加减混合、文字窗口、滤镜和特效。测试在后台运行这些脚本截图，与 `test/expected.txt` 中的像素哈希逐张比对。改动合成、文字或画面提交代码后，先跑这组测试。
+
+```sh
+brew install sdl2 sdl2_image sdl2_mixer sdl2_ttf luajit pkgconf   # macOS
+cmake -S . -B build-host -DONVITA_HOST=ON
+make -C build-host -j
+test/run.py --engine build-host/src/onsjh/onsjh
+```
+
+画面有意改变时，用 `--keep DIR` 导出截图检查，确认无误再用 `--update` 更新基准。
+
 ### 实机对比
 
 在同一台 PSV、同一个游戏、同一个存档上，分别用 Vita Ons 和 OnVita 打开，比较：

@@ -85,6 +85,18 @@ void ONScripter::setScreenDirty(bool screen_dirty)
     screen_dirty_flag = screen_dirty;
 }
 
+// Reads back what the renderer shows and scales it to dst. Only needed while
+// screen_dirty_flag is set; otherwise accumulation_surface already holds the screen.
+void ONScripter::readScreen(SDL_Surface *dst)
+{
+    SDL_Surface *tmp_surface = AnimationInfo::alloc32bitSurface(render_view_rect.w, render_view_rect.h, texture_format);
+    SDL_LockSurface(tmp_surface);
+    SDL_RenderReadPixels(renderer, &render_view_rect, 0, tmp_surface->pixels, tmp_surface->pitch);
+    SDL_UnlockSurface(tmp_surface);
+    resizeSurface(tmp_surface, dst);
+    SDL_FreeSurface(tmp_surface);
+}
+
 void ONScripter::setDebugLevel(int debug) {
     debug_level = debug;
 }
@@ -178,13 +190,9 @@ void ONScripter::initSDL()
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
 #if defined(PSV)
 	int window_flag = SDL_WINDOW_SHOWN | SDL_WINDOW_BORDERLESS;
-#elif defined(_WIN32) || defined(WIN32)
-    int window_flag = SDL_WINDOW_SHOWN;
-#elif defined(MACOSX) || (defined(LINUX) && !defined(ANDROID))
-    int window_flag = SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN;
 #else
-    int window_flag = SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN | SDL_WINDOW_BORDERLESS;
-#endif //_WIN32
+    int window_flag = SDL_WINDOW_SHOWN;
+#endif
 #if SDL_VERSION_ATLEAST(2,0,1)
     window_flag |= SDL_WINDOW_ALLOW_HIGHDPI;
 #endif
@@ -471,6 +479,7 @@ int ONScripter::init()
     screenshot_surface = NULL;
     screenshot_w = screen_width;
     screenshot_h = screen_height;
+    screen_dirty_flag = false;
 
     texture = SDL_CreateTexture(renderer, texture_format, SDL_TEXTUREACCESS_STREAMING, accumulation_surface->w, accumulation_surface->h); 
 
@@ -793,7 +802,8 @@ void ONScripter::flushDirect(SDL_Rect &rect, int refresh_mode)
         accumulation_surface->pitch);
     SDL_UnlockSurface(accumulation_surface);
 
-    screen_dirty_flag = true;
+    // The whole texture is copied below, so the screen matches accumulation_surface again.
+    screen_dirty_flag = false;
 #if defined(ANDROID) || defined(PSV)      
         if (compatibilityMode) 
         {

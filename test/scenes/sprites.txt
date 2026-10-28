@@ -1,0 +1,24 @@
+*define
+game
+*start
+bg "bg.png",1
+lsp 1,":a;sp_mask.bmp",40,40
+lsp 2,"sp_alpha.png",200,60
+lsp 3,"sp_alpha.png",320,60,128
+lsp 4,":c;sp_alpha.png",460,60
+print 1
+getscreenshot 640,480
+savescreenshot "out/1.bmp"
+ld l,"tachi.png",1
+ld c,"tachi.png",1
+ld r,"tachi.png",1
+getscreenshot 640,480
+savescreenshot "out/2.bmp"
+cl c,1
+vsp 2,0
+msp 1,50,30
+amsp 3,100,300,200
+print 1
+getscreenshot 640,480
+savescreenshot "out/3.bmp"
+end

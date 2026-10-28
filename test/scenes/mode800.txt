@@ -1,0 +1,14 @@
+;mode800
+*define
+game
+*start
+bg "bg800.png",1
+lsp 1,"sp_alpha.png",600,400
+lsp2 2,"ring.png",200,200,120,120,30
+ld r,"tachi.png",1
+setwindow 50,450,30,4,22,22,0,4,0,0,1,#204020,30,440,770,590
+!s0
+八百乘六百的画面。
+getscreenshot 800,600
+savescreenshot "out/1.bmp"
+end

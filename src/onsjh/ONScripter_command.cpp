@@ -967,15 +967,19 @@ int ONScripter::savescreenshotCommand()
     }       
 
     if (screenshot_surface == NULL)
-        screenshot_surface = AnimationInfo::alloc32bitSurface(screen_device_width, screen_device_height, texture_format);
+        screenshot_surface = AnimationInfo::alloc32bitSurface(screen_width, screen_height, texture_format);
 
     SDL_Surface *surface = AnimationInfo::alloc32bitSurface( screenshot_w, screenshot_h, texture_format );
     resizeSurface( screenshot_surface, surface );
+    SDL_Surface *opaque = SDL_ConvertSurfaceFormat( surface, SDL_PIXELFORMAT_RGB24, 0 );
 
     const char *buf = script_h.readStr();
-    SDL_RWops *rwops = (SDL_RWops*)SDL_RWFromFile(buf, "wb");
-    if (rwops == nullptr || SDL_SaveBMP_RW(text_info.image_surface, rwops, 1) != 0)
+    char *filename = new char[strlen(archive_path) + strlen(buf) + 1];
+    sprintf(filename, "%s%s", archive_path, buf);
+    if (opaque == NULL || SDL_SaveBMP(opaque, filename) != 0)
         utils::printError("Save screenshot failed: %s\n", SDL_GetError());
+    delete[] filename;
+    SDL_FreeSurface(opaque);
     SDL_FreeSurface(surface);
 
     return RET_CONTINUE;
@@ -1264,15 +1268,7 @@ int ONScripter::playCommand()
 
 int ONScripter::ofscopyCommand()
 {
-    SDL_Surface *tmp_surface = AnimationInfo::alloc32bitSurface(render_view_rect.w, render_view_rect.h, texture_format);
-    SDL_LockSurface(tmp_surface);
-    SDL_RenderReadPixels(renderer, &render_view_rect, 
-        0,  // fix heere
-        tmp_surface->pixels, 
-        tmp_surface->pitch);
-    SDL_UnlockSurface(tmp_surface);
-    resizeSurface( tmp_surface, accumulation_surface );
-    SDL_FreeSurface(tmp_surface);
+    readScreen(accumulation_surface);
 
     return RET_CONTINUE;
 }
@@ -2317,14 +2313,11 @@ int ONScripter::getscreenshotCommand()
     screenshot_w = w;
     screenshot_h = h;
 
-    if (screenshot_surface == NULL) screenshot_surface = AnimationInfo::alloc32bitSurface(render_view_rect.w, render_view_rect.h, texture_format);
-    if (screen_dirty_flag) {
-        SDL_LockSurface(screenshot_surface); 
-        SDL_RenderReadPixels(renderer, &render_view_rect, 0, screenshot_surface->pixels, screenshot_surface->pitch); // fix here
-        SDL_UnlockSurface(screenshot_surface);
-    } else {
+    if (screenshot_surface == NULL) screenshot_surface = AnimationInfo::alloc32bitSurface(screen_width, screen_height, texture_format);
+    if (screen_dirty_flag)
+        readScreen(screenshot_surface);
+    else
         SDL_BlitSurface(accumulation_surface, nullptr, screenshot_surface, nullptr);
-    }
 
     return RET_CONTINUE;
 }

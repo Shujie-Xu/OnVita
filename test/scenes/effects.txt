@@ -1,0 +1,27 @@
+*define
+effect 2,2,100
+effect 3,5,100
+effect 4,7,100
+effect 5,10,100
+effect 6,12,100
+effect 7,13,100
+effect 8,15,100,"mask.png"
+effect 9,16,100
+effect 10,18,100,"mask.png"
+game
+*start
+bg "bg.png",1
+lsp 1,"sp_alpha.png",100,100
+print 1
+bg "bg2.png",2
+bg "bg.png",3
+bg "bg2.png",4
+bg "bg.png",5
+bg "bg2.png",6
+bg "bg.png",7
+bg "bg2.png",8
+bg "bg.png",9
+bg "bg2.png",10
+getscreenshot 640,480
+savescreenshot "out/1.bmp"
+end

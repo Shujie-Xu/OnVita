@@ -6,3 +6,4 @@
 *.velf
 *.map
 *.log
+/build-host/
