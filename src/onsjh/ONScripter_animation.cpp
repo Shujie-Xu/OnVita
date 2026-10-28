@@ -79,29 +79,29 @@ void ONScripter::proceedAnimation(int current_time)
         if (sprite_info[i].proceedAnimation(current_time))
             updateScreen(sprite_info[i].pos, refreshMode() | (draw_cursor_flag?REFRESH_CURSOR_MODE:0));
 
-    if (lua_handler.is_animatable && script_h.isExternalScript()){
-        while(lua_handler.next_time <= current_time){
-            int tmp_event_mode = event_mode;
-            int tmp_next_time = next_time;
-            int tmp_string_buffer_offset = string_buffer_offset;
+    if (lua_handler.is_animatable && script_h.isExternalScript() && lua_handler.next_time <= current_time){
+        int tmp_event_mode = event_mode;
+        int tmp_next_time = next_time;
+        int tmp_string_buffer_offset = string_buffer_offset;
 
-            char *current = script_h.getCurrent();
-            if (lua_handler.isCallbackEnabled(LUAHandler::LUA_ANIMATION))
-                if (lua_handler.callFunction(true, "animation"))
-                    errorAndExit( lua_handler.error_str );
-            script_h.setCurrent(current);
-            readToken();
+        char *current = script_h.getCurrent();
+        if (lua_handler.isCallbackEnabled(LUAHandler::LUA_ANIMATION))
+            if (lua_handler.callFunction(true, "animation"))
+                errorAndExit( lua_handler.error_str );
+        script_h.setCurrent(current);
+        readToken();
 
-            string_buffer_offset = tmp_string_buffer_offset;
-            next_time = tmp_next_time;
-            event_mode = tmp_event_mode;
+        string_buffer_offset = tmp_string_buffer_offset;
+        next_time = tmp_next_time;
+        event_mode = tmp_event_mode;
 
-            lua_handler.next_time += lua_handler.duration_time;
-            if (lua_handler.duration_time <= 0){
-                lua_handler.next_time = current_time;
-                break;
-            }
-        }
+        // Missed ticks are dropped rather than replayed: a tick that takes longer
+        // than the interval, such as one that prints the whole screen and waits
+        // for vsync, would otherwise leave more ticks to replay each time and
+        // starve the script, text and input.
+        lua_handler.next_time += lua_handler.duration_time;
+        if (lua_handler.next_time <= current_time)
+            lua_handler.next_time = current_time + lua_handler.duration_time;
     }
 
     if (!textgosub_label &&
