@@ -41,17 +41,13 @@ public:
            TRANS_PALLETTE       = 6,
            TRANS_TOPRIGHT       = 7,
            TRANS_MASK           = 8,
-#ifdef USE_BUILTIN_LAYER_EFFECTS
            TRANS_LAYER          = 9
-#endif
     };
 
     /* variables set from the image tag */
     int trans_mode;
     unsigned char default_alpha;
-#ifdef USE_BUILTIN_LAYER_EFFECTS
     int layer_no;
-#endif
     uchar3 direct_color;
     int pallette_number;
     uchar3 color;
@@ -151,9 +147,6 @@ public:
     void setImage( SDL_Surface *surface, Uint32 texture_format );
     unsigned char getAlpha(int x, int y);
 
-#ifdef USE_SMPEG
-    void convertFromYUV(SDL_Overlay *src);
-#endif
 };
 
 #endif // __ANIMATION_INFO_H__

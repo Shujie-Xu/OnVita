@@ -74,7 +74,6 @@ bool ONScripter::setEffect( EffectLink *effect )
             utils::printInfo("dll effect: Got dll '%s'\n", effect->anim.image_name);
             if (!strncmp(effect->anim.image_name, "breakup.dll", 11))
                 initBreakup(effect->anim.image_name);
-#ifdef USE_BUILTIN_EFFECTS
             else if (!strncmp(effect->anim.image_name, "cascade.dll", 11)) {
             } else if (!strncmp(effect->anim.image_name, "whirl.dll", 9)) {
               buildSinTable();
@@ -83,7 +82,6 @@ bool ONScripter::setEffect( EffectLink *effect )
             } else if (!strncmp(effect->anim.image_name, "trvswave.dll", 12)) {
               buildSinTable();
             }
-#endif
             dirty_rect.fill( screen_width, screen_height );
         }
     }
@@ -418,7 +416,6 @@ bool ONScripter::doEffect( EffectLink *effect, bool clear_dirty_region )
             if (!strncmp(effect->anim.image_name, "breakup.dll", 11)){
                 effectBreakup(effect->anim.image_name, effect_duration);
             }
-#ifdef USE_BUILTIN_EFFECTS
             else if (!strncmp(effect->anim.image_name, "cascade.dll", 11)) {
               effectCascade(effect->anim.image_name, effect_duration);
             } else if (!strncmp(effect->anim.image_name, "whirl.dll", 9)) {
@@ -426,7 +423,6 @@ bool ONScripter::doEffect( EffectLink *effect, bool clear_dirty_region )
             } else if (!strncmp(effect->anim.image_name, "trvswave.dll", 12)) {
               effectTrvswave(effect->anim.image_name, effect_duration);
             }
-#endif
             else {
                 // do crossfade
                 height = 256 * effect_counter / effect_duration;
@@ -497,11 +493,7 @@ void ONScripter::generateMosaic( SDL_Surface *src_surface, int level )
     int width = 160;
     for ( i=0 ; i<level ; i++ ) width >>= 1;
 
-#if defined(BPP16)
-    int total_width = accumulation_surface->pitch / 2;
-#else
     int total_width = accumulation_surface->pitch / 4;
-#endif    
     SDL_LockSurface( src_surface );
     SDL_LockSurface( accumulation_surface );
     ONSBuf *src_buffer = (ONSBuf *)src_surface->pixels;

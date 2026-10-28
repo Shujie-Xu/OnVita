@@ -24,7 +24,6 @@
  *  or write to the Free Software Foundation, Inc.,
  *  59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
-#ifdef USE_BUILTIN_EFFECTS
 #include "../ONScripter.h"
 
 enum {
@@ -185,4 +184,3 @@ void ONScripter::effectWhirl( char *params, int duration )
     SDL_UnlockSurface( accumulation_surface );
     SDL_UnlockSurface( effect_tmp_surface );
 }
-#endif

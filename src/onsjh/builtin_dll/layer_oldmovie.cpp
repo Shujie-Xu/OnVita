@@ -22,7 +22,6 @@
 *  along with this program; if not, write to the Free Software
 *  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 */
-#ifdef USE_BUILTIN_LAYER_EFFECTS
 #include "../builtin_layer.h"
 #include "../ONScripter.h"
 #include <stdlib.h>
@@ -426,4 +425,3 @@ void OldMovieLayer::refresh(SDL_Surface *surface, SDL_Rect &clip)
   SDL_UnlockSurface(surface);
 
 }
-#endif

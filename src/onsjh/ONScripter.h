@@ -34,9 +34,6 @@
 #include "DirtyRect.h"
 #include "ButtonLink.h"
 
-#if defined(USE_SMPEG)
-#include <smpeg.h>
-#endif    
 #include "direct_draw.h"
 #if defined(PSV)
 #include <vitasdk.h>
@@ -435,9 +432,6 @@ private:
     void flushDirect( SDL_Rect &rect, int refresh_mode );
     void updateScreen( SDL_Rect &rect, int refresh_mode );
     void presentScreen();
-    #ifdef USE_SMPEG
-    void flushDirectYUV(SDL_Overlay *overlay);
-    #endif
     void mouseOverCheck( int x, int y );
     void warpMouse(int x, int y);
     void setFullScreen(bool fullscreen);
@@ -523,7 +517,6 @@ private:
     void initBreakup( char *params );
     void effectBreakup( char *params, int duration );
 
-#ifdef USE_BUILTIN_EFFECTS
     //cascade
     void effectCascade(char *params, int duration);
 
@@ -535,7 +528,6 @@ private:
     int *whirl_table;
     void buildWhirlTable();
     void effectWhirl(char *params, int duration);
-#endif
 
     // ----------------------------------------
     // variables and methods relevant to event
@@ -578,10 +570,8 @@ private:
     void keyUpEvent( SDL_KeyboardEvent *event );
     bool keyPressEvent( SDL_KeyboardEvent *event );
     void timerEvent(bool init_flag);
-#if (defined(IOS) || defined(ANDROID) || defined(WINRT) || defined(PSV) )
-    bool convTouchKey(SDL_TouchFingerEvent &finger);
-#endif
 #if defined(PSV)
+    bool convTouchKey(SDL_TouchFingerEvent &finger);
     bool touchIgnored(const SDL_TouchFingerEvent &finger);
 #endif
     void runEventLoop();
@@ -716,9 +706,6 @@ private:
     char *midi_file_name;
     Mix_Music *midi_info;
 
-#ifdef USE_CDROM    
-    SDL_CD *cdrom_info;
-#endif
     int current_cd_track;
     bool cd_play_loop_flag;
     bool music_play_loop_flag;
@@ -743,10 +730,6 @@ private:
     unsigned char *layer_smpeg_buffer;
     bool layer_smpeg_loop_flag;
     AnimationInfo *smpeg_info;
-#if defined(USE_SMPEG)
-    SMPEG* layer_smpeg_sample;
-    SMPEG_Filter layer_smpeg_filter;
-#endif
     
     int playSound(const char *filename, int format, bool loop_flag, int channel=0);
     void playCDAudio();

@@ -24,11 +24,9 @@
  */
 
 #include "ONScripter.h"
-#if defined(LINUX) || defined(MACOSX) || defined(IOS)
+#if defined(LINUX) || defined(MACOSX)
 #include <sys/types.h>
 #include <sys/stat.h>
-#elif defined(WIN32)
-#include <direct.h>
 #endif
 #include "version.h"
 #include "Utils.h"
@@ -479,14 +477,10 @@ int ONScripter::sp_rgb_gradationCommand()
     // replace pixels of the key-color with the specified color in gradation
     for (i=upper_bound ; i<=lower_bound ; i++){
         ONSBuf *buf = (ONSBuf *)surface->pixels + surface->w * i;
-#if defined(BPP16)    
-        unsigned char *alphap = ai->alpha_buf + surface->w * i;
-#else
 #if SDL_BYTEORDER == SDL_LIL_ENDIAN
         unsigned char *alphap = (unsigned char *)buf + 3;
 #else
         unsigned char *alphap = (unsigned char *)buf;
-#endif
 #endif
         Uint32 color = alpha << surface->format->Ashift;
         if (upper_bound != lower_bound){
@@ -505,11 +499,7 @@ int ONScripter::sp_rgb_gradationCommand()
                 *buf = color;
                 *alphap = alpha;
             }
-#if defined(BPP16)                
-            alphap++;
-#else
             alphap += 4;
-#endif                
         }
     }
     
@@ -1861,12 +1851,10 @@ int ONScripter::loadgameCommand()
 
         flushEvent();
 
-#ifdef USE_LUA
         if (lua_handler.isCallbackEnabled(LUAHandler::LUA_LOAD)){
             if (lua_handler.callFunction(true, "load", &no))
                 errorAndExit( lua_handler.error_str );
         }
-#endif
 
         if (loadgosub_label)
             gosubReal( loadgosub_label, script_h.getCurrent() );
@@ -1913,50 +1901,22 @@ int ONScripter::ldCommand()
 
     return RET_CONTINUE;
 }
-#if defined(USE_SMPEG)
-static void smpeg_filter_callback( SDL_Overlay * dst, SDL_Overlay * src, SDL_Rect * region, SMPEG_FilterInfo * filter_info, void * data )
-{
-    if (dst){
-        dst->w = 0;
-        dst->h = 0;
-    }
 
-    ONScripter *ons = (ONScripter*)data;
-    AnimationInfo *ai = ons->getSMPEGInfo();
-    if (!ai) return;
-
-    ai->convertFromYUV(src);
-    ons->updateEffectDst();
-}
-
-static void smpeg_filter_destroy( struct SMPEG_Filter * filter )
-{
-}
-#endif
-
-#ifdef USE_BUILTIN_LAYER_EFFECTS
 #include "builtin_layer.h"
-#endif
 
 int ONScripter::layermessageCommand()
 {
   int no = script_h.readInt();
   const char *message = script_h.readStr();
 
-#ifndef USE_BUILTIN_LAYER_EFFECTS
-  utils::printInfo("layermessage: layer effect support not available (%d,'%s')\n", no, message);
-  return RET_CONTINUE;
-#else
   LayerInfo *tmp = &layer_info[no];
   if (tmp->handler) {
     getret_str = tmp->handler->message(message, getret_int);
     //utils::printInfo("layermessage returned: '%s', %d\n", getret_str, getret_int);
   }
-#endif // ndef NO_LAYER_EFFECTS
 
   return RET_CONTINUE;
 }
-
 
 int ONScripter::kinsokuCommand()
 {
@@ -2032,7 +1992,7 @@ int ONScripter::isdownCommand()
 {
     script_h.readInt();
 
-#if defined(IOS) || defined(ANDROID) || defined(WINRT) || defined(WINRT) || defined(PSV) 
+#if defined(PSV)
     if (num_fingers > 1)
         current_button_state.down_flag = false;
 #endif
@@ -2656,13 +2616,11 @@ int ONScripter::gameCommand()
     loadCursor( 0, NULL, 0, 0 );
     loadCursor( 1, NULL, 0, 0 );
 
-#ifdef USE_LUA
     lua_handler.loadInitScript();
     if (lua_handler.isCallbackEnabled(LUAHandler::LUA_RESET)){
         if (lua_handler.callFunction(true, "reset"))
             errorAndExit( lua_handler.error_str );
     }
-#endif
 
     return RET_CONTINUE;
 }
@@ -2715,10 +2673,8 @@ int ONScripter::exec_dllCommand()
             c += 7;
             char *dir = new char[strlen(archive_path) + strlen(buf+c) + 1];
             sprintf(dir, "%s%s", archive_path, buf+c);
-#if defined(LINUX) || defined(MACOSX) || defined(IOS)
+#if defined(LINUX) || defined(MACOSX)
             mkdir(dir, 0755);
-#elif defined(WIN32)
-            _mkdir(dir);
 #endif
             delete[] dir;
         }
@@ -3079,9 +3035,7 @@ int ONScripter::defineresetCommand()
     if ( loadFileIOBuf( "gloval.sav" ) > 0 )
         readVariables( script_h.global_variable_border, script_h.variable_range );
 
-#ifdef USE_LUA
     lua_handler.init(this, &script_h, screen_ratio1, screen_ratio2);
-#endif    
 
     current_mode = DEFINE_MODE;
 
@@ -4133,15 +4087,4 @@ void ONScripter::NSDSetSpriteCommand(int spnum, int texnum, const char *tag)
 
 void ONScripter::stopSMPEG()
 {
-#if defined(USE_SMPEG)
-    if (layer_smpeg_sample){
-        SMPEG_stop( layer_smpeg_sample );
-        SMPEG_delete( layer_smpeg_sample );
-        layer_smpeg_sample = NULL;
-    }
-    if (layer_smpeg_buffer){
-        delete[] layer_smpeg_buffer;
-        layer_smpeg_buffer = NULL;
-    }
-#endif        
 }

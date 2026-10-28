@@ -26,24 +26,14 @@
 
 namespace simd {
   class uint16x4 {
-#ifdef USE_SIMD_X86_SSE2
-    __m128i v_;
-#elif USE_SIMD_ARM_NEON
     uint16x4_t v_;
-#endif
   public:
     uint16x4() = default;
     uint16x4(const uint16x4&) = default;
     uint16x4 &operator=(const uint16x4&) = default;
-#ifdef USE_SIMD_X86_SSE2
-    uint16x4(__m128i v) : v_(v) {};
-    operator __m128i() const { return v_; }
-    uint16x4(uint16_t rm) { v_ = _mm_shufflelo_epi16(_mm_cvtsi32_si128(rm), 0);  /*MOVD r32, xmm, PSHUFLW xmm1, xmm2, imm*/ }
-#elif USE_SIMD_ARM_NEON
     uint16x4(uint16x4_t v) : v_(v) {};
     operator uint16x4_t() const { return v_; }
     uint16x4(uint16_t rm) { v_ = vdup_n_u16(rm); }
-#endif
   };
 
   //Arithmetic

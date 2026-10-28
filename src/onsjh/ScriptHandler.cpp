@@ -202,9 +202,7 @@ const char *ScriptHandler::readToken()
              ch == '@' || ch == '\\' || ch == '/' ||
              ch == '%' || ch == '?' || ch == '$' ||
              ch == '[' || ch == '(' || ch == '<' ||
-#ifndef ENABLE_1BYTE_CHAR
              ch == '`' ||
-#endif             
              (!english_mode && ch == '>') ||
              ch == '!' || ch == '#' || ch == ',' || ch == '"'){ // text
         bool ignore_clickstr_flag = false;
@@ -243,23 +241,6 @@ const char *ScriptHandler::readToken()
 
         text_flag = true;
     }
-#ifdef ENABLE_1BYTE_CHAR
-    else if (ch == '`'){
-        ch = *++buf;
-        while (ch != '`' && ch != 0x0a && ch !='\0'){
-            if ( IS_TWO_BYTE(ch) ){
-                addStringBuffer( ch );
-                ch = *++buf;
-            }
-            addStringBuffer( ch );
-            ch = *++buf;
-        }
-        if (ch == '`') buf++;
-        
-        text_flag = true;
-        end_status |= END_1BYTE_CHAR;
-    }
-#endif
     else if (english_mode && ch == '>'){
         ch = *++buf;
         while (1){
@@ -666,13 +647,6 @@ int ScriptHandler::checkClickstr(const char *buf, bool recursive_flag)
     bool double_byte_check = true;
     char *click_buf = clickstr_list;
     while(click_buf[0]){
-#ifdef ENABLE_1BYTE_CHAR
-        if (click_buf[0] == '`'){
-            click_buf++;
-            double_byte_check = false;
-            continue;
-        }
-#endif
         if (double_byte_check){
             if ( click_buf[0] == buf[0] && click_buf[1] == buf[1] ){
                 if (!recursive_flag && checkClickstr(buf+2, true) > 0) return 0;
@@ -791,17 +765,6 @@ int ScriptHandler::getStringFromInteger( char *buffer, int no, int num_column, b
         num_digit -= num_digit+num_minus-num_column;
     }
 
-#if defined(ENABLE_1BYTE_CHAR) && defined(FORCE_1BYTE_CHAR)
-    if (num_minus == 1) no = -no;
-    char format[6];
-    if (is_zero_inserted)
-        sprintf(format, "%%0%dd", num_column);
-    else
-        sprintf(format, "%%%dd", num_column);
-    sprintf(buffer, format, no);
-    
-    return num_column;
-#else
     int c = 0;
     if (is_zero_inserted){
         for (i=0 ; i<num_space ; i++){
@@ -829,7 +792,6 @@ int ScriptHandler::getStringFromInteger( char *buffer, int no, int num_column, b
     buffer[num_column*2] = '\0';
 
     return num_column*2;
-#endif    
 }
 
 int ScriptHandler::openScript(char *path)
@@ -1337,18 +1299,6 @@ void ScriptHandler::parseStr( char **buf )
         if ( **buf == '"' ) (*buf)++;
         current_variable.type |= VAR_CONST;
     }
-#ifdef ENABLE_1BYTE_CHAR
-    else if ( **buf == '`' ){
-        int c=0;
-        str_string_buffer[c++] = *(*buf)++;
-        while ( **buf != '`' && **buf != 0x0a )
-            str_string_buffer[c++] = *(*buf)++;
-        str_string_buffer[c] = '\0';
-        if ( **buf == '`' ) (*buf)++;
-        current_variable.type |= VAR_CONST;
-        end_status |= END_1BYTE_CHAR;
-    }
-#endif    
     else if ( **buf == '#' ){ // for color
         for ( int i=0 ; i<7 ; i++ )
             str_string_buffer[i] = *(*buf)++;

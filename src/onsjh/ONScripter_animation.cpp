@@ -24,9 +24,7 @@
 
 #include "ONScripter.h"
 #include "Utils.h"
-#ifdef USE_BUILTIN_LAYER_EFFECTS
 #include "builtin_layer.h"
-#endif
 
 #define DEFAULT_CURSOR_WAIT    ":l/3,160,2;cursor0.bmp"
 #define DEFAULT_CURSOR_NEWPAGE ":l/3,160,2;cursor1.bmp"
@@ -63,12 +61,10 @@ int ONScripter::calcDurationToNextAnimation()
         }
     }
 
-#ifdef USE_LUA
     if (lua_handler.is_animatable && script_h.isExternalScript()){
         if (min == 0 || min > lua_handler.next_time)
             min = lua_handler.next_time;
     }
-#endif
 
     return min;
 }
@@ -83,7 +79,6 @@ void ONScripter::proceedAnimation(int current_time)
         if (sprite_info[i].proceedAnimation(current_time))
             updateScreen(sprite_info[i].pos, refreshMode() | (draw_cursor_flag?REFRESH_CURSOR_MODE:0));
 
-#ifdef USE_LUA
     if (lua_handler.is_animatable && script_h.isExternalScript()){
         while(lua_handler.next_time <= current_time){
             int tmp_event_mode = event_mode;
@@ -108,7 +103,6 @@ void ONScripter::proceedAnimation(int current_time)
             }
         }
     }
-#endif
 
     if (!textgosub_label &&
         (clickstr_state == CLICK_WAIT || clickstr_state == CLICK_NEWPAGE)){
@@ -139,9 +133,7 @@ void ONScripter::setupAnimationInfo( AnimationInfo *anim, FontInfo *info )
     anim->deleteSurface();
     anim->abs_flag = true;
 
-#ifdef USE_BUILTIN_LAYER_EFFECTS
     if (anim->trans_mode != AnimationInfo::TRANS_LAYER) 
-#endif
     {
         anim->surface_name = new char[ strlen(anim->file_name) + 1 ];
         strcpy( anim->surface_name, anim->file_name );
@@ -212,12 +204,10 @@ void ONScripter::setupAnimationInfo( AnimationInfo *anim, FontInfo *info )
             f_info.top_xy[0] += anim->orig_pos.w;
         }
     }
-#ifdef USE_BUILTIN_LAYER_EFFECTS
     else if (anim->trans_mode == AnimationInfo::TRANS_LAYER) {
       anim->allocImage(anim->pos.w, anim->pos.h, texture_format);
       anim->fill(0, 0, 0, 0);
     }
-#endif
     else{
         bool has_alpha;
         int location;
@@ -343,7 +333,6 @@ void ONScripter::parseTaggedString( AnimationInfo *anim )
         if (anim->trans_mode != AnimationInfo::TRANS_STRING)
             while(buffer[0] != '/' && buffer[0] != ';' && buffer[0] != '\0') buffer++;
     }
-#ifdef USE_BUILTIN_LAYER_EFFECTS
     else if (buffer[0] == '*') {
         anim->trans_mode = AnimationInfo::TRANS_LAYER;
         buffer++;
@@ -364,7 +353,6 @@ void ONScripter::parseTaggedString( AnimationInfo *anim )
             anim->layer_no = -1;
         return;
     }
-#endif
 
     if ( buffer[0] == '/' && anim->trans_mode != AnimationInfo::TRANS_STRING){
         buffer++;
@@ -420,7 +408,6 @@ void ONScripter::parseTaggedString( AnimationInfo *anim )
 
 void ONScripter::drawTaggedSurface( SDL_Surface *dst_surface, AnimationInfo *anim, SDL_Rect &clip )
 {
-#ifdef USE_BUILTIN_LAYER_EFFECTS
   if (anim->trans_mode == AnimationInfo::TRANS_LAYER) {
     if (anim->layer_no >= 0) {
       LayerInfo *tmp = &layer_info[anim->layer_no];
@@ -428,7 +415,6 @@ void ONScripter::drawTaggedSurface( SDL_Surface *dst_surface, AnimationInfo *ani
     }
     return;
   }
-#endif
     SDL_Rect poly_rect = anim->pos;
     if ( !anim->abs_flag ){
         poly_rect.x += sentence_font.x() * screen_ratio1 / screen_ratio2;

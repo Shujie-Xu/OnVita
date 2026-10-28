@@ -27,23 +27,11 @@
 
 namespace simd {
   class uint32x2 {
-#ifdef USE_SIMD_X86_SSE2
-    __m128i v_;
-#elif USE_SIMD_ARM_NEON
     uint32x2_t v_;
-#endif
   public:
     uint32x2() = default;
     uint32x2(const uint32x2&) = default;
     uint32x2 &operator=(const uint32x2&) = default;
-#ifdef USE_SIMD_X86_SSE2
-    uint32x2(__m128i v) : v_(v) {};
-    operator __m128i() const { return v_; }
-    uint32x2(uint32_t rm) { v_ = _mm_set1_epi32(rm); }
-    static uint32x2 cvt2vec(uint32_t rm) { return _mm_cvtsi32_si128(rm);  /* MOVD xmm, r32 */ }
-    static uint32_t cvt2i32(uint32x2 a) { return _mm_cvtsi128_si32(a);  /* MOVD r32, xmm */ }
-    __m128i cvt2vu8() const { return v_; }
-#elif USE_SIMD_ARM_NEON
     uint32x2(uint32x2_t v) : v_(v) {};
     operator uint32x2_t() const { return v_; }
     uint32x2(uint32_t rm) { v_ = vdup_n_u32(rm); }
@@ -54,6 +42,5 @@ namespace simd {
     }
     static uint32_t cvt2i32(uint32x2 a) { return vget_lane_u32(a, 0); }
     uint8x8_t cvt2vu8() const { return vreinterpret_u8_u32(v_); }
-#endif
   };
 }

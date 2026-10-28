@@ -191,10 +191,6 @@ void ONScripter::drawChar( char* text, FontInfo *info, bool flush_flag, bool loo
             exit(-1);
         }
     }
-#if defined(PSP)
-    else
-        info->openFont( font_file, screen_ratio1, screen_ratio2 );
-#endif
 
     if ( info->isEndOfLine() ){
         info->newLine();
@@ -271,15 +267,6 @@ void ONScripter::drawString( const char *str, uchar3 color, FontInfo *info, bool
     while( *str ){
         while (*str == ' ' && skip_whitespace_flag) str++;
 
-#ifdef ENABLE_1BYTE_CHAR
-        if ( *str == '`' ){
-            str++;
-            skip_whitespace_flag = false;
-            continue;
-        }
-#endif            
-
-#ifndef FORCE_1BYTE_CHAR            
         if (cache_info && !cache_info->is_tight_region){
             if (*str == '('){
                 startRuby(str+1, *info);
@@ -314,7 +301,6 @@ void ONScripter::drawString( const char *str, uchar3 color, FontInfo *info, bool
                 continue;
             }
         }
-#endif
 
         if ( IS_TWO_BYTE(*str) ){
             if ( checkLineBreak( str, info ) ){
@@ -376,7 +362,6 @@ void ONScripter::restoreTextBuffer(SDL_Surface *surface)
         }
         else{
             out_text[0] = current_page->text[i];
-#ifndef FORCE_1BYTE_CHAR            
             if (out_text[0] == '('){
                 startRuby(current_page->text + i + 1, f_info);
                 continue;
@@ -405,7 +390,6 @@ void ONScripter::restoreTextBuffer(SDL_Surface *surface)
                 in_textbtn_flag = false;
                 continue;
             }
-#endif
 
             if (IS_TWO_BYTE(out_text[0])){
                 out_text[1] = current_page->text[i+1];
@@ -722,7 +706,6 @@ int ONScripter::textCommand()
 
     enterTextDisplayMode();
 
-#ifdef USE_LUA
     if (lua_handler.isCallbackEnabled(LUAHandler::LUA_TEXT))
     {
         if (lua_handler.callFunction(true, "text"))
@@ -730,7 +713,6 @@ int ONScripter::textCommand()
         processEOT();
     }
     else
-#endif    
     while(processText());
 
     return RET_CONTINUE;
@@ -1056,5 +1038,4 @@ bool ONScripter::processText()
 
     return false;
 }
-
 

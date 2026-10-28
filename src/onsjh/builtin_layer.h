@@ -22,7 +22,6 @@
 *  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 */
 #pragma once
-#ifdef USE_BUILTIN_LAYER_EFFECTS
 #include "BaseReader.h"
 #include "AnimationInfo.h"
 
@@ -168,4 +167,3 @@ private:
 inline void drawTaggedSurface(SDL_Surface *dst_surface, AnimationInfo *anim, SDL_Rect &clip) {
   anim->blendOnSurface(dst_surface, anim->pos.x, anim->pos.y, clip, anim->trans);
 }
-#endif

@@ -21,7 +21,7 @@
  *  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
-#if !defined(__LUA_HANDLER_H__) && defined(USE_LUA)
+#ifndef __LUA_HANDLER_H__
 #define __LUA_HANDLER_H__
 
 #include <lua.hpp>

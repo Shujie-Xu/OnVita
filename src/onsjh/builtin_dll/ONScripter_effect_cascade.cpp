@@ -23,7 +23,6 @@
  *  or write to the Free Software Foundation, Inc.,
  *  59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
-#ifdef USE_BUILTIN_EFFECTS
 #include "../ONScripter.h"
 
 void ONScripter::effectCascade( char *params, int duration )
@@ -186,4 +185,3 @@ void ONScripter::effectCascade( char *params, int duration )
         alphaBlend( NULL, ALPHA_BLEND_CONST, width, &dirty_rect.bounding_box, NULL, dst_surface );
     }
 }
-#endif

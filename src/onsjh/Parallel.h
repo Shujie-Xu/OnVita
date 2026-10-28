@@ -20,28 +20,14 @@
  */
 #pragma once
 
-#if defined(USE_PARALLEL) && defined(USE_OMP_PARALLEL)
-#undef USE_PARALLEL
-#endif
-
-#ifdef USE_PARALLEL
 #include <SDL2/SDL_cpuinfo.h>
 #include <SDL2/SDL_thread.h>
 #include <SDL2/SDL_timer.h>
 #include <SDL2/SDL_atomic.h>
-#endif
 
-#ifdef USE_OMP_PARALLEL
-#include <omp.h>
-#endif
-
-#if defined(USE_PARALLEL) || defined(USE_OMP_PARALLEL)
 #include <assert.h>
 
 namespace parallel {
-#ifdef USE_OMP_PARALLEL
-  static const int thread_num = omp_get_num_procs();
-#elif defined(USE_PARALLEL)
   static const int thread_num = SDL_GetCPUCount();
 
   class ThreadPool {
@@ -67,7 +53,6 @@ namespace parallel {
   };
 
   extern ThreadPool threadPool;
-#endif
   static int thread_clamp(int threadnum) {
     if (threadnum > thread_num) threadnum = thread_num;
     if (threadnum < 1) threadnum = 1;
@@ -79,11 +64,6 @@ namespace parallel {
     assert(step > 0);
     if (last > first) {
       static const int MINSCALE = 65536 * 4;
-#ifdef USE_OMP_PARALLEL
-      scale > 0 ? omp_set_num_threads(thread_clamp(scale / MINSCALE)) : omp_set_num_threads(thread_num);
-#pragma omp parallel for
-      for (int i = first; i < last; i += step) body(i);
-#elif defined USE_PARALLEL
       int range = last - first;
       struct ThreadData {
         int lr[2];
@@ -111,8 +91,6 @@ namespace parallel {
       threadPool.sync();
       delete[] td;
       delete[] funcs;
-#endif
     }
   }
 }
-#endif

@@ -26,22 +26,13 @@
 
 namespace simd {
   class uint8x8 {
-#ifdef USE_SIMD_X86_SSE2
-    __m128i v_;
-#elif USE_SIMD_ARM_NEON
     uint8x8_t v_;
-#endif
   public:
     uint8x8() = default;
     uint8x8(const uint8x8&) = default;
     uint8x8 &operator=(const uint8x8&) = default;
-#ifdef USE_SIMD_X86_SSE2
-    uint8x8(__m128i v) : v_(v) {};
-    operator __m128i() const { return v_; }
-#elif USE_SIMD_ARM_NEON
     uint8x8(uint8x8_t v) : v_(v) {};
     operator uint8x8_t() const { return v_; }
-#endif
   };
 
   class uint16x8;

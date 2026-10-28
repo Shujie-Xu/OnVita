@@ -25,10 +25,6 @@
 
 namespace simd {
   inline uint16x8 widen(uint8x8 a, uint8x8 b) {
-#ifdef USE_SIMD_X86_SSE2
-    return _mm_unpacklo_epi8(a, b);
-#elif USE_SIMD_ARM_NEON
     return vmovl_u8(a);
-#endif
   }
 }

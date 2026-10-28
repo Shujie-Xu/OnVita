@@ -24,7 +24,6 @@
 
 #include "ScriptParser.h"
 #include "Utils.h"
-#ifdef USE_BUILTIN_LAYER_EFFECTS
 #include "builtin_layer.h"
 LayerInfo layer_info[MAX_LAYER_NUM];
 
@@ -36,7 +35,6 @@ void deleteLayerInfo() {
         }
     }
 }
-#endif
 
 #define VERSION_STR1 "ONScripter"
 #define VERSION_STR2 "Copyright (C) 2001-2019 Studio O.G.A. All Rights Reserved.\n          (C) 2014-2019 jh10001"
@@ -266,15 +264,12 @@ void ScriptParser::reset()
 
     current_mode = DEFINE_MODE;
 
-#ifdef USE_BUILTIN_LAYER_EFFECTS
     deleteLayerInfo();
-#endif
 }
 
 int ScriptParser::openScript()
 {
     script_h.cBR = new NsaReader( 0, archive_path, BaseReader::ARCHIVE_TYPE_NS2, key_table );
-    // SDL_Log("## ScriptParser::openScript archive_path=%s, nsa_path=%s\n", archive_path, nsa_path);
     if ( script_h.cBR->open( nsa_path )){
         delete script_h.cBR;
         script_h.cBR = new DirectReader( archive_path, key_table );

@@ -26,12 +26,7 @@
 #include "ONScripter.h"
 #include "Utils.h"
 #include "coding2utf16.h"
-#ifdef USE_FONTCONFIG
-#include <fontconfig/fontconfig.h>
-#endif
-#ifdef USE_SIMD
 #include "simd/simd.h"
-#endif
 #include <stdlib.h>
 
 extern Coding2UTF16 *coding2utf16;
@@ -118,20 +113,8 @@ void ONScripter::initSDL()
         exit(-1);
     }
 
-#ifdef USE_CDROM
-    if( cdaudio_flag && SDL_InitSubSystem( SDL_INIT_CDROM ) < 0 ){
-        utils::printError("Couldn't initialize CD-ROM: %s\n", SDL_GetError());
-        exit(-1);
-    }
-#endif
-
-#if !defined(IOS)
-#if defined(ANDROID)
-    SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
-#endif
     if(SDL_InitSubSystem( SDL_INIT_JOYSTICK ) == 0 && SDL_JoystickOpen(0) != NULL)
         utils::printInfo("Initialize JOYSTICK\n");
-#endif
     /* ---------------------------------------- */
     /* Initialize SDL */
     if ( TTF_Init() < 0 )
@@ -145,7 +128,7 @@ void ONScripter::initSDL()
     SDL_DisplayMode mode;
     SDL_GetDisplayMode(0, 0, &mode);
 
-#if (defined(IOS) || defined(ANDROID) || defined(WINRT) || defined(PSV))
+#if defined(PSV)
     // screen_width, screen_height, onscripterdefined screen metric
     // screen_device_width, screen_device_height, scaled screen metric
     SDL_Log("## SDL_DisplayMode mode %dx%d, script_screen %dx%d\n", 
@@ -327,11 +310,7 @@ ONScripter::ONScripter()
         sprite2_info[i].affine_flag = true;
 
     // External Players
-#if defined(WINCE) || defined(WINRT)
-    midi_cmd  = NULL;
-#else
     midi_cmd  = getenv("MUSIC_CMD");
-#endif
 
     makeFuncLUT();
 }
@@ -513,56 +492,11 @@ int ONScripter::init()
         if (FILE *fp = ::fopen(font_file, "rb")) fclose(fp);
         else setStr(&font_file, "app0:default.ttf");
 #endif
-#ifdef USE_FONTCONFIG
-        FILE *fp = NULL;
-        if ((fp = ::fopen(font_file, "rb")) == NULL){
-            FcPattern *pat = FcPatternCreate();
-
-            FcPatternAddString( pat, FC_LANG, (const FcChar8*)"ja" );
-            FcPatternAddBool( pat, FC_OUTLINE, FcTrue );
-            FcPatternAddInteger( pat, FC_SLANT, FC_SLANT_ROMAN );
-            FcPatternAddInteger( pat, FC_WEIGHT, FC_WEIGHT_NORMAL );
-
-            FcConfigSubstitute( NULL, pat, FcMatchPattern );
-            FcDefaultSubstitute( pat );
-            
-            FcResult result;
-            FcPattern *p_pat = FcFontMatch( NULL, pat, &result );
-            FcPatternDestroy( pat );
-            
-            FcChar8* val_s;
-            if (FcResultMatch == FcPatternGetString( p_pat, FC_FILE, 0, &val_s )){
-                delete[] font_file;
-                font_file = new char[ strlen((const char*)val_s) + 1 ];
-                strcpy( font_file, (const char*)val_s );
-                utils::printInfo("Font: %s\n", font_file);
-            }
-            FcPatternDestroy( p_pat );
-        }
-        else{
-            fclose(fp);
-        }
-#endif
     }
     
     // ----------------------------------------
     // variables relevant to sound
     this->cdaudio_flag = cdaudio_flag;
-#ifdef USE_CDROM
-    cdrom_info = NULL;
-    if ( cdaudio_flag ){
-        if ( cdrom_drive_number >= 0 && cdrom_drive_number < SDL_CDNumDrives() )
-            cdrom_info = SDL_CDOpen( cdrom_drive_number );
-        if ( !cdrom_info ){
-            utils::printError("Couldn't open default CD-ROM: %s\n", SDL_GetError());
-        }
-        else if ( cdrom_info && !CD_INDRIVE( SDL_CDStatus( cdrom_info ) ) ) {
-            utils::printError("no CD-ROM in the drive\n");
-            SDL_CDClose( cdrom_info );
-            cdrom_info = NULL;
-        }
-    }
-#endif
 
     wave_file_name = NULL;
     midi_file_name = NULL;
@@ -574,9 +508,6 @@ int ONScripter::init()
 
     layer_smpeg_buffer = NULL;
     layer_smpeg_loop_flag = false;
-#if defined(USE_SMPEG)
-    layer_smpeg_sample = NULL;
-#endif
 
     loop_bgm_name[0] = NULL;
     loop_bgm_name[1] = NULL;
@@ -831,18 +762,6 @@ void ONScripter::presentScreen()
     present_time = SDL_GetTicks();
 }
 
-#ifdef USE_SMPEG
-void ONScripter::flushDirectYUV(SDL_Overlay *overlay)
-{
-    SDL_Rect dst_rect = {(device_width -screen_device_width )/2, 
-                         (device_height-screen_device_height)/2,
-                         screen_device_width, screen_device_height};
-    SDL_UpdateTexture(texture, &screen_rect, overlay->pixels[0], overlay->pitches[0]);
-    SDL_RenderCopy(renderer, texture, &screen_rect, &dst_rect);
-    SDL_RenderPresent(renderer);  
-}
-#endif
-
 void ONScripter::mouseOverCheck( int x, int y )
 {
     int c = 0, max_c = 0;
@@ -1060,10 +979,8 @@ int ONScripter::parseLine( )
             while(uf){
                 if (!strcmp( uf->command, cmd )){
                     if (uf->lua_flag){
-#ifdef USE_LUA
                         if (lua_handler.callFunction(false, cmd))
                             errorAndExit( lua_handler.error_str );
-#endif
                     }
                     else{
                         gosubReal( cmd, script_h.getNext() );
@@ -1207,7 +1124,6 @@ void ONScripter::shadowTextDisplay( SDL_Surface *surface, SDL_Rect &clip )
         color[1] = current_font->window_color[1];
         color[2] = current_font->window_color[2];
         for ( int i=rect.y ; i<rect.y + rect.h ; i++ ){
-#ifdef USE_SIMD
             int remain = rect.w;
             using namespace simd;
             Uint32 mask = (color[0] << fmt->Rshift) | (color[1] << fmt->Gshift) | (color[2] << fmt->Bshift);
@@ -1230,13 +1146,6 @@ void ONScripter::shadowTextDisplay( SDL_Surface *surface, SDL_Rect &clip )
                 *buf = uint8x4::cvt2i32(narrow_hz(bufwv));
                 --remain; ++buf;
             }
-#else
-            for ( int j=rect.x ; j<rect.x + rect.w ; j++, buf++ ){
-                *buf = (((*buf & fmt->Rmask) >> fmt->Rshift) * color[0] >> 8) << fmt->Rshift |
-                    (((*buf & fmt->Gmask) >> fmt->Gshift) * color[1] >> 8) << fmt->Gshift |
-                    (((*buf & fmt->Bmask) >> fmt->Bshift) * color[2] >> 8) << fmt->Bshift;
-            }
-#endif
             buf += surface->w - rect.w;
         }
 
@@ -1454,13 +1363,6 @@ int ONScripter::refreshMode()
 void ONScripter::quit()
 {
     saveAll();
-
-#ifdef USE_CDROM
-    if ( cdrom_info ){
-        SDL_CDStop( cdrom_info );
-        SDL_CDClose( cdrom_info );
-    }
-#endif
 
     if ( midi_info ){
         Mix_HaltMusic();

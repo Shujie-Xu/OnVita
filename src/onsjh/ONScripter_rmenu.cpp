@@ -33,18 +33,6 @@
 #define DIALOG_BUTTON_W 96
 #define DIALOG_BUTTON_H 42
 
-#if defined(ENABLE_1BYTE_CHAR) && defined(FORCE_1BYTE_CHAR)
-#define MESSAGE_SAVE_EXIST "`%s%s    Date %s/%s    Time %s:%s"
-#define MESSAGE_SAVE_EMPTY "`%s%s    ------------------------"
-#define MESSAGE_SAVE_CONFIRM "`Save in slot %s%s?"
-#define MESSAGE_LOAD_CONFIRM "`Load from slot %s%s?"
-#define MESSAGE_RESET_CONFIRM "`Return to Title Menu?"
-#define MESSAGE_END_CONFIRM "`Quit?"
-#define MESSAGE_YES "Yes"
-#define MESSAGE_NO "No"
-#define MESSAGE_OK "OK"
-#define MESSAGE_CANCEL "Cancel"
-#else
 extern Coding2UTF16 *coding2utf16;
 #define MESSAGE_SAVE_EXIST coding2utf16->MESSAGE_SAVE_EXIST
 #define MESSAGE_SAVE_EMPTY coding2utf16->MESSAGE_SAVE_EMPTY
@@ -56,33 +44,6 @@ extern Coding2UTF16 *coding2utf16;
 #define MESSAGE_NO coding2utf16->MESSAGE_NO
 #define MESSAGE_OK coding2utf16->MESSAGE_OK
 #define MESSAGE_CANCEL coding2utf16->MESSAGE_CANCEL
-#endif
-
-#ifdef ANDROID
-#include <stdarg.h>
-static int osprintf(char *str, const char *format, ...)
-{
-    str[0] = 0;
-    va_list list;
-    va_start( list, format );
-    while(*format){
-        if (IS_TWO_BYTE(*format)){
-            strncat(str, format, 2);
-            format += 2;
-        }
-        else if (format[0] == '%' && format[1] == 's'){
-            strcat(str, va_arg(list, char*));
-            format += 2;
-        }
-        else{
-            strncat(str, format++, 1);
-        }
-    }
-    va_end( list );
-    return strlen(str);
-}
-#define sprintf osprintf
-#endif
 
 void ONScripter::enterSystemCall()
 {
@@ -376,12 +337,10 @@ bool ONScripter::executeSystemLoad()
 
             flushEvent();
 
-#ifdef USE_LUA
             if (lua_handler.isCallbackEnabled(LUAHandler::LUA_LOAD)){
                 if (lua_handler.callFunction(true, "load", &file_no))
                     errorAndExit( lua_handler.error_str );
             }
-#endif
 
             if (loadgosub_label)
                 gosubReal( loadgosub_label, script_h.getCurrent() );
@@ -494,8 +453,7 @@ bool ONScripter::executeSystemYesNo( int caller, int file_no )
         strcpy( name, MESSAGE_RESET_CONFIRM );
     else if ( caller ==  SYSTEM_END )
         strcpy( name, MESSAGE_END_CONFIRM );
-        
-        
+
     menu_font.num_xy[0] = strlen(name)/2;
     menu_font.num_xy[1] = 3;
     menu_font.top_xy[0] = (screen_width * screen_ratio2 / screen_ratio1 - menu_font.num_xy[0] * menu_font.pitch_xy[0]) / 2;

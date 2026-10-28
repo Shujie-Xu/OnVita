@@ -103,32 +103,6 @@ extern "C" Uint32 SDLCALL bgmfadeCallback( Uint32 interval, void *param )
 
 ONS_Key transKey(ONS_Key key)
 {
-#if defined(IPODLINUX)
-    switch(key){
-      case SDLK_m:      key = SDLK_UP;      break; /* Menu                   */
-      case SDLK_d:      key = SDLK_DOWN;    break; /* Play/Pause             */
-      case SDLK_f:      key = SDLK_RIGHT;   break; /* Fast forward           */
-      case SDLK_w:      key = SDLK_LEFT;    break; /* Rewind                 */
-      case SDLK_RETURN: key = SDLK_RETURN;  break; /* Action                 */
-      case SDLK_h:      key = SDLK_ESCAPE;  break; /* Hold                   */
-      case SDLK_r:      key = SDLK_UNKNOWN; break; /* Wheel clockwise        */
-      case SDLK_l:      key = SDLK_UNKNOWN; break; /* Wheel counterclockwise */
-      default: break;
-    }
-#endif
-#if defined(WINCE)
-    switch(key){
-      case SDLK_UP:     key = SDLK_UP;      break; /* vkUP    */
-      case SDLK_DOWN:   key = SDLK_DOWN;    break; /* vkDOWN  */
-      case SDLK_LEFT:   key = SDLK_LCTRL;   break; /* vkLEFT  */
-      case SDLK_RIGHT:  key = SDLK_RETURN;  break; /* vkRIGHT */
-      case SDLK_KP0:    key = SDLK_q;       break; /* vkStart */
-      case SDLK_KP1:    key = SDLK_RETURN;  break; /* vkA     */
-      case SDLK_KP2:    key = SDLK_SPACE;   break; /* vkB     */
-      case SDLK_KP3:    key = SDLK_ESCAPE;  break; /* vkC     */
-      default: break;
-    }
-#endif
     return key;
 }
 
@@ -151,52 +125,6 @@ ONS_Key transJoystickButton(Uint8 button)
 		SDLK_UNKNOWN,/* HOME     */ /* kernel mode only */
 		SDLK_UNKNOWN,/* HOLD     */
 	};
-    return button_map[button];
-#elif defined(__PS3__)    
-    SDLKey button_map[] = {
-        SDLK_0,      /* SELECT   */
-        SDLK_UNKNOWN,/* L3       */
-        SDLK_UNKNOWN,/* R3       */
-        SDLK_a,      /* START    */
-        SDLK_UP,     /* UP       */
-        SDLK_RIGHT,  /* RIGHT    */
-        SDLK_DOWN,   /* DOWN     */
-        SDLK_LEFT,   /* LEFT     */
-        SDLK_SPACE,  /* L2       */
-        SDLK_RETURN, /* R2       */
-        SDLK_o,      /* L1       */
-        SDLK_s,      /* R1       */
-        SDLK_ESCAPE, /* TRIANGLE */
-        SDLK_RETURN, /* CIRCLE   */
-        SDLK_SPACE,  /* CROSS    */
-        SDLK_RCTRL,  /* SQUARE   */
-        SDLK_UNKNOWN,/* PS       */
-        SDLK_UNKNOWN,
-        SDLK_UNKNOWN,
-    };
-    return button_map[button];
-#elif defined(GP2X)
-    SDLKey button_map[] = {
-        SDLK_UP,      /* UP        */
-        SDLK_UNKNOWN, /* UPLEFT    */
-        SDLK_LEFT,    /* LEFT      */
-        SDLK_UNKNOWN, /* DOWNLEFT  */
-        SDLK_DOWN,    /* DOWN      */
-        SDLK_UNKNOWN, /* DOWNRIGHT */
-        SDLK_RIGHT,   /* RIGHT     */
-        SDLK_UNKNOWN, /* UPRIGHT   */
-        SDLK_a,       /* START     */
-        SDLK_0,       /* SELECT    */
-        SDLK_o,       /* L         */
-        SDLK_s,       /* R         */
-        SDLK_RCTRL,   /* A         */
-        SDLK_RETURN,  /* B         */
-        SDLK_SPACE,   /* X         */
-        SDLK_ESCAPE,  /* Y         */
-        SDLK_UNKNOWN, /* VOLUP     */
-        SDLK_UNKNOWN, /* VOLDOWN   */
-        SDLK_UNKNOWN, /* STICK     */
-    };
     return button_map[button];
 #endif
     return SDLK_UNKNOWN;
@@ -753,13 +681,11 @@ void ONScripter::shiftCursorOnButton( int diff )
         y = y * screen_device_height / screen_height;
         shift_over_button = button->no;
         warpMouse(x, y);
-        // SDL_Log("ONScripter::shiftCursorOnButton (%d, %d)\n", x, y);
     }
 }
 
 bool ONScripter::keyDownEvent( SDL_KeyboardEvent *event )
 {
-    // SDL_Log("## ONScripter::keyDownEvent keysym=%d state=%s\n", event->keysym.sym, current_button_state.str);
     if (event->keysym.sym == SDLK_ESCAPE){
         current_button_state.event_type = SDL_MOUSEBUTTONDOWN;
         current_button_state.event_button = SDL_BUTTON_RIGHT;
@@ -857,12 +783,6 @@ bool ONScripter::keyPressEvent( SDL_KeyboardEvent *event )
     }
     
     if ( event->type == SDL_KEYUP ){
-#if !defined(WINRT) && (defined(WIN32) || defined(_WIN32))
-      if ((event->keysym.mod & KMOD_ALT) && event->keysym.sym == SDLK_RETURN) {
-        setFullScreen(!fullscreen_mode);
-        return true;
-      }
-#endif
         if ( variable_edit_mode ){
             variableEditMode( event );
             return false;
@@ -1179,7 +1099,7 @@ void ONScripter::timerEvent(bool init_flag)
     }
 }
 
-#if (defined(IOS) || defined(ANDROID) || defined(WINRT) || defined(PSV))
+#if defined(PSV)
 SDL_MouseWheelEvent transTouchKey(SDL_TouchFingerEvent &finger) {
     static struct FingerPoint {
         float x, y;
@@ -1210,9 +1130,7 @@ bool ONScripter::convTouchKey(SDL_TouchFingerEvent &finger) {
     if (mw.y != 0) return mouseWheelEvent(&mw);
     return false;
 }
-#endif
 
-#if defined(PSV)
 // SDL reports the front panel as a direct touch device and the rear one as indirect.
 bool ONScripter::touchIgnored(const SDL_TouchFingerEvent &finger)
 {
@@ -1242,11 +1160,6 @@ void ONScripter::runEventLoop()
     SDL_Event event, tmp_event;
 
     while ( waitEventPresenting(event) ) {
-#if defined(USE_SMPEG)
-        // required to repeat the movie
-        if (layer_smpeg_sample)
-            SMPEG_status(layer_smpeg_sample);
-#endif    
         bool ret = false;
         // ignore continous SDL_MOUSEMOTION
         while (event.type == SDL_MOUSEMOTION || event.type == SDL_FINGERMOTION) {
@@ -1258,17 +1171,13 @@ void ONScripter::runEventLoop()
         }
 
         switch (event.type) {
-#if defined(IOS) || defined(ANDROID) || defined(WINRT) || defined(PSV) 
+#if defined(PSV)
         case SDL_FINGERMOTION:
         {
-#if defined(PSV)
             if (touchIgnored(event.tfinger)) break;
-#endif
             if (!btndown_flag && convTouchKey(event.tfinger)) return;
             tmp_event.motion.x = device_width * event.tfinger.x - (device_width - screen_device_width) / 2;
             tmp_event.motion.y = device_height * event.tfinger.y - (device_height - screen_device_height) / 2;
-            // SDL_Log("## SDL_FINGERDOWN event.tfinger(%f, %f), tmp_event.button(%d, %d)\n", 
-            //     event.tfinger.x, event.tfinger.y, tmp_event.motion.x, tmp_event.motion.y);
             if (mouseMoveEvent( &tmp_event.motion )) return;
             if (btndown_flag){
                 event.button.type = SDL_MOUSEBUTTONDOWN;
@@ -1284,9 +1193,7 @@ void ONScripter::runEventLoop()
             break;
         case SDL_FINGERDOWN:
         {
-#if defined(PSV)
             if (touchIgnored(event.tfinger)) break;
-#endif
             convTouchKey(event.tfinger);
             tmp_event.motion.x = device_width * event.tfinger.x - (device_width - screen_device_width) / 2;
             tmp_event.motion.y = device_height * event.tfinger.y - (device_height - screen_device_height) / 2;
@@ -1312,9 +1219,7 @@ void ONScripter::runEventLoop()
             break;
         case SDL_FINGERUP:
         {
-#if defined(PSV)
             if (touchIgnored(event.tfinger)) break;
-#endif
             if (num_fingers == 0) break;
             {
                 tmp_event.button.type = SDL_MOUSEBUTTONUP;
@@ -1332,7 +1237,6 @@ void ONScripter::runEventLoop()
         }
             break;
 #endif
-#if !defined(ANDROID) && !defined(IOS) && !defined(WINRT)
           case SDL_MOUSEMOTION:
             if (mouseMoveEvent( &event.motion )) return;
             if (btndown_flag){
@@ -1363,7 +1267,6 @@ void ONScripter::runEventLoop()
             ret = mouseWheelEvent(&event.wheel);
             if (ret) return;
             break;
-#endif
           case SDL_JOYBUTTONDOWN:
             event.key.type = SDL_KEYDOWN;
             event.key.keysym.sym = transJoystickButton(event.jbutton.button);
@@ -1468,12 +1371,9 @@ void ONScripter::runEventLoop()
               case SDL_WINDOWEVENT_FOCUS_GAINED:
                   Mix_ResumeMusic();
                   Mix_Resume(-1);
-#if defined(ANDROID) || defined(PSV) 
-                  if (compatibilityMode) repaintCommand();
-                  // thats why window size changes !!!
-                  // SDL_SetWindowSize( window, screen_device_width, screen_device_height);
+#if defined(PSV)
                   repaintCommand();
-#endif //ANDROID
+#endif
                   break;
               }
               //SDL_RenderPresent(renderer);

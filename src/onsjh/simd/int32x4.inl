@@ -25,11 +25,7 @@
 namespace simd {
   //Logical
   inline uint32x4 operator|(uint32x4 a, uint32x4 b) {
-#ifdef USE_SIMD_X86_SSE2
-    return _mm_or_si128(a, b);  //POR xmm1, xmm2
-#elif USE_SIMD_ARM_NEON
     return vorrq_u32(a, b);
-#endif
   }
 
   inline uint32x4 operator|=(uint32x4 &a, uint32x4 b) {

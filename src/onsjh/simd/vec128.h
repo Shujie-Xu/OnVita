@@ -31,29 +31,15 @@ namespace simd {
   class uint16x4;
   class uint16x8;
   class ivec128 {
-#ifdef USE_SIMD_X86_SSE2
-    __m128i v_;
-#endif
   public:
     ivec128() = default;
     ivec128(const ivec128&) = default;
     ivec128 &operator=(const ivec128&) = default;
-#ifdef USE_SIMD_X86_SSE2
-    ivec128(__m128i v) : v_(v) {};
-    operator __m128i() const { return v_; }
-    operator uint8x4() const { return v_; }
-    operator uint8x8() const { return v_; }
-    operator uint8x16() const { return v_; }
-    operator uint16x4() const { return v_; }
-    operator uint16x8() const { return v_; }
-    static ivec128 zero() { return _mm_setzero_si128(); }
-#elif USE_SIMD_ARM_NEON
     static ivec128 zero() { return ivec128(); }
     operator uint8x4() const { return uint8x4(); }
     operator uint8x8() const { return uint8x8(); }
     operator uint8x16() const { return uint8x16(); }
     operator uint16x4() const { return uint16x4(); }
     operator uint16x8() const { return uint16x8(); }
-#endif
   };
 }

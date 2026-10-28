@@ -25,7 +25,7 @@
 #include "ScriptParser.h"
 #include "Utils.h"
 #include <math.h>
-#if defined(LINUX) || defined(MACOSX) || defined(IOS)
+#if defined(LINUX) || defined(MACOSX)
 #include <sys/stat.h>
 #endif
 
@@ -241,9 +241,7 @@ int ScriptParser::shadedistanceCommand()
     return RET_CONTINUE;
 }
 
-#ifdef USE_BUILTIN_LAYER_EFFECTS
 #include "builtin_layer.h"
-#endif
 
 int ScriptParser::setlayerCommand()
 {
@@ -254,11 +252,6 @@ int ScriptParser::setlayerCommand()
     int interval = script_h.readInt();
     const char *dll = script_h.readStr();
 
-    #ifndef USE_BUILTIN_LAYER_EFFECTS
-    utils::printError("setlayer: layer effect support not available (%d,%d,'%s')",
-        no, interval, dll);
-    return RET_CONTINUE;
-    #else
     LayerInfo *layer = &layer_info[no];
     layer->interval = interval;
     if (layer->handler) delete layer->handler;
@@ -281,7 +274,6 @@ int ScriptParser::setlayerCommand()
 
     utils::printInfo("Setup layer effect for '%s'.\n", dll);
     layer->handler = handler;
-    #endif // ndef USE_BUILTIN_LAYER_EFFECTS
 
     return RET_CONTINUE;
 }
@@ -354,7 +346,7 @@ int ScriptParser::savedirCommand()
         save_dir = new char[ strlen(archive_path) + strlen(path) + 2 ];
         sprintf( save_dir, "%s%s%c", archive_path, path, DELIMITER );
 
-#if defined(LINUX) || defined(MACOSX) || defined(IOS)
+#if defined(LINUX) || defined(MACOSX)
         struct stat buf;
         if ( stat( save_dir, &buf ) != 0 ){
             fprintf(stderr, "savedir: %s doesn't exist.\n", save_dir);
@@ -755,9 +747,7 @@ int ScriptParser::luacallCommand()
 {
     const char *label = script_h.readLabel();
 
-#ifdef USE_LUA
     lua_handler.addCallback(label);
-#endif
     
     return RET_CONTINUE;
 }

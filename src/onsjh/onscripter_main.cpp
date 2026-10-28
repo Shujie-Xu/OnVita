@@ -35,23 +35,6 @@
 ONScripter ons;
 Coding2UTF16 *coding2utf16 = NULL;
 
-#if defined(IOS)
-#import <Foundation/NSArray.h>
-#import <UIKit/UIKit.h>
-#import "DataCopier.h"
-#import "DataDownloader.h"
-#import "ScriptSelector.h"
-#import "MoviePlayer.h"
-#endif
-
-#ifdef ANDROID
-#include <unistd.h>
-#endif
-
-#ifdef WINRT
-#include "ScriptSelector.h"
-#endif
-
 void optionHelp()
 {
     printf( "Usage: onscripter [option ...]\n" );
@@ -89,17 +72,6 @@ void optionVersion()
     printf("This is free software; see the source for copying conditions.\n");
     exit(0);
 }
-
-
-#if defined(IOS)
-extern "C" void playVideoIOS(const char *filename, bool click_flag, bool loop_flag)
-{
-    NSString *str = [[NSString alloc] initWithUTF8String:filename];
-    id obj = [MoviePlayer alloc];
-    [[obj init] play:str click : click_flag loop : loop_flag];
-    [obj release];
-}
-#endif
 
 void parseOption(int argc, char *argv[]) {
     while (argc > 0) 
@@ -178,7 +150,7 @@ void parseOption(int argc, char *argv[]) {
 			else if (!strcmp(argv[0]+1, "-no-vsync")){
 			    ons.setVsyncOff();
 			}
-#if defined(ANDROID) || defined(PSV)
+#if defined(PSV)
             else if ( !strcmp(argv[0]+1, "-compatible") ){
                 ons.setCompatibilityMode();
             }
@@ -228,55 +200,6 @@ extern "C"
         ons.enableButtonShortCut();
         // Glyphs are then read from memory instead of the memory card.
         ons.setFontCache();
-    #elif defined(WINRT)
-        {
-            ScriptSelector ss;
-            ons.setArchivePath(ss.selectedPath.c_str());
-        }
-        ons.disableRescale();
-    #elif defined(ANDROID)
-        ons.enableButtonShortCut();
-    #endif
-
-    #if defined(IOS)
-    #if defined(HAVE_CONTENTS)
-        if ([[[DataCopier alloc] init] copy]) exit(-1);
-    #endif
-
-        // scripts and archives are stored under /Library/Caches
-        NSArray* cpaths = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
-        NSString* cpath = [[cpaths objectAtIndex : 0] stringByAppendingPathComponent:@"ONS"];
-        char filename[256];
-        strcpy(filename, [cpath UTF8String]);
-        ons.setArchivePath(filename);
-
-        // output files are stored under /Documents
-        NSArray* dpaths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
-        NSString* dpath = [[dpaths objectAtIndex : 0] stringByAppendingPathComponent:@"ONS"];
-        strcpy(filename, [dpath UTF8String]);
-        ons.setSaveDir(filename);
-
-    #if defined(ZIP_URL)
-        if ([[[DataDownloader alloc] init] download]) exit(-1);
-    #endif
-
-    #if defined(USE_SELECTOR)
-        // scripts and archives are stored under /Library/Caches
-        cpath = [[[ScriptSelector alloc] initWithStyle:UITableViewStylePlain] select];
-        strcpy(filename, [cpath UTF8String]);
-        ons.setArchivePath(filename);
-
-        // output files are stored under /Documents
-        dpath = [[dpaths objectAtIndex : 0] stringByAppendingPathComponent:[cpath lastPathComponent]];
-        NSFileManager *fm = [NSFileManager defaultManager];
-        [fm createDirectoryAtPath : dpath withIntermediateDirectories : YES attributes : nil error : nil];
-        strcpy(filename, [dpath UTF8String]);
-        ons.setSaveDir(filename);
-    #endif
-
-    #if defined(RENDER_FONT_OUTLINE)
-        ons.renderFontOutline();
-    #endif
     #endif
 
         // ----------------------------------------

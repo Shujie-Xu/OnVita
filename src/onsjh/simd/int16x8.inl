@@ -25,11 +25,7 @@
 namespace simd {
   //Arithmetic
   inline uint16x8 operator-(uint16x8 a, uint16x8 b) {
-#ifdef USE_SIMD_X86_SSE2
-    return _mm_sub_epi16(a, b); //PSUBW xmm1, xmm2
-#elif USE_SIMD_ARM_NEON
     return vsubq_u16(a, b);
-#endif
   }
 
   inline uint16x8 operator-=(uint16x8 &a, uint16x8 b) {
@@ -37,11 +33,7 @@ namespace simd {
   }
 
   inline uint16x8 operator*(uint16x8 a, uint16x8 b) {
-#ifdef USE_SIMD_X86_SSE2
-    return _mm_mullo_epi16(a, b); //PMULLW xmm1, xmm2
-#elif USE_SIMD_ARM_NEON
     return vmulq_u16(a, b);
-#endif
   }
 
   inline uint16x8 operator*=(uint16x8 &a, uint16x8 b) {
@@ -50,30 +42,18 @@ namespace simd {
 
   //Miscellaneous
   inline uint8x16 pack_hz(uint16x8 a, uint16x8 b) {
-#ifdef USE_SIMD_X86_SSE2
-    return _mm_packus_epi16(a, b);
-#elif USE_SIMD_ARM_NEON
     return vuzpq_u8(reinterpret_cast<uint8x16_t>(static_cast<uint16x8_t>(a)), reinterpret_cast<uint8x16_t>(static_cast<uint16x8_t>(b))).val[0];
-#endif
   }
 
   //Set
   inline void setzero(uint16x8 &a) {
-#ifdef USE_SIMD_X86_SSE2
-    a = _mm_setzero_si128();  //PXOR xmm, xmm
-#elif USE_SIMD_ARM_NEON
     a = veorq_u16(a, a);
-#endif
   }
 
   //Shift
   template<unsigned imm8>
   inline uint16x8 shiftr(uint16x8 a) {
-#ifdef USE_SIMD_X86_SSE2
-    return _mm_srli_epi16(a, imm8); //PSRLW xmm1, imm
-#elif USE_SIMD_ARM_NEON
     return vshrq_n_u16(a, imm8);
-#endif
   }
   
   inline uint16x8 operator>>(uint16x8 a, immint<8> imm8) { return shiftr<8>(a); }

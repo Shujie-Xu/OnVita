@@ -21,33 +21,7 @@
 #pragma once
 #define __SIMD_H__
 
-#ifdef USE_SIMD_X86_AVX2
-#include <immintrin.h>
-#define USE_SIMD_X86_SSSE3 1
-#endif
-
-#ifdef USE_SIMD_X86_SSSE3
-#include <tmmintrin.h>
-#define USE_SIMD_X86_SSE3 1
-#endif
-
-#ifdef USE_SIMD_X86_SSE3
-#include <pmmintrin.h>
-#define USE_SIMD_X86_SSE2 1
-#endif
-
-#ifdef USE_SIMD_X86_SSE2
-#include <emmintrin.h>
-#define USE_SIMD_X86_SSE 1
-#endif
-
-#ifdef USE_SIMD_X86_SSE
-#include <xmmintrin.h>
-#endif
-
-#ifdef USE_SIMD_ARM_NEON
 #include <arm_neon.h>
-#endif
 
 #ifdef __GNUC__
 #define inline static __inline __attribute__((__always_inline__))
@@ -68,7 +42,6 @@ namespace simd {
   };
 }
 
-#if defined(USE_SIMD_X86_SSE2) || defined(USE_SIMD_ARM_NEON)
 #include "int8x4.h"
 #include "int8x4.inl"
 #include "int8x8.h"
@@ -85,14 +58,5 @@ namespace simd {
 #include "int32x4.inl"
 #include "vec128.h"
 #include "vec128.inl"
-#ifdef USE_SIMD_X86_AVX2
-#include "int8x32.h"
-#include "int8x32.inl"
-#include "int16x16.h"
-#include "int16x16.inl"
-#include "vec256.h"
-#include "vec256.inl"
-#endif
-#endif
 
 #undef inline

@@ -26,19 +26,8 @@
 #include <new>
 #include "resize_image.h"
 #include "Utils.h"
-#if defined(USE_OMP_PARALLEL) || defined(USE_PARALLEL)
 #include "Parallel.h"
-#endif
-#ifdef USE_SIMD
 #include "simd/simd.h"
-#endif
-#ifdef USE_STB
-#define STBI_NEON
-#define STBI_ONLY_PNG
-#define STBI_FAILURE_USERMSG 
-#define STB_IMAGE_IMPLEMENTATION
-#include "stb_image.h"
-#endif
 
 SDL_Surface *ONScripter::loadImage(char *filename, bool *has_alpha, int *location, unsigned char *alpha)
 {
@@ -137,29 +126,6 @@ SDL_Surface *ONScripter::createRectangleSurface(char *filename, bool *has_alpha,
     return tmp;
 }
 
-#ifdef USE_STB
-// fill 'data' with 'size' bytes.  return number of bytes actually read
-int read_cb (void *user, char *data, int size) 
-{
-    return SDL_RWread((SDL_RWops*)user, data, 1, size);
-}
-
- // skip the next 'n' bytes, or 'unget' the last -n bytes if negative
-void skip_cb(void *user, int n)
-{
-    SDL_RWseek((SDL_RWops*)user, n, RW_SEEK_CUR);
-}
-
-// returns nonzero if we are at end of file/data
-int eof_cb(void *user) 
-{
-    Sint64 cur = SDL_RWtell((SDL_RWops*)user);
-    Sint64 end = SDL_RWseek((SDL_RWops*)user, 0, RW_SEEK_END);
-    SDL_RWseek((SDL_RWops*)user, cur, RW_SEEK_SET);
-    return cur >= end;
-}
-#endif
-
 SDL_Surface *ONScripter::createSurfaceFromFile(char *filename, bool *has_alpha, int *location)
 {
     unsigned long length = script_h.cBR->getFileLength( filename );
@@ -216,37 +182,7 @@ SDL_Surface *ONScripter::createSurfaceFromFile(char *filename, bool *has_alpha, 
     if (!tmp)
     {
         // void *buf = sce_paf_malloc(800*600*4);
-        // SDL_Log("##### buf=%p\n", buf);
         // free(buf);
-#ifdef USE_STB
-        if(src)
-        {
-            int w=0, h=0, c=0;
-            stbi_io_callbacks cbs = {&read_cb, &skip_cb, &eof_cb};
-            
-            SDL_RWseek(src, 0, RW_SEEK_SET);
-            int res = stbi_info_from_callbacks(&cbs, src,  &w, &h, &c);
-            utils::printInfo("*** USE_STB file [%s], INFO %d (%d, %d, %d) ***\n",  filename, res, w, h, c);
-            
-            SDL_RWseek(src, 0, RW_SEEK_SET);
-            stbi_uc *imgbuf = stbi_load_from_callbacks(&cbs, src, &w, &h, &c, 0);
-            utils::printInfo("*** USE_STB file [%s], IMAGE buf=%p (%d, %d, %d) ***\n", 
-filename, imgbuf, w, h, c);
-            if(imgbuf) 
-            {
-                tmp = SDL_CreateRGBSurfaceFrom(imgbuf, w, h, 8, w*c, 0, 0, 0, 0);
-                stbi_image_free(imgbuf);
-            }
-            else
-            {
-                utils::printError(
-                    "*** USE_STB file [%s], stbi_load_from_callbacks failed, %s ***\n", 
-                    filename, stbi_failure_reason());
-            }
-        }
-            
-        if(!tmp)
-#endif
         utils::printError(" *** can't load file [%s] %s, src=%p ***\n", filename, IMG_GetError(), src);
     }
     
@@ -281,14 +217,6 @@ int ONScripter::resizeSurface( SDL_Surface *src, SDL_Surface *dst )
     return 0;
 }
 
-#if defined(BPP16)
-#define BLEND_PIXEL_MASK(){\
-    Uint32 s1 = (*src1_buffer | *src1_buffer << 16) & 0x07e0f81f; \
-    Uint32 s2 = (*src2_buffer | *src2_buffer << 16) & 0x07e0f81f; \
-    Uint32 mask_rb = (s1 + ((s2-s1) * mask2 >> 5)) & 0x07e0f81f; \
-    *dst_buffer = mask_rb | mask_rb >> 16; \
-}
-#else
 #define BLEND_PIXEL_MASK(){\
     Uint32 temp = *src1_buffer & 0xff00ff;\
     Uint32 mask_rb = (((((*src2_buffer & 0xff00ff) - temp ) * mask2 ) >> 8 ) + temp ) & 0xff00ff;\
@@ -302,25 +230,6 @@ int ONScripter::resizeSurface( SDL_Surface *src, SDL_Surface *dst )
 //                       (*src2_buffer & 0xff00ff) * mask2) >> 8) & 0xff00ff;
 //    Uint32 mask_g  = (((*src1_buffer & 0x00ff00) * mask1 +
 //                       (*src2_buffer & 0x00ff00) * mask2) >> 8) & 0x00ff00;
-#ifdef USE_SIMD
-#ifdef USE_SIMD_X86_AVX2
-static void alphaBlend8Core32(Uint32 *src1_buffer, Uint32 *src2_buffer, Uint32 *dst_buffer,
-    simd::uint16x16 m_lo, simd::uint16x16 m_hi, simd::uint8x32 zero, simd::uint8x32 amask) {
-    using namespace simd;
-    uint8x32 src1 = load256_u(src1_buffer), src2 = load256_u(src2_buffer);
-    uint16x16 src1u = widen_lo(src1, zero);
-    uint16x16 r1 = widen_lo(src2, zero);
-    r1 -= src1u;
-    src1u = widen_hi(src1, zero);
-    uint16x16 r2 = widen_hi(src2, zero);
-    r2 -= src1u;
-    r1 = (r1 * m_lo) >> immint<8>();
-    r2 = (r2 * m_hi) >> immint<8>();
-    uint8x32 r = pack_hz(r1, r2);
-    r = (r + src1) | amask;
-    store256_u(dst_buffer, r);
-}
-#endif
 
 static void alphaBlendCore32(Uint32 *src1_buffer, Uint32 *src2_buffer, Uint32 *dst_buffer,
     simd::uint16x8 m_lo, simd::uint16x8 m_hi, simd::uint8x16 zero, simd::uint8x16 amask) {
@@ -352,7 +261,6 @@ static void alphaBlendPixelCore32(Uint32 *src1_buffer, Uint32 *src2_buffer, Uint
     r += src1;
     *dst_buffer = uint8x4::cvt2i32(r) | 0xff000000;
 }
-#endif
 
 static void alphaBlend32(Uint32 *src1_buffer, Uint32 *src2_buffer, Uint32 *dst_buffer, const Uint32 *mask_buffer,
     Uint32 mask_value, Uint32 overflow_mask, Uint32 mask_surface_w, int rect_x, int rect_w) {
@@ -367,35 +275,13 @@ static void alphaBlend32(Uint32 *src1_buffer, Uint32 *src2_buffer, Uint32 *dst_b
         if (++j2 == mask_surface_w) j2 = 0;
         return mask2;
     };
-#ifdef USE_SIMD
     using namespace simd;
-#ifdef USE_SIMD_X86_AVX2
-    ivec256 zero = ivec256::zero();
-    uint8x32 amask =
-#if SDL_BYTEORDER == SDL_LIL_ENDIAN
-    uint8x32::set(0, 0, 0, 0xFF);
-#else
-    uint8x32::set(0xFF, 0, 0, 0);
-#endif
-    ivec128 zerol = zero.lo();
-    uint8x16 amaskl = amask.lo();
-    while (rect_w >= 8) {
-        alignas(32) Uint32 mask8[8];
-        for (Uint32 &m : mask8) m = next_mask() * 0x01010101;
-        uint8x32 maskv = load256_a(mask8);
-        uint16x16 m_lo = widen_lo(maskv, zero);
-        uint16x16 m_hi = widen_hi(maskv, zero);
-        alphaBlend8Core32(src1_buffer, src2_buffer, dst_buffer, m_lo, m_hi, zero, amask);
-        rect_w -= 8; src1_buffer += 8; src2_buffer += 8; dst_buffer += 8;
-    }
-#else
     ivec128 zerol = ivec128::zero();
     uint8x16 amaskl =
 #if SDL_BYTEORDER == SDL_LIL_ENDIAN
         uint8x16::set(0, 0, 0, 0xFF);
 #else
         uint8x16::set(0xFF, 0, 0, 0);
-#endif
 #endif
     while (rect_w >= 4) {
         alignas(16) Uint32 mask4[4];
@@ -410,31 +296,10 @@ static void alphaBlend32(Uint32 *src1_buffer, Uint32 *src2_buffer, Uint32 *dst_b
         alphaBlendPixelCore32(src1_buffer, src2_buffer, dst_buffer, next_mask(), zerol);
         --rect_w; ++src1_buffer; ++src2_buffer; ++dst_buffer;
     }
-#else
-    for (int j = 0; j < rect_w; j++) {
-        Uint32 mask2 = next_mask();
-        BLEND_PIXEL_MASK();
-        src1_buffer++; src2_buffer++; dst_buffer++;
-    }
-#endif
 }
 
 inline static void alphaBlendConst32(Uint32 *src1_buffer, Uint32 *src2_buffer, Uint32 *dst_buffer, Uint32 mask2, int remain) {
-#ifdef USE_SIMD
     using namespace simd;
-#ifdef USE_SIMD_X86_AVX2
-    ivec256 zero = ivec256::zero();
-    uint16x16 m(mask2);
-    uint8x32 amask =
-#if SDL_BYTEORDER == SDL_LIL_ENDIAN
-        uint8x32::set(0, 0, 0, 0xFF);
-#else
-        uint8x32::set(0xFF, 0, 0, 0);
-#endif
-    ivec128 zerol = zero.lo();
-    uint16x8 ml = m.lo();
-    uint8x16 amaskl = amask.lo();
-#else
     ivec128 zerol = ivec128::zero();
     uint16x8 ml(mask2);
     uint8x16 amaskl =
@@ -442,13 +307,6 @@ inline static void alphaBlendConst32(Uint32 *src1_buffer, Uint32 *src2_buffer, U
         uint8x16::set(0, 0, 0, 0xFF);
 #else
         uint8x16::set(0xFF, 0, 0, 0);
-#endif
-#endif
-#ifdef USE_SIMD_X86_AVX2
-    while (remain >= 8) {
-        alphaBlend8Core32(src1_buffer, src2_buffer, dst_buffer, m, m, zero, amask);
-        remain -= 8; src1_buffer += 8; src2_buffer += 8; dst_buffer += 8;
-    }
 #endif
     while (remain >= 4) {
         alphaBlendCore32(src1_buffer, src2_buffer, dst_buffer, ml, ml, zerol, amaskl);
@@ -458,17 +316,7 @@ inline static void alphaBlendConst32(Uint32 *src1_buffer, Uint32 *src2_buffer, U
         alphaBlendPixelCore32(src1_buffer, src2_buffer, dst_buffer, mask2, zerol);
         --remain; ++src1_buffer; ++src2_buffer; ++dst_buffer;
     }
-#else
-    for (int i = 0; i < remain; ++i, ++src1_buffer, ++src2_buffer, ++dst_buffer) {
-        Uint32 temp = *src1_buffer & 0xff00ff;
-        Uint32 mask_rb = (((((*src2_buffer & 0xff00ff) - temp) * mask2) >> 8) + temp) & 0xff00ff;
-        temp = *src1_buffer & 0x00ff00;
-        Uint32 mask_g = (((((*src2_buffer & 0x00ff00) - temp) * mask2) >> 8) + temp) & 0x00ff00;
-        *dst_buffer = mask_rb | mask_g;
-    }
-#endif
 }
-#endif
 
 // alphaBlend
 // dst: accumulation_surface
@@ -536,11 +384,7 @@ void ONScripter::alphaBlend(SDL_Surface *mask_surface,
             (ONSBuf *)src2->pixels + src2->w * rect.y + rect.x,
             (ONSBuf *)dst->pixels + dst->w * rect.y + rect.x,
             screen_width, mask_surface, &rect, mask_value, lowest_mask, overflow_mask};
-#if defined(USE_PARALLEL) || defined(USE_OMP_PARALLEL)
         parallel::For(0, rect.h, 1, blender, rect.w * rect.h * 2);
-#else
-        for (int i = 0; i < rect.h; i++) blender(i);
-#endif //USE_PARALLEL
     }
     else { // ALPHA_BLEND_CONST
         Uint32 mask2 = mask_value & lowest_mask;
@@ -559,11 +403,7 @@ void ONScripter::alphaBlend(SDL_Surface *mask_surface,
             (ONSBuf *)src2->pixels + src2->w * rect.y + rect.x,
             (ONSBuf *)dst->pixels + dst->w * rect.y + rect.x,
             mask2, screen_width, rect.w};
-#if defined(USE_PARALLEL) || defined(USE_OMP_PARALLEL)
         parallel::For(0, rect.h, 1, blender, rect.h * rect.w);
-#else
-        for (int i = 0; i < rect.h; i++) blender(i);
-#endif //USE_PARALLEL
     }
     
     if ( mask_surface ) SDL_UnlockSurface( mask_surface );
