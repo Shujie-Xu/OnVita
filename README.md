@@ -4,29 +4,75 @@
 
 目标是让现有 ONS 游戏包在 PSV 上获得顺畅的阅读、及时的输入响应，以及简洁的游戏管理界面。
 
-当前提供**基线构建**：以 ONScripter-jh-PSVita（yuri 分支 v0.5.1.3，提交 `01955d7`）为基础，修正编译优化，适配当前 VitaSDK。引擎逻辑、启动器和游戏目录与上游一致，用于在实机上确认编译优化的实际收益。兼容性测试结果尚未产出。
+当前版本 0.1 是首个可试用版本：以 ONScripter-jh-PSVita（yuri 分支 v0.5.1.3，提交 `01955d7`）为基础，修正编译优化，改造画面提交、时钟频率与多线程混合，并换上本项目自己的游戏列表。脚本解释、存档和游戏目录与上游一致。以下结论来自桌面验证和静态分析，尚未在实机上测量。
 
-## 基线构建
+## 安装与使用
+
+1. 用 VitaShell 安装 `OnVita.vpk`。
+2. 把每个游戏放进单独的文件夹，再把文件夹放到 `ux0:onsemu/` 下（也可以放在 `uma0:`、`imc0:`、`ur0:` 的 `onsemu/` 下）。文件夹里需要有引擎能识别的脚本：`0.txt`、`00.txt`、`nscript.dat`、`nscr_sec.dat`、`nscript.___`、`onscript.nt2` 或 `onscript.nt3`。
+3. 从 LiveArea 启动 OnVita，在列表中选择游戏。
+
+游戏目录里有 `default.ttf` 时使用该字体，否则使用内置字体。内置字体是 Noto Sans SC 子集，覆盖 GB2312 和 JIS X 0208，生僻字可能缺字形，这时在游戏目录放入完整字体即可。存档写在游戏目录里，与上游相同。
+
+### 游戏列表
+
+| 操作 | 按键 |
+| --- | --- |
+| 开始游戏 | ○（系统设置为 × 确认时是 ×）、START，或点两下游戏 |
+| 游戏设置 | △ |
+| 翻页 | L / R |
+
+游戏设置包括画面（保持比例 / 拉伸全屏）、文字（阴影 / 描边）、脚本编码（GBK / Shift-JIS）和触摸（前面板 / 前后面板 / 关闭）。设置保存在游戏目录的 `ons_args` 文件中，引擎启动时会读取它；在该文件中手写的其他引擎参数会被保留。所有设置恢复默认时，该文件会被删除。
+
+### 游戏内按键
+
+| 按键 | 作用 |
+| --- | --- |
+| ○ / START | 前进、确认 |
+| × | 按住快进 |
+| △ | 菜单（相当于右键） |
+| □ | 自动模式 |
+| L | 整页显示开关 |
+| R | 跳过模式 |
+| SELECT | 切换文字速度 |
+| ↑ / ↓ | 在选项间移动 |
+| ← / → | 相当于滚轮上 / 下，通常是回看 / 前进 |
+| 触摸 | 单指点击；双指为右键；三指按住快进；滑动相当于滚轮 |
+
+OnVita 的 TITLEID 是 `ONVT00001`，可以与官方 Vita Ons（`VITAONSJH`）同时安装，两者共用 `ux0:onsemu/` 游戏目录。旧启动器保存在 `sittings.txt` 和 `ux0:data/onsemu/ONSConfig.ini` 中的设置不会被读取。
+
+## 相对上游的改动
+
+### 编译优化
 
 上游官方 VPK 的引擎 C++ 代码未开启编译优化。VitaSDK 工具链默认 `CMAKE_CXX_FLAGS` 为空，上游只给 C 代码加了 `-O3`，也未指定构建类型，而引擎几乎全部是 C++。
 
 验证方式（桌面静态分析，非实机测量）：同一份源码分别以 `-O0`、`-O2` 编译。`-O0` 版本中，SIMD 包装函数作为 28 段独立函数体保留；`-O2` 版本中全部被内联，这类函数一个都不剩。在官方 v0.5.1.3 的 `onsjh.bin` 里，能逐字节找到其中 7 段 24–40 字节的 `-O0` 函数体，`-O2` 版本中一段也没有。也就是说，官方构建每混合一个像素，都要经过 `alphaBlendPixelCore32` 等函数调用，以及 NEON 寄存器的栈读写。
 
-本项目默认使用 `RelWithDebInfo`（`-O2 -g`），保留符号，便于解析实机崩溃地址。其余改动：
+本项目默认使用 `RelWithDebInfo`（`-O2 -g`），保留符号，便于解析实机崩溃地址。
 
-- 适配 GCC 15 和新版 vita-headers：补全头文件，删除空的电源回调判断。
-- SDL2 系列库与 freetype 的静态链接顺序改由 pkg-config 提供；新版 SDL2_mixer、SDL2_image 依赖 opus、xmp、webpdemux。
-- 启动器字体换成 Noto Sans SC 子集，覆盖 GB2312、JIS X 0208 和启动器自身文字。上游附带的是苹方，不可再分发。游戏内文字仍使用游戏目录下的 `default.ttf`，与上游一致。
-- 应用名 OnVita，TITLEID `ONVT00001`，可与官方 Vita Ons（`VITAONSJH`）同时安装。两者共用 `ux0:onsemu/` 游戏目录和 `ux0:data/onsemu/ONSConfig.ini`。
+### 画面与性能
+
+- **每次刷新最多提交一帧。** 上游每画一个字、每推进一个动画精灵都会提交一帧；开启垂直同步后，显示队列一满，每次提交都要等一次刷新，出字速度上限约为每秒 60 字，按键也要排在这些等待之后。现在字形和动画只更新纹理，由事件循环在等待输入前提交，两次提交至少间隔一个刷新周期。桌面验证：在按刷新节奏提交的软件渲染器上，30 行即时文字的耗时从 46 秒降到 0.8 秒，回归截图不变。
+- **满频运行。** 启动时把 CPU 设为 444 MHz、总线与 GPU 设为 222 MHz、GPU crossbar 设为 166 MHz。上游没有设置，应用默认运行在较低频率。
+- **三核混合。** 引擎按 `SDL_GetCPUCount()` 拆分混合任务，但 VitaSDK 的 newlib `sysconf()` 无法报告核心数，SDL 因此在 PSV 上返回 1，上游的转场和旋转精灵一直是单线程混合。现在固定使用应用可用的三个核心。此结论来自对 VitaSDK `libc.a` 的反汇编。
+- **遮罩转场。** 去掉逐行的堆分配（多线程时会争用分配器锁），并修正遮罩列回绕晚一步、起点未取模导致的越界读取。
+- **字体缓存。** 默认把字体读入内存，出字时不再读取存储卡。
+
+### 输入与界面
+
+- **触摸。** 上游从手指事件中读取手柄触摸板字段，并假定前面板的编号是 0；SDL 2.32 中前面板编号为 1，所以默认的「仅前面板」模式会忽略所有触摸。现在按设备类型区分前后面板，参数改为 `--touch off|front|both`。SDL 由触摸合成的鼠标事件也已关闭，因为引擎已经处理了手指事件，这些合成事件会让一次点击被处理两次（源码推断，尚未实机确认）。
+- **游戏列表。** 上游的 vita2d 启动器和第二个可执行文件已移除；列表直接内置在引擎中，选中游戏后带 `--root` 参数重新启动自身。
+- **清理。** 删除了无效的 `--textbox` 参数，以及 iOS、Android、WinRT、PSP、x86 SIMD 等本项目不会编译的代码分支，共约 9800 行。
 
 ### 编译
 
 需要 VitaSDK 及以下 vdpm 包：
 
 ```sh
-vdpm install sdl2 sdl2_image sdl2_mixer sdl2_ttf libvita2d libvita2d_ext luajit \
-  libwebp flac mpg123 libvorbis libogg libmikmod libmodplug freetype bzip2 \
-  libpng libjpeg-turbo taihen zlib
+vdpm install sdl2 sdl2_image sdl2_mixer sdl2_ttf luajit libwebp flac mpg123 \
+  libvorbis libogg libmikmod libmodplug freetype bzip2 libpng libjpeg-turbo \
+  taihen zlib
 
 cmake -S . -B build
 make -C build -j vpk          # 生成 build/OnVita.vpk
@@ -99,7 +145,7 @@ test/run.py --engine build-host/src/onsjh/onsjh
 
 ## 实现顺序
 
-1. 建立正确优化的兼容引擎基线。已完成编译和静态验证，等待实机对比。
+1. 建立正确优化的兼容引擎基线，并完成首轮画面提交与混合改造。已完成编译、桌面回归和静态验证，等待实机对比。
 2. 打通无线部署、日志回收与可重复的实机测量，确认《素晴日》等测试包的实际瓶颈。
 3. 按数据改造帧提交、文字与图片处理，再推进 GPU 绘图和资源缓存。
 
