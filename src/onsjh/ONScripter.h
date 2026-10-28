@@ -84,6 +84,7 @@ public:
     // start-up options
 #if defined(PSV)
     void setTouchMode(const char *mode);
+    void setConfirmButton(const char *button);
 #endif
 
     void enableCDAudio();
@@ -348,6 +349,7 @@ private:
     // start-up options
 #if defined(PSV)
     enum { TOUCH_OFF, TOUCH_FRONT, TOUCH_BOTH } touch_mode = TOUCH_FRONT;
+    bool confirm_cross = false; // × advances the text and ○ skips, instead of the reverse
 #endif
     bool cdaudio_flag;
     char *default_font;
@@ -431,6 +433,7 @@ private:
     void flush( int refresh_mode, SDL_Rect *rect=NULL, bool clear_dirty_flag=true, bool direct_flag=false );
     void flushDirect( SDL_Rect &rect, int refresh_mode );
     void updateScreen( SDL_Rect &rect, int refresh_mode );
+    void renderScreen();
     void presentScreen();
     void mouseOverCheck( int x, int y );
     void warpMouse(int x, int y);
@@ -573,6 +576,8 @@ private:
 #if defined(PSV)
     bool convTouchKey(SDL_TouchFingerEvent &finger);
     bool touchIgnored(const SDL_TouchFingerEvent &finger);
+    SDL_Keycode transJoystickButton(Uint8 button) const;
+    void confirmReturnToList();
 #endif
     void runEventLoop();
     bool waitEventPresenting( SDL_Event &event );

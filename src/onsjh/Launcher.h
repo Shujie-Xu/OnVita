@@ -1,6 +1,6 @@
 /* -*- C++ -*-
  *
- *  Launcher.h - game list shown when OnVita starts without a game
+ *  Launcher.h - OnVita's own screens: the game list and the return prompt
  *
  *  Copyright (C) 2026 OnVita contributors
  *
@@ -20,10 +20,18 @@
  */
 #pragma once
 
+#include <SDL2/SDL_render.h>
+#include <functional>
 #include <string>
 #include <vector>
 
 // Lists the game folders directly under roots and lets the user pick one and
 // edit its options, which are kept in the folder's ons_args file for the engine
-// to read. Returns the chosen folder, or an empty string if the window closed.
-std::string runLauncher(const std::vector<std::string> &roots, const char *font_file);
+// to read, and OnVita's own settings. Returns the engine arguments for the
+// chosen game, or nothing if the window closed.
+std::vector<std::string> runLauncher(const std::vector<std::string> &roots);
+
+// Asks over the game screen, which background draws, whether to leave the game
+// for the game list. Input meant for the prompt is consumed; other events are
+// put back for the engine. Returns true if the user chose to leave.
+bool askReturnToList(SDL_Renderer *renderer, bool confirm_cross, const std::function<void()> &background);

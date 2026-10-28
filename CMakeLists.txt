@@ -11,7 +11,7 @@ if(NOT ONVITA_HOST AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
   endif()
 endif()
 
-project(OnVita VERSION 0.1)
+project(OnVita VERSION 0.2)
 
 # The toolchain leaves CMAKE_CXX_FLAGS empty, so a build without a type
 # compiles the engine at -O0. Default to an optimized build that keeps symbols.
@@ -29,12 +29,12 @@ add_subdirectory(src/onsjh)
 
 set(VITA_APP_NAME "OnVita")
 set(VITA_TITLEID  "ONVT00001")
-set(VITA_VERSION  "00.01") # PROJECT_VERSION as XX.YY
+set(VITA_VERSION  "00.02") # PROJECT_VERSION as XX.YY
 
 set(VITA_PACK_ARGS
   -s ${CMAKE_CURRENT_BINARY_DIR}/param.sfo
   -b ${CMAKE_CURRENT_BINARY_DIR}/src/onsjh/onsjh.self
-  -a ${CMAKE_CURRENT_SOURCE_DIR}/asset/NotoSansSC-Regular-subset.otf=default.ttf
+  -a ${CMAKE_CURRENT_SOURCE_DIR}/asset/NotoSansSC-Regular.otf=default.ttf
   -a ${CMAKE_CURRENT_SOURCE_DIR}/asset/icon0.png=sce_sys/icon0.png
   -a ${CMAKE_CURRENT_SOURCE_DIR}/asset/bg.png=sce_sys/livearea/contents/bg.png
   -a ${CMAKE_CURRENT_SOURCE_DIR}/asset/startup.png=sce_sys/livearea/contents/startup.png

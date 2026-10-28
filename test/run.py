@@ -23,7 +23,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parent
 SCENES = ROOT / "scenes"
 EXPECTED = ROOT / "expected.txt"
-FONT = ROOT.parent / "asset" / "NotoSansSC-Regular-subset.otf"
+FONT = ROOT.parent / "asset" / "NotoSansSC-Regular.otf"
 TIMEOUT = 30
 
 

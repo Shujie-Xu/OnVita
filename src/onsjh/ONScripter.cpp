@@ -384,6 +384,13 @@ void ONScripter::setTouchMode(const char *mode)
     else if (!strcmp(mode, "both")) touch_mode = TOUCH_BOTH;
     else utils::printError("unknown touch mode %s (expected off, front or both)\n", mode);
 }
+
+void ONScripter::setConfirmButton(const char *button)
+{
+    if (!strcmp(button, "circle")) confirm_cross = false;
+    else if (!strcmp(button, "cross")) confirm_cross = true;
+    else utils::printError("unknown confirm button %s (expected circle or cross)\n", button);
+}
 #endif
 void ONScripter::setVsyncOff() {
     vsync = false;
@@ -743,7 +750,7 @@ void ONScripter::updateScreen(SDL_Rect &rect, int refresh_mode)
     present_pending = true;
 }
 
-void ONScripter::presentScreen()
+void ONScripter::renderScreen()
 {
 #if defined(PSV)
     SDL_Rect dst_rect = {0, 0, device_width, device_height};
@@ -754,6 +761,11 @@ void ONScripter::presentScreen()
 #else
     SDL_RenderCopy(renderer, texture, NULL, &render_view_rect);
 #endif
+}
+
+void ONScripter::presentScreen()
+{
+    renderScreen();
     SDL_RenderPresent(renderer);
 
     // The whole texture was copied, so the screen matches accumulation_surface again.

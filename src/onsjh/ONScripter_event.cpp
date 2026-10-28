@@ -25,6 +25,9 @@
 
 #include "ONScripter.h"
 #include "Utils.h"
+#if defined(PSV)
+#include "Launcher.h"
+#endif
 #if defined(LINUX)
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -106,10 +109,13 @@ ONS_Key transKey(ONS_Key key)
     return key;
 }
 
-ONS_Key transJoystickButton(Uint8 button)
+#if defined(PSV)
+enum { VITA_CIRCLE = 1, VITA_CROSS = 2, VITA_START = 11 };
+
+// START is not mapped: it asks to return to the game list.
+SDL_Keycode ONScripter::transJoystickButton(Uint8 button) const
 {
-#if defined(PSV)    
-	SDL_Keycode button_map[] = {
+	static const SDL_Keycode button_map[] = {
 		SDLK_ESCAPE, /* TRIANGLE */
 		SDLK_RETURN, /* CIRCLE   */
 		SDLK_RCTRL,  /* CROSS    */
@@ -121,14 +127,12 @@ ONS_Key transJoystickButton(Uint8 button)
 		SDLK_UP,     /* UP       */
 		SDLK_RIGHT,  /* RIGHT    */
 		SDLK_0,      /* SELECT   */
-		SDLK_SPACE,  /* START    */
-		SDLK_UNKNOWN,/* HOME     */ /* kernel mode only */
-		SDLK_UNKNOWN,/* HOLD     */
 	};
-    return button_map[button];
-#endif
-    return SDLK_UNKNOWN;
+    if (confirm_cross && (button == VITA_CIRCLE || button == VITA_CROSS))
+        button = VITA_CIRCLE + VITA_CROSS - button;
+    return button < SDL_arraysize(button_map) ? button_map[button] : SDLK_UNKNOWN;
 }
+#endif
 
 SDL_KeyboardEvent transJoystickAxis(SDL_JoyAxisEvent &jaxis)
 {
@@ -1137,6 +1141,19 @@ bool ONScripter::touchIgnored(const SDL_TouchFingerEvent &finger)
     return touch_mode == TOUCH_OFF ||
         (touch_mode == TOUCH_FRONT && SDL_GetTouchDeviceType(finger.touchId) != SDL_TOUCH_DEVICE_DIRECT);
 }
+
+// Leaving takes the same way out as the game's own end, which saves the global
+// variables and returns to the game list.
+void ONScripter::confirmReturnToList()
+{
+    Mix_Pause(-1);
+    Mix_PauseMusic();
+    bool leave = askReturnToList(renderer, confirm_cross, [this]{ renderScreen(); });
+    Mix_ResumeMusic();
+    Mix_Resume(-1);
+    if (leave) endCommand();
+    presentScreen();
+}
 #endif
 
 // Waits for the next event and presents a pending frame on the way. Presents are
@@ -1267,12 +1284,17 @@ void ONScripter::runEventLoop()
             ret = mouseWheelEvent(&event.wheel);
             if (ret) return;
             break;
+#if defined(PSV)
           case SDL_JOYBUTTONDOWN:
+            if (event.jbutton.button == VITA_START){
+                confirmReturnToList();
+                break;
+            }
             event.key.type = SDL_KEYDOWN;
             event.key.keysym.sym = transJoystickButton(event.jbutton.button);
             if(event.key.keysym.sym == SDLK_UNKNOWN)
                 break;
-            
+#endif
           case SDL_KEYDOWN:
             event.key.keysym.sym = transKey(event.key.keysym.sym);
             ret = keyDownEvent( &event.key );
@@ -1281,12 +1303,13 @@ void ONScripter::runEventLoop()
             if (ret) return;
             break;
 
+#if defined(PSV)
           case SDL_JOYBUTTONUP:
             event.key.type = SDL_KEYUP;
             event.key.keysym.sym = transJoystickButton(event.jbutton.button);
             if(event.key.keysym.sym == SDLK_UNKNOWN)
                 break;
-            
+#endif
           case SDL_KEYUP:
             event.key.keysym.sym = transKey(event.key.keysym.sym);
             keyUpEvent( &event.key );

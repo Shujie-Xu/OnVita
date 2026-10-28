@@ -2797,6 +2797,10 @@ int ONScripter::endCommand()
 {
     quit();
     stopSMPEG();
+#if defined(PSV)
+    // Back to the game list rather than out of OnVita.
+    sceAppMgrLoadExec("app0:eboot.bin", NULL, NULL);
+#endif
     exit(0);
     return RET_CONTINUE; // dummy
 }

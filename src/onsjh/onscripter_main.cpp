@@ -58,6 +58,7 @@ void optionHelp()
     printf( "      --no-vsync\tpresent frames without waiting for vertical sync\n");
 #if defined(PSV)
     printf( "      --touch mode\tuse the touch panels: off, front (default) or both\n");
+    printf( "      --confirm button\tadvance the text with circle (default) or cross\n");
 #endif
     printf( "  -h, --help\t\tshow this help and exit\n");
     printf( "  -v, --version\t\tshow the version information and exit\n");
@@ -159,13 +160,16 @@ void parseOption(int argc, char *argv[]) {
                 argv++;
                 ons.setSaveDir(argv[0]);
             }
-#if defined(PSV)
             else if ( !strcmp(argv[0]+1, "-touch") ){
                 argc--;
                 argv++;
                 ons.setTouchMode(argv[0]);
             }
-#endif
+            else if ( !strcmp(argv[0]+1, "-confirm") ){
+                argc--;
+                argv++;
+                ons.setConfirmButton(argv[0]);
+            }
 #endif
             else{
                 utils::printInfo(" unknown option %s\n", argv[0]);
@@ -247,11 +251,13 @@ int main(int argc, char *argv[])
 #if defined(PSV)
     // Started from the LiveArea: let the user pick a game, then restart with it.
     if (argc <= 1){
-        std::string game = runLauncher({"ux0:onsemu", "uma0:onsemu", "imc0:onsemu", "ur0:onsemu"}, "app0:default.ttf");
-        if (game.empty()) return 0;
-        const char *args[] = {"--root", game.c_str(), NULL};
-        int ret = sceAppMgrLoadExec("app0:eboot.bin", (char * const *)args, NULL);
-        utils::printError("can't restart with %s: 0x%08x\n", game.c_str(), ret);
+        std::vector<std::string> args = runLauncher({"ux0:onsemu", "uma0:onsemu", "imc0:onsemu", "ur0:onsemu"});
+        if (args.empty()) return 0;
+        std::vector<char*> exec_args;
+        for (std::string &arg : args) exec_args.push_back(&arg[0]);
+        exec_args.push_back(NULL);
+        int ret = sceAppMgrLoadExec("app0:eboot.bin", exec_args.data(), NULL);
+        utils::printError("can't restart with %s: 0x%08x\n", args[1].c_str(), ret);
         return 1;
     }
 #endif
