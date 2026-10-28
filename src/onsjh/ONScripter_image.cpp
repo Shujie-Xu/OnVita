@@ -356,7 +356,17 @@ static void alphaBlendPixelCore32(Uint32 *src1_buffer, Uint32 *src2_buffer, Uint
 
 static void alphaBlend32(Uint32 *src1_buffer, Uint32 *src2_buffer, Uint32 *dst_buffer, const Uint32 *mask_buffer,
     Uint32 mask_value, Uint32 overflow_mask, Uint32 mask_surface_w, int rect_x, int rect_w) {
-    int j2 = rect_x;
+    // The mask tiles horizontally; next_mask() walks it from rect_x.
+    Uint32 j2 = rect_x % mask_surface_w;
+    auto next_mask = [&]() -> Uint32 {
+        Uint32 mask = mask_buffer[j2] & 0xFF, mask2 = 0;
+        if (mask_value > mask) {
+            mask2 = mask_value - mask;
+            if (mask2 & overflow_mask) mask2 = 0xFF;
+        }
+        if (++j2 == mask_surface_w) j2 = 0;
+        return mask2;
+    };
 #ifdef USE_SIMD
     using namespace simd;
 #ifdef USE_SIMD_X86_AVX2
@@ -369,6 +379,15 @@ static void alphaBlend32(Uint32 *src1_buffer, Uint32 *src2_buffer, Uint32 *dst_b
 #endif
     ivec128 zerol = zero.lo();
     uint8x16 amaskl = amask.lo();
+    while (rect_w >= 8) {
+        alignas(32) Uint32 mask8[8];
+        for (Uint32 &m : mask8) m = next_mask() * 0x01010101;
+        uint8x32 maskv = load256_a(mask8);
+        uint16x16 m_lo = widen_lo(maskv, zero);
+        uint16x16 m_hi = widen_hi(maskv, zero);
+        alphaBlend8Core32(src1_buffer, src2_buffer, dst_buffer, m_lo, m_hi, zero, amask);
+        rect_w -= 8; src1_buffer += 8; src2_buffer += 8; dst_buffer += 8;
+    }
 #else
     ivec128 zerol = ivec128::zero();
     uint8x16 amaskl =
@@ -378,51 +397,24 @@ static void alphaBlend32(Uint32 *src1_buffer, Uint32 *src2_buffer, Uint32 *dst_b
         uint8x16::set(0xFF, 0, 0, 0);
 #endif
 #endif
-    Uint32 *mask2 = new Uint32[rect_w];
-    for (int i = 0; i < rect_w; ++i) {
-        Uint32 mask2i = 0;
-        Uint32 mask = *(mask_buffer + j2) & 0xFF;
-        if (mask_value > mask) {
-            mask2i = mask_value - mask;
-            if (mask2i & overflow_mask) mask2i = 0xFF;
-        }
-        uint8x16 vec = uint8x16((Uint8)mask2i);
-        store_u_32(mask2 + i, vec);
-        j2 = j2 >= mask_surface_w ? 0 : j2 + 1;
-    }
-    Uint32* mask2p = mask2;
-#ifdef USE_SIMD_X86_AVX2
-    while (rect_w >= 8) {
-        uint8x32 maskv = load256_a(mask2p);
-        uint16x16 m_lo = widen_lo(maskv, zero);
-        uint16x16 m_hi = widen_hi(maskv, zero);
-        alphaBlend8Core32(src1_buffer, src2_buffer, dst_buffer, m_lo, m_hi, zero, amask);
-        rect_w -= 8; src1_buffer += 8; src2_buffer += 8; dst_buffer += 8; mask2p += 8;
-    }
-#endif
     while (rect_w >= 4) {
-        uint8x16 maskv = load_a(mask2p);
+        alignas(16) Uint32 mask4[4];
+        for (Uint32 &m : mask4) m = next_mask() * 0x01010101;
+        uint8x16 maskv = load_a(mask4);
         uint16x8 m_lo = widen_lo(maskv, zerol);
         uint16x8 m_hi = widen_hi(maskv, zerol);
         alphaBlendCore32(src1_buffer, src2_buffer, dst_buffer, m_lo, m_hi, zerol, amaskl);
-        rect_w -= 4; src1_buffer += 4; src2_buffer += 4; dst_buffer += 4; mask2p +=4;
+        rect_w -= 4; src1_buffer += 4; src2_buffer += 4; dst_buffer += 4;
     }
     while (rect_w > 0) {
-        alphaBlendPixelCore32(src1_buffer, src2_buffer, dst_buffer, *((Uint8*)mask2p), zerol);
-        --rect_w; ++src1_buffer; ++src2_buffer; ++dst_buffer; ++mask2p;
+        alphaBlendPixelCore32(src1_buffer, src2_buffer, dst_buffer, next_mask(), zerol);
+        --rect_w; ++src1_buffer; ++src2_buffer; ++dst_buffer;
     }
-    delete[] mask2;
 #else
     for (int j = 0; j < rect_w; j++) {
-        Uint32 mask2 = 0;
-        Uint32 mask = *(mask_buffer + j2) & 0xFF;
-        if (mask_value > mask) {
-            mask2 = mask_value - mask;
-            if (mask2 & overflow_mask) mask2 = 0xFF;
-        }
+        Uint32 mask2 = next_mask();
         BLEND_PIXEL_MASK();
         src1_buffer++; src2_buffer++; dst_buffer++;
-        j2 = j2 >= mask_surface_w ? 0 : j2 + 1;
     }
 #endif
 }
