@@ -7,3 +7,4 @@
 *.map
 *.log
 /build-host/
+__pycache__/

@@ -86,8 +86,7 @@ public:
     // ----------------------------------------
     // start-up options
 #if defined(PSV)
-	void enableTextBox();
-	void setTouchMode(const char* str);
+    void setTouchMode(const char *mode);
 #endif
 
     void enableCDAudio();
@@ -351,8 +350,7 @@ private:
 
     // start-up options
 #if defined(PSV)
-	bool textBox = true;
-	char *touchMode;
+    enum { TOUCH_OFF, TOUCH_FRONT, TOUCH_BOTH } touch_mode = TOUCH_FRONT;
 #endif
     bool cdaudio_flag;
     char *default_font;
@@ -582,6 +580,9 @@ private:
     void timerEvent(bool init_flag);
 #if (defined(IOS) || defined(ANDROID) || defined(WINRT) || defined(PSV) )
     bool convTouchKey(SDL_TouchFingerEvent &finger);
+#endif
+#if defined(PSV)
+    bool touchIgnored(const SDL_TouchFingerEvent &finger);
 #endif
     void runEventLoop();
     bool waitEventPresenting( SDL_Event &event );

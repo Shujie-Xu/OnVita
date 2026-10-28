@@ -28,6 +28,9 @@
 #include "gbk2utf16.h"
 #include "sjis2utf16.h"
 #include "version.h"
+#if defined(PSV)
+#include "Launcher.h"
+#endif
 
 ONScripter ons;
 Coding2UTF16 *coding2utf16 = NULL;
@@ -69,6 +72,10 @@ void optionHelp()
     printf( "      --enc:sjis\tuse sjis coding script\n");
     printf( "      --debug:1\t\tprint debug info\n");
     printf( "      --fontcache\tcache default font\n");
+    printf( "      --no-vsync\tpresent frames without waiting for vertical sync\n");
+#if defined(PSV)
+    printf( "      --touch mode\tuse the touch panels: off, front (default) or both\n");
+#endif
     printf( "  -h, --help\t\tshow this help and exit\n");
     printf( "  -v, --version\t\tshow the version information and exit\n");
     exit(0);
@@ -181,14 +188,11 @@ void parseOption(int argc, char *argv[]) {
                 ons.setSaveDir(argv[0]);
             }
 #if defined(PSV)
-			else if (!strcmp(argv[0] + 1, "-textbox")) {
-				ons.enableTextBox();
-			}
-			else if (!strcmp(argv[0] + 1, "-touch-mode")) {
-				argc--;
-				argv++;
-				ons.setTouchMode(argv[0]);
-			}
+            else if ( !strcmp(argv[0]+1, "-touch") ){
+                argc--;
+                argv++;
+                ons.setTouchMode(argv[0]);
+            }
 #endif
 #endif
             else{
@@ -207,8 +211,8 @@ extern "C"
 {
     int ons_main(int argc, char *argv[])
     {
-        utils::printInfo("ONScripter-Jh version %s (%s, %d.%02d)\n",
-            ONS_JH_VERSION, ONS_VERSION, NSC_VERSION / 100, NSC_VERSION % 100);
+        utils::printInfo("OnVita %s (ONScripter-Jh %s, %s, %d.%02d)\n",
+            ONVITA_VERSION, ONS_JH_VERSION, ONS_VERSION, NSC_VERSION / 100, NSC_VERSION % 100);
         for(int i=0; i<argc; i++)
 		{
 			SDL_Log("## ons_main argv[%d] %s\n", i, argv[i]);
@@ -222,6 +226,8 @@ extern "C"
         ons.setCompatibilityMode();
         ons.disableRescale();
         ons.enableButtonShortCut();
+        // Glyphs are then read from memory instead of the memory card.
+        ons.setFontCache();
     #elif defined(WINRT)
         {
             ScriptSelector ss;
@@ -291,10 +297,11 @@ extern "C"
             char **args = new char*[16];
             int argn = 0;
             args[argn] = new char[64];
-            while (argn < 16 && (fscanf(fp, "%s", args[argn]) > 0)) {
+            while (argn < 16 && (fscanf(fp, "%63s", args[argn]) > 0)) {
                 ++argn;
                 if (argn < 16) args[argn] = new char[64];
             }
+            fclose(fp);
             parseOption(argn, args);
             for (int i = 0; i < argn; ++i) delete[] args[i];
             delete[] args;
@@ -312,28 +319,18 @@ extern "C"
     }
 }
 
-#ifndef PSV_STATIC
 int main(int argc, char *argv[])
 {
-    char *_argv[] = 
-    {
-        "app0:eboot.bin",
-        "--fullscreen",
-        "--fontcache",
-        "--textbox",
-        "--root",
-        "ux0:data/onsemu/120_chs",
-        "--touch-mode",
-        "use_front_only_touch"
-    };
-    if(argc>1)
-    {
-        ons_main(argc, argv);
+#if defined(PSV)
+    // Started from the LiveArea: let the user pick a game, then restart with it.
+    if (argc <= 1){
+        std::string game = runLauncher({"ux0:onsemu", "uma0:onsemu", "imc0:onsemu", "ur0:onsemu"}, "app0:default.ttf");
+        if (game.empty()) return 0;
+        const char *args[] = {"--root", game.c_str(), NULL};
+        int ret = sceAppMgrLoadExec("app0:eboot.bin", (char * const *)args, NULL);
+        utils::printError("can't restart with %s: 0x%08x\n", game.c_str(), ret);
+        return 1;
     }
-    else
-    {
-        ons_main(sizeof(_argv)/sizeof(char*), _argv);
-    }
-
-}
 #endif
+    return ons_main(argc, argv);
+}

@@ -51,9 +51,11 @@ if(VITA)
   pkg_check_modules(ENGINE_LIBS REQUIRED SDL2_mixer SDL2_image SDL2_ttf luajit bzip2)
 
   # vita_sbrk.c lifts newlib's 32 MiB heap limit.
-  add_executable(${PROJECT_NAME} ../common/vita_sbrk.c ${ONSJH_SOURCES})
+  add_executable(${PROJECT_NAME} ../common/vita_sbrk.c Launcher.cpp ${ONSJH_SOURCES})
   target_link_libraries(${PROJECT_NAME}
     ${ENGINE_LIBS_STATIC_LIBRARIES}
+    SceAppMgr_stub
+    SceAppUtil_stub
     SceAvPlayer_stub
     SceKernelThreadMgr_stub
     ScePower_stub
@@ -78,6 +80,7 @@ target_include_directories(${PROJECT_NAME} BEFORE PRIVATE
   ${ENGINE_LIBS_INCLUDE_DIRS}
 )
 target_compile_definitions(${PROJECT_NAME} PRIVATE
+  ONVITA_VERSION="${CMAKE_PROJECT_VERSION}"
   USE_LUA USE_SIMD USE_SIMD_ARM_NEON
   USE_BUILTIN_EFFECTS USE_BUILTIN_LAYER_EFFECTS
   USE_PARALLEL

@@ -108,6 +108,10 @@ void ONScripter::initSDL()
     /* ---------------------------------------- */
     /* Initialize SDL */
 
+#if defined(PSV)
+    // Touches are handled as finger events; synthetic mouse events would repeat them.
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+#endif
     if ( SDL_Init( SDL_INIT_VIDEO | SDL_INIT_TIMER | SDL_INIT_AUDIO ) < 0 )
     {
         utils::printError("Couldn't initialize SDL: %s\n", SDL_GetError());
@@ -227,8 +231,7 @@ void ONScripter::initSDL()
     {
         scale_ratio = (float)screen_device_height / screen_height;
     }
-    SDL_Log("## ONScripter::initSDL() touchMode=%s\n, shift(%d, %d)\n", 
-        touchMode, screen_device_shiftx, screen_device_shifty);
+    SDL_Log("## ONScripter::initSDL() shift(%d, %d)\n", screen_device_shiftx, screen_device_shifty);
 #endif
     Uint32 render_flag = SDL_RENDERER_ACCELERATED;
     if (vsync) render_flag |= SDL_RENDERER_PRESENTVSYNC;
@@ -395,13 +398,12 @@ void ONScripter::setCompatibilityMode()
     compatibilityMode = true;
 }
 #if defined(PSV)
-void ONScripter::enableTextBox()
+void ONScripter::setTouchMode(const char *mode)
 {
-	textBox = true;
-}
-void ONScripter::setTouchMode(const char* str)
-{
-	setStr(&touchMode, str);
+    if (!strcmp(mode, "off")) touch_mode = TOUCH_OFF;
+    else if (!strcmp(mode, "front")) touch_mode = TOUCH_FRONT;
+    else if (!strcmp(mode, "both")) touch_mode = TOUCH_BOTH;
+    else utils::printError("unknown touch mode %s (expected off, front or both)\n", mode);
 }
 #endif
 void ONScripter::setVsyncOff() {
@@ -506,6 +508,11 @@ int ONScripter::init()
     else{
         font_file = new char[ strlen(archive_path) + strlen(FONT_FILE) + 1 ];
         sprintf( font_file, "%s%s", archive_path, FONT_FILE );
+#if defined(PSV)
+        // Games that ship no font use the one bundled with OnVita.
+        if (FILE *fp = ::fopen(font_file, "rb")) fclose(fp);
+        else setStr(&font_file, "app0:default.ttf");
+#endif
 #ifdef USE_FONTCONFIG
         FILE *fp = NULL;
         if ((fp = ::fopen(font_file, "rb")) == NULL){

@@ -1212,6 +1212,15 @@ bool ONScripter::convTouchKey(SDL_TouchFingerEvent &finger) {
 }
 #endif
 
+#if defined(PSV)
+// SDL reports the front panel as a direct touch device and the rear one as indirect.
+bool ONScripter::touchIgnored(const SDL_TouchFingerEvent &finger)
+{
+    return touch_mode == TOUCH_OFF ||
+        (touch_mode == TOUCH_FRONT && SDL_GetTouchDeviceType(finger.touchId) != SDL_TOUCH_DEVICE_DIRECT);
+}
+#endif
+
 // Waits for the next event and presents a pending frame on the way. Presents are
 // spaced at least one refresh apart, so they never block on a full display queue.
 bool ONScripter::waitEventPresenting(SDL_Event &event)
@@ -1253,10 +1262,7 @@ void ONScripter::runEventLoop()
         case SDL_FINGERMOTION:
         {
 #if defined(PSV)
-            if(strcmp(touchMode, "use_front_only_touch")==0)
-            {
-                if(event.ctouchpad.which!=0) break;  // 0 front, 1 back
-            }
+            if (touchIgnored(event.tfinger)) break;
 #endif
             if (!btndown_flag && convTouchKey(event.tfinger)) return;
             tmp_event.motion.x = device_width * event.tfinger.x - (device_width - screen_device_width) / 2;
@@ -1279,10 +1285,7 @@ void ONScripter::runEventLoop()
         case SDL_FINGERDOWN:
         {
 #if defined(PSV)
-            if(strcmp(touchMode, "use_front_only_touch")==0)
-            {
-                if(event.ctouchpad.which!=0) break; 
-            }
+            if (touchIgnored(event.tfinger)) break;
 #endif
             convTouchKey(event.tfinger);
             tmp_event.motion.x = device_width * event.tfinger.x - (device_width - screen_device_width) / 2;
@@ -1310,10 +1313,7 @@ void ONScripter::runEventLoop()
         case SDL_FINGERUP:
         {
 #if defined(PSV)
-            if(strcmp(touchMode, "use_front_only_touch")==0)
-            {
-                if(event.ctouchpad.which!=0) break; 
-            }
+            if (touchIgnored(event.tfinger)) break;
 #endif
             if (num_fingers == 0) break;
             {
