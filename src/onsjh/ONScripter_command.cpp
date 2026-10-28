@@ -3686,7 +3686,7 @@ int ONScripter::bltCommand()
 			dst_rect.h = blt_texture_src_rect.h;
 		}
 #endif
-        screen_dirty_flag = true;
+        setScreenDirty(true);
         SDL_RenderCopy(renderer, blt_texture, &src_rect, &dst_rect);
         SDL_RenderPresent(renderer);
         dirty_rect.clear();

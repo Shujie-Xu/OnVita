@@ -368,6 +368,8 @@ private:
     bool vsync;
     bool cacheFont;
     bool screen_dirty_flag;
+    bool present_pending; // the texture holds a frame not yet presented
+    Uint32 present_time;
 
     // variables relevant to button
     ButtonState current_button_state, last_mouse_state;
@@ -433,6 +435,8 @@ private:
     void resetSentenceFont();
     void flush( int refresh_mode, SDL_Rect *rect=NULL, bool clear_dirty_flag=true, bool direct_flag=false );
     void flushDirect( SDL_Rect &rect, int refresh_mode );
+    void updateScreen( SDL_Rect &rect, int refresh_mode );
+    void presentScreen();
     #ifdef USE_SMPEG
     void flushDirectYUV(SDL_Overlay *overlay);
     #endif
@@ -580,6 +584,7 @@ private:
     bool convTouchKey(SDL_TouchFingerEvent &finger);
 #endif
     void runEventLoop();
+    bool waitEventPresenting( SDL_Event &event );
 
     // ----------------------------------------
     // variables and methods relevant to file/file2

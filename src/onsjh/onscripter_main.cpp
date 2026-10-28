@@ -83,36 +83,6 @@ void optionVersion()
     exit(0);
 }
 
-#if defined(PSV)
-int VITA_SuspendCallback(int notifyId, int notifyCount, int powerInfo, void *common)
-{
-	return 0;
-}
-
-int VITA_RegisterCallbackThread(SceSize args, void *argp)
-{
-	SceUID cbid;
-	cbid = sceKernelCreateCallback("Suspend Callback", 0, VITA_SuspendCallback, NULL);
-	scePowerRegisterCallback(cbid);
-	while (1) // FIXME: to recode
-	{
-		sceKernelDelayThreadCB(0);
-	}
-	return 0;
-}
-
-int VITA_SetupCallbacks(void)
-{
-	SceUID thid;
-	thid = sceKernelCreateThread("update_thread", VITA_RegisterCallbackThread, 0x10000100, 0x10000, 0, 0, NULL);
-	if (thid >= 0)
-	{
-		sceKernelStartThread(thid, 0, 0);
-	}
-	return thid;
-}
-
-#endif
 
 #if defined(IOS)
 extern "C" void playVideoIOS(const char *filename, bool click_flag, bool loop_flag)
@@ -244,10 +214,14 @@ extern "C"
 			SDL_Log("## ons_main argv[%d] %s\n", i, argv[i]);
 		}
     #if defined(PSV)
+        // Applications start below the maximum clocks; run CPU and GPU at full speed.
+        scePowerSetArmClockFrequency(444);
+        scePowerSetBusClockFrequency(222);
+        scePowerSetGpuClockFrequency(222);
+        scePowerSetGpuXbarClockFrequency(166);
         ons.setCompatibilityMode();
         ons.disableRescale();
         ons.enableButtonShortCut();
-        VITA_SetupCallbacks();
     #elif defined(WINRT)
         {
             ScriptSelector ss;

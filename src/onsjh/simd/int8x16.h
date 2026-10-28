@@ -96,8 +96,10 @@ namespace simd {
 
 	static void store_u_32(void* m, uint8x16 a);
 
+#ifdef USE_SIMD_X86_SSSE3
 	//Shuffle
 	static uint8x16 shuffle(uint8x16 a, uint8x16 mask);
+#endif
 
 	//Swizzle
 	class uint16x8;

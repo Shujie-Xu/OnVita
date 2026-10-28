@@ -234,7 +234,7 @@ void ONScripter::drawChar( char* text, FontInfo *info, bool flush_flag, bool loo
                 else
                     info->addShadeArea(dst_rect, 0, 0, shade_distance[0], shade_distance[1]);
             }
-            flushDirect( dst_rect, REFRESH_NONE_MODE );
+            updateScreen( dst_rect, REFRESH_NONE_MODE );
         }
 
         if (IS_TWO_BYTE(text[0])){

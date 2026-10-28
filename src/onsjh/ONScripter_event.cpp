@@ -1212,11 +1212,27 @@ bool ONScripter::convTouchKey(SDL_TouchFingerEvent &finger) {
 }
 #endif
 
+// Waits for the next event and presents a pending frame on the way. Presents are
+// spaced at least one refresh apart, so they never block on a full display queue.
+bool ONScripter::waitEventPresenting(SDL_Event &event)
+{
+    const Uint32 present_interval = 16; // just under one 60 Hz refresh
+
+    while (present_pending){
+        int wait = (int)(present_time + present_interval - SDL_GetTicks());
+        if (wait <= 0)
+            presentScreen();
+        else if (SDL_WaitEventTimeout(&event, wait))
+            return true;
+    }
+    return SDL_WaitEvent(&event) == 1;
+}
+
 void ONScripter::runEventLoop()
 {
     SDL_Event event, tmp_event;
 
-    while ( SDL_WaitEvent(&event) ) {
+    while ( waitEventPresenting(event) ) {
 #if defined(USE_SMPEG)
         // required to repeat the movie
         if (layer_smpeg_sample)

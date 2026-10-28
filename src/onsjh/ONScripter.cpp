@@ -82,6 +82,8 @@ void ONScripter::setCaption(const char *title, const char *iconstr) {
 
 void ONScripter::setScreenDirty(bool screen_dirty)
 {
+    // Content drawn straight to the renderer goes on top of the pending frame.
+    if (screen_dirty && present_pending) presentScreen();
     screen_dirty_flag = screen_dirty;
 }
 
@@ -480,6 +482,8 @@ int ONScripter::init()
     screenshot_w = screen_width;
     screenshot_h = screen_height;
     screen_dirty_flag = false;
+    present_pending = false;
+    present_time = 0;
 
     texture = SDL_CreateTexture(renderer, texture_format, SDL_TEXTUREACCESS_STREAMING, accumulation_surface->w, accumulation_surface->h); 
 
@@ -781,44 +785,43 @@ void ONScripter::flush( int refresh_mode, SDL_Rect *rect, bool clear_dirty_flag,
 
 void ONScripter::flushDirect(SDL_Rect &rect, int refresh_mode)
 {
-    // SDL_Log("## flushDirect refresh_mode=%d, rect(%d,%d,%d,%d)\n", refresh_mode, rect.x, rect.y, rect.w, rect.h );  
-    SDL_Rect dst_rect = {0, 0, 960, 544}; // not use this now
-#if defined(PSV)
-	if (!fullscreen_mode)  
-    {
-        int x =screen_device_shiftx;
-        int y =screen_device_shifty;
-		dst_rect = {x, y, screen_device_width, screen_device_height};
-	}
-#else
-    --dst_rect.x; --dst_rect.y; dst_rect.w += 2; dst_rect.h += 2;
-    if (AnimationInfo::doClipping(&dst_rect, &screen_rect) || (dst_rect.w == 2 && dst_rect.h == 2)) return;
-#endif
+    updateScreen(rect, refresh_mode);
+    presentScreen();
+}
 
-    refreshSurface(accumulation_surface, &rect, refresh_mode);
-    SDL_LockSurface(accumulation_surface);
-    SDL_UpdateTexture(texture, (SDL_Rect*)&rect, 
-        (unsigned char*)accumulation_surface->pixels+accumulation_surface->pitch*rect.y+rect.x*sizeof(ONSBuf), 
+// Composes rect into accumulation_surface and uploads it to the texture. The
+// frame is shown by the next presentScreen(); the event loop calls it at most
+// once per refresh, so a burst of updates (glyphs, animation cells) costs one
+// present instead of one vblank wait each.
+void ONScripter::updateScreen(SDL_Rect &rect, int refresh_mode)
+{
+    SDL_Rect clipped = rect;
+    if (AnimationInfo::doClipping(&clipped, &screen_rect)) return;
+
+    refreshSurface(accumulation_surface, &clipped, refresh_mode);
+    SDL_UpdateTexture(texture, &clipped,
+        (Uint8*)accumulation_surface->pixels + accumulation_surface->pitch*clipped.y + clipped.x*sizeof(ONSBuf),
         accumulation_surface->pitch);
-    SDL_UnlockSurface(accumulation_surface);
+    present_pending = true;
+}
 
-    // The whole texture is copied below, so the screen matches accumulation_surface again.
-    screen_dirty_flag = false;
-#if defined(ANDROID) || defined(PSV)      
-        if (compatibilityMode) 
-        {
-            SDL_RenderClear(renderer);
-        }
+void ONScripter::presentScreen()
+{
 #if defined(PSV)
-        // SDL_Log("## ONScripter::flushDirect dst_rect(%d,%d,%d,%d)", dst_rect.x, dst_rect.y, dst_rect.w, dst_rect.h);
-		SDL_RenderCopy(renderer, texture, NULL, &dst_rect);
+    SDL_Rect dst_rect = {0, 0, device_width, device_height};
+    if (!fullscreen_mode)
+        dst_rect = {screen_device_shiftx, screen_device_shifty, screen_device_width, screen_device_height};
+    if (compatibilityMode) SDL_RenderClear(renderer);
+    SDL_RenderCopy(renderer, texture, NULL, &dst_rect);
 #else
-        SDL_RenderCopy(renderer, texture, NULL, NULL);
-#endif
-#else
-        SDL_RenderCopy(renderer, texture, &dst_rect, &dst_rect);
+    SDL_RenderCopy(renderer, texture, NULL, &render_view_rect);
 #endif
     SDL_RenderPresent(renderer);
+
+    // The whole texture was copied, so the screen matches accumulation_surface again.
+    screen_dirty_flag = false;
+    present_pending = false;
+    present_time = SDL_GetTicks();
 }
 
 #ifdef USE_SMPEG
