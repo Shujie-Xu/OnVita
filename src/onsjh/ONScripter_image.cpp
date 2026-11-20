@@ -70,7 +70,7 @@ namespace {
     }
 }
 
-void ONScripter::clearImageCache()
+void clearImageCache()
 {
     trimImageCache(0);
 }

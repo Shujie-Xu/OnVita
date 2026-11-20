@@ -518,6 +518,7 @@ int ScriptParser::nsaCommand()
         nsa_offset = 2;
     }
     
+    clearImageCache();
     delete script_h.cBR;
     script_h.cBR = new NsaReader( nsa_offset, archive_path, BaseReader::ARCHIVE_TYPE_NSA|BaseReader::ARCHIVE_TYPE_NS2, key_table );
     if ( script_h.cBR->open( nsa_path ) ){
@@ -1436,6 +1437,7 @@ int ScriptParser::arcCommand()
     buf2[i] = '\0';
 
     if ( strcmp( script_h.cBR->getArchiveName(), "direct" ) == 0 ){
+        clearImageCache();
         delete script_h.cBR;
         script_h.cBR = new SarReader( archive_path, key_table );
         if ( script_h.cBR->open( buf2 ) ){
