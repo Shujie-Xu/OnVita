@@ -246,6 +246,35 @@ private:
     std::vector<SDL_Texture*> textures;
 };
 
+// What a game's script says about its files, kept in the cache as one line each.
+struct Media {
+    std::string theme;    // the music file, as the script names it
+    std::string save_dir; // savedir's folder
+    std::string nsa_dir;  // nsadir's folder
+    int nsa_offset = 0;   // 1 after ns2, 2 after ns3
+
+    bool load(const std::string &file)
+    {
+        FILE *fp = fopen(file.c_str(), "r");
+        if (!fp) return false;
+        char line[256];
+        std::string *fields[] = {&theme, &save_dir, &nsa_dir};
+        for (std::string *field : fields)
+            if (fgets(line, sizeof(line), fp)) field->assign(line, strcspn(line, "\n"));
+        if (fgets(line, sizeof(line), fp)) nsa_offset = atoi(line);
+        fclose(fp);
+        return true;
+    }
+
+    void save(const std::string &file) const
+    {
+        if (FILE *fp = fopen(file.c_str(), "w")){
+            fprintf(fp, "%s\n%s\n%s\n%d\n", theme.c_str(), save_dir.c_str(), nsa_dir.c_str(), nsa_offset);
+            fclose(fp);
+        }
+    }
+};
+
 struct Game {
     Game(const std::string &dir, const std::string &name, int root) : dir(dir), name(name), root(root) {}
     std::string dir, name;
@@ -254,7 +283,7 @@ struct Game {
     Text label, title, detail;
     bool media_loaded = false;
     SDL_Texture *cover = nullptr;
-    std::string theme; // the music file, as the game's script names it
+    Media media;
 };
 
 bool isGame(const std::string &dir)
@@ -302,6 +331,24 @@ std::string readScript(const std::string &dir)
     return text;
 }
 
+// Whether a line of the script starts with the command, and its string argument if it has one.
+bool findCommand(const std::string &script, const char *command, std::string *argument = NULL)
+{
+    size_t length = strlen(command);
+    for (size_t line = 0, next; line < script.size(); line = next){
+        next = script.find('\n', line);
+        next = next == std::string::npos ? script.size() : next + 1;
+        size_t start = script.find_first_not_of(" \t", line);
+        if (start == std::string::npos || strncasecmp(&script[start], command, length)) continue;
+        char after = script[start + length];
+        if (isalnum((unsigned char)after) || after == '_') continue;
+        size_t open = script.find('"', start + length), close = script.find('"', open + 1);
+        if (argument && close < next) *argument = script.substr(open + 1, close - open - 1);
+        return true;
+    }
+    return false;
+}
+
 bool hasExtension(const std::string &file, std::initializer_list<const char*> extensions)
 {
     size_t dot = file.rfind('.');
@@ -314,10 +361,10 @@ bool hasExtension(const std::string &file, std::initializer_list<const char*> ex
 // A game's files, read the way the engine reads them: from the folder or its archives.
 class GameFiles {
 public:
-    explicit GameFiles(const std::string &dir)
-        : root(dir + "/"), reader(0, &root[0], BaseReader::ARCHIVE_TYPE_NS2 | BaseReader::ARCHIVE_TYPE_NSA)
+    GameFiles(const std::string &dir, const Media &media)
+        : root(dir + "/"), reader(media.nsa_offset, &root[0], BaseReader::ARCHIVE_TYPE_NS2 | BaseReader::ARCHIVE_TYPE_NSA)
     {
-        reader.open();
+        reader.open(media.nsa_dir.empty() ? NULL : (media.nsa_dir + "/").c_str());
     }
 
     size_t length(const std::string &file) { return reader.getFileLength(file.c_str()); }
@@ -353,14 +400,18 @@ int countColours(SDL_Surface *image)
 // Picks a game's cover and theme from the files its script names, which start
 // with what its title screen shows and plays: of the first screen-shaped images
 // the most colourful, and the first music too long to be a sound or a voice.
-// Writes the cover as cache.jpg and the theme's name as cache.txt.
+// Writes the cover as cache.jpg and the rest as cache.txt.
 void extractMedia(const std::string &dir, const std::string &cache)
 {
     const size_t MAX_IMAGES = 12, MAX_FILES = 400, MIN_THEME_BYTES = 500000;
     const std::string script = readScript(dir);
-    GameFiles files(dir);
+    Media media;
+    findCommand(script, "savedir", &media.save_dir);
+    findCommand(script, "nsadir", &media.nsa_dir);
+    media.nsa_offset = findCommand(script, "ns3") ? 2 : findCommand(script, "ns2") ? 1 : 0;
+    GameFiles files(dir, media);
     std::set<std::string> seen;
-    std::string theme;
+    std::string &theme = media.theme;
     SDL_Surface *best = NULL;
     int best_colours = 0;
     size_t images = 0;
@@ -404,14 +455,12 @@ void extractMedia(const std::string &dir, const std::string &cache)
         crop.y = (best->h - crop.h) / 2;
         SDL_Surface *cover = SDL_CreateRGBSurfaceWithFormat(0, COVER_W, COVER_H, 32, SDL_PIXELFORMAT_ARGB8888);
         SDL_SoftStretchLinear(best, &crop, cover, NULL);
-        if (IMG_SaveJPG(cover, (cache + ".jpg").c_str(), 88)) SDL_Log("can't save %s.jpg: %s", cache.c_str(), IMG_GetError());
+        bool saved = IMG_SaveJPG(cover, (cache + ".jpg").c_str(), 88) == 0;
         SDL_FreeSurface(cover);
         SDL_FreeSurface(best);
+        if (!saved) return; // without cache.txt, the next launch tries again
     }
-    if (FILE *fp = fopen((cache + ".txt").c_str(), "w")){
-        fputs(theme.c_str(), fp);
-        fclose(fp);
-    }
+    media.save(cache + ".txt");
 }
 
 int countSaves(const std::string &dir)
@@ -823,16 +872,9 @@ bool Launcher::loadNearbyMedia()
 void Launcher::loadMedia(Game &game)
 {
     std::string cache = CACHE_DIR + "/" + root_names[game.root] + "_" + game.name;
-    FILE *fp = fopen((cache + ".txt").c_str(), "r");
-    if (!fp){
+    if (!game.media.load(cache + ".txt")){
         extractMedia(game.dir, cache);
-        fp = fopen((cache + ".txt").c_str(), "r");
-    }
-    if (fp){
-        char name[256] = "";
-        fgets(name, sizeof(name), fp);
-        fclose(fp);
-        game.theme = name;
+        game.media.load(cache + ".txt");
     }
     if (SDL_Surface *surface = IMG_Load((cache + ".jpg").c_str())){
         game.cover = SDL_CreateTextureFromSurface(canvas.renderer, surface);
@@ -841,7 +883,7 @@ void Launcher::loadMedia(Game &game)
     }
     if (!game.detail.texture){
         std::string detail = game.played ? "上次游玩 " + timeAgo(game.played) : "尚未游玩";
-        if (int saves = countSaves(game.dir)) detail += "    存档 " + std::to_string(saves) + " 个";
+        if (int saves = countSaves(game.dir + "/" + game.media.save_dir)) detail += "    存档 " + std::to_string(saves) + " 个";
         game.detail = canvas.text(Canvas::SMALL, detail + "    " + root_names[game.root], DIM);
     }
     game.media_loaded = true;
@@ -851,8 +893,9 @@ void Launcher::playTheme()
 {
     stopTheme();
     theme_of = selected;
-    if (!music_on || games[selected].theme.empty()) return;
-    music_data = GameFiles(games[selected].dir).read(games[selected].theme);
+    const Game &game = games[selected];
+    if (!music_on || game.media.theme.empty()) return;
+    music_data = GameFiles(game.dir, game.media).read(game.media.theme);
     music = Mix_LoadMUS_RW(SDL_RWFromConstMem(music_data.data(), music_data.size()), 1);
     if (music) Mix_FadeInMusic(music, -1, THEME_DELAY);
 }
