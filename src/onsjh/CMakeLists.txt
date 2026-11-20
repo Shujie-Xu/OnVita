@@ -25,6 +25,7 @@ set(ONSJH_SOURCES
   ONScripter_sound.cpp
   ONScripter_text.cpp
   Parallel.cpp
+  Perf.cpp
   SarReader.cpp
   ScriptHandler.cpp
   ScriptParser.cpp

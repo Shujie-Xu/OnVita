@@ -968,6 +968,7 @@ int ONScripter::savescreenshotCommand()
     sprintf(filename, "%s%s", archive_path, buf);
     if (opaque == NULL || SDL_SaveBMP(opaque, filename) != 0)
         utils::printError("Save screenshot failed: %s\n", SDL_GetError());
+    clearImageCache(); // the new file may take the place of an archived image
     delete[] filename;
     SDL_FreeSurface(opaque);
     SDL_FreeSurface(surface);

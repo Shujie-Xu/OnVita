@@ -26,21 +26,88 @@
 #include <new>
 #include "resize_image.h"
 #include "Utils.h"
+#include "Perf.h"
+#include <list>
+#include <string>
 #include "Parallel.h"
 #include "simd/simd.h"
+
+// Decoded images from archives, most recently used first. Archives never change
+// while a game runs, so a cached image is what decoding the file again would give.
+// Loose files are not cached: the script can rewrite them (savescreenshot).
+namespace {
+    const size_t IMAGE_CACHE_BYTES = 24 * 1024 * 1024;
+
+    struct CachedImage {
+        std::string filename;
+        SDL_Surface *surface;
+        bool has_alpha;
+        int location;
+    };
+    std::list<CachedImage> image_cache;
+    size_t image_cache_bytes = 0;
+
+    size_t surfaceBytes(const SDL_Surface *surface)
+    {
+        return (size_t)surface->pitch * surface->h;
+    }
+
+    SDL_Surface *copySurface(SDL_Surface *surface)
+    {
+        SDL_Surface *copy = SDL_CreateRGBSurfaceWithFormat(0, surface->w, surface->h,
+            surface->format->BitsPerPixel, surface->format->format);
+        if (copy) memcpy(copy->pixels, surface->pixels, surfaceBytes(surface));
+        return copy;
+    }
+
+    void trimImageCache(size_t limit)
+    {
+        while (image_cache_bytes > limit){
+            image_cache_bytes -= surfaceBytes(image_cache.back().surface);
+            SDL_FreeSurface(image_cache.back().surface);
+            image_cache.pop_back();
+        }
+    }
+}
+
+void ONScripter::clearImageCache()
+{
+    trimImageCache(0);
+}
 
 SDL_Surface *ONScripter::loadImage(char *filename, bool *has_alpha, int *location, unsigned char *alpha)
 {
     if (!filename) return NULL;
 
-    SDL_Surface *tmp = NULL;
     if (location) *location = BaseReader::ARCHIVE_TYPE_NONE;
 
     if (filename[0] == '>')
-        tmp = createRectangleSurface(filename, has_alpha, alpha);
-    else
-        tmp = createSurfaceFromFile(filename, has_alpha, location);
+        return createRectangleSurface(filename, has_alpha, alpha);
+
+    for (std::list<CachedImage>::iterator it = image_cache.begin(); it != image_cache.end(); ++it){
+        if (it->filename != filename) continue;
+        perf::Scope scope(perf::IMAGE_CACHE_HIT);
+        SDL_Surface *copy = copySurface(it->surface);
+        if (copy == NULL){
+            trimImageCache(0);
+            break;
+        }
+        image_cache.splice(image_cache.begin(), image_cache, it);
+        if (filelog_flag)
+            script_h.findAndAddLog(script_h.log_info[ScriptHandler::FILE_LOG], filename, true);
+        if (has_alpha) *has_alpha = it->has_alpha;
+        if (location) *location = it->location;
+        return copy;
+    }
+
+    CachedImage image;
+    image.filename = filename;
+    image.has_alpha = false;
+    image.location = BaseReader::ARCHIVE_TYPE_NONE;
+    SDL_Surface *tmp = createSurfaceFromFile(filename, &image.has_alpha, &image.location);
     if (tmp == NULL) return NULL;
+    if (has_alpha) *has_alpha = image.has_alpha;
+    if (location) *location = image.location;
 
     SDL_Surface *ret;
     if((tmp->w * tmp->format->BytesPerPixel == tmp->pitch) &&
@@ -55,7 +122,16 @@ SDL_Surface *ONScripter::loadImage(char *filename, bool *has_alpha, int *locatio
         ret = SDL_ConvertSurface(tmp, image_surface->format, SDL_SWSURFACE);
         SDL_FreeSurface(tmp);
     }
-    
+
+    if (ret && image.location != BaseReader::ARCHIVE_TYPE_NONE && surfaceBytes(ret) <= IMAGE_CACHE_BYTES / 4){
+        trimImageCache(IMAGE_CACHE_BYTES - surfaceBytes(ret));
+        image.surface = copySurface(ret);
+        if (image.surface){
+            image_cache_bytes += surfaceBytes(image.surface);
+            image_cache.push_front(image);
+        }
+    }
+
     return ret;
 }
 
@@ -160,7 +236,11 @@ SDL_Surface *ONScripter::createSurfaceFromFile(char *filename, bool *has_alpha, 
         buffer = tmp_image_buf;
     }
         
-    script_h.cBR->getFile(filename, buffer, location);
+    {
+        perf::Scope scope(perf::IMAGE_READ);
+        script_h.cBR->getFile(filename, buffer, location);
+    }
+    perf::Scope scope(perf::IMAGE_DECODE);
     char *ext = strrchr(filename, '.');
 
     SDL_RWops *src = SDL_RWFromMem(buffer, length);
@@ -581,6 +661,7 @@ void ONScripter::makeMonochromeSurface( SDL_Surface *surface, SDL_Rect &clip )
 void ONScripter::refreshSurface( SDL_Surface *surface, SDL_Rect *clip_src, int refresh_mode )
 {
     if (refresh_mode == REFRESH_NONE_MODE) return;
+    perf::Scope scope(perf::COMPOSE);
 
     SDL_Rect clip;
     clip.x = clip.y = 0;

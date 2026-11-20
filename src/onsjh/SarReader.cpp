@@ -24,6 +24,8 @@
 
 #include "SarReader.h"
 #include "Utils.h"
+#include "Perf.h"
+#include <algorithm>
 #define WRITE_LENGTH 4096
 
 SarReader::SarReader( const char *path, const unsigned char *key_table )
@@ -157,6 +159,16 @@ void SarReader::readArchive( ArchiveInfo *ai, int archive_type, unsigned int off
             }
         }
     }
+
+    // Files sharing a name keep their archive order, so the first one still wins.
+    const FileInfo *fi_list = ai->fi_list;
+    ai->sorted_list = new unsigned int[ ai->num_of_files ];
+    for ( i=0 ; i<ai->num_of_files ; i++ ) ai->sorted_list[i] = i;
+    std::sort( ai->sorted_list, ai->sorted_list + ai->num_of_files,
+               [fi_list]( unsigned int a, unsigned int b ){
+                   int c = strcmp( fi_list[a].name, fi_list[b].name );
+                   return c < 0 || (c == 0 && a < b);
+               } );
 }
 
 int SarReader::writeHeaderSub( ArchiveInfo *ai, FILE *fp, int archive_type, int nsa_offset )
@@ -272,6 +284,7 @@ int SarReader::getNumFiles(){
 
 int SarReader::getIndexFromFile( ArchiveInfo *ai, const char *file_name )
 {
+    perf::Scope scope(perf::ARCHIVE_LOOKUP);
     unsigned int i, len;
 
     len = strlen( file_name );
@@ -283,11 +296,16 @@ int SarReader::getIndexFromFile( ArchiveInfo *ai, const char *file_name )
         if ( 'a' <= capital_name[i] && capital_name[i] <= 'z' ) capital_name[i] += 'A' - 'a';
         else if ( capital_name[i] == '/' ) capital_name[i] = '\\';
     }
-    for ( i=0 ; i<ai->num_of_files ; i++ ){
-        if ( !strcmp( capital_name, ai->fi_list[i].name ) ) break;
-    }
 
-    return i;
+    const FileInfo *fi_list = ai->fi_list;
+    const unsigned int *end = ai->sorted_list + ai->num_of_files;
+    const unsigned int *found = std::lower_bound( (const unsigned int *)ai->sorted_list, end, (const char *)capital_name,
+        [fi_list]( unsigned int index, const char *name ){
+            return strcmp( fi_list[index].name, name ) < 0;
+        } );
+    if ( found != end && !strcmp( fi_list[*found].name, capital_name ) ) return *found;
+
+    return ai->num_of_files;
 }
 
 size_t SarReader::getFileLength( const char *file_name )
