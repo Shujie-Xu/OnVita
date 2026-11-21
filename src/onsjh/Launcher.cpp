@@ -526,8 +526,9 @@ void fit(SDL_Surface *image, SDL_Surface *into, SDL_Rect *rect)
     SDL_SoftStretchLinear(image, &crop, into, rect);
 }
 
-// The surface as one to make a texture from. The Vita's renderer shows the
-// colours of those with an alpha channel with red and blue exchanged.
+// The surface as one to make a texture from, in the format of the covers read
+// from the cache. Vita3K shows textures made from ARGB surfaces with red and
+// blue exchanged; whether a Vita does has not been checked.
 SDL_Surface *forTexture(SDL_Surface *surface)
 {
     return SDL_ConvertSurfaceFormat(surface, SDL_PIXELFORMAT_RGB24, 0);
