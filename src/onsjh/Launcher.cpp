@@ -418,17 +418,17 @@ int countColours(SDL_Surface *image)
     return used.count();
 }
 
-// The image and music files a script names, each once, in the script's order.
-Choices listFiles(const std::string &script)
+// The image and music files a script names, each once, in the script's order,
+// as far as the given number of images.
+Choices listFiles(const std::string &script, size_t max_images)
 {
     Choices choices;
     std::set<std::string> seen;
-    for (size_t open = script.find('"'); open != std::string::npos; ){
+    for (size_t open = script.find('"'); open != std::string::npos && choices.images.size() < max_images; ){
         size_t close = script.find_first_of("\"\n", open + 1);
         if (close == std::string::npos) break;
-        size_t tag = script.rfind(';', close); // sprite tags like ":a;" come before the name
-        std::string file = script.substr(tag != std::string::npos && tag > open ? tag + 1 : open + 1, close - open - 1);
-        file = script[close] == '"' ? file.substr(0, file.find('"')) : "";
+        std::string file = script[close] == '"' ? script.substr(open + 1, close - open - 1) : "";
+        file.erase(0, file.rfind(';') + 1); // sprite tags like ":a;" come before the name
         open = script.find('"', close + 1);
 
         bool is_image = hasExtension(file, {"bmp", "jpg", "jpeg", "png"});
@@ -476,20 +476,20 @@ SDL_Surface *saveCover(SDL_Surface *image, const std::string &cache)
 // cache.jpg and the rest as cache.txt, unless it is cancelled on the way.
 void extractMedia(const std::string &dir, const std::string &cache, SDL_atomic_t *cancelled)
 {
-    const size_t MAX_SCREENS = 12, MAX_IMAGES = 200;
+    const size_t MAX_SCREENS = 12, MAX_IMAGES = 100;
     const std::string script = readScript(dir);
     Media media;
     findCommand(script, "savedir", &media.save_dir);
     findCommand(script, "nsadir", &media.nsa_dir);
     media.nsa_offset = findCommand(script, "ns3") ? 2 : findCommand(script, "ns2") ? 1 : 0;
     GameFiles files(dir, media);
-    Choices choices = listFiles(script);
+    Choices choices = listFiles(script, MAX_IMAGES);
     mkdir(DATA_DIR.c_str(), 0777);
     mkdir(CACHE_DIR.c_str(), 0777);
     SDL_Surface *best = NULL;
     int best_colours = 0;
 
-    for (size_t i = 0, screens = 0; i < std::min(choices.images.size(), MAX_IMAGES) && screens < MAX_SCREENS; i++){
+    for (size_t i = 0, screens = 0; i < choices.images.size() && screens < MAX_SCREENS; i++){
         if (SDL_AtomicGet(cancelled)) break;
         SDL_Surface *image = loadScreen(files, choices.images[i]);
         if (!image) continue;
@@ -1025,6 +1025,10 @@ void Launcher::startJob(Job::Kind kind, int game)
         SDL_AtomicSet(&((Launcher*)self)->job_done, 1);
         return 0;
     }, "OnVita files", 1 << 20, this);
+    if (!thread){
+        runJob();
+        finishJob();
+    }
 }
 
 // Runs on the job thread, which alone reads the games' files.
@@ -1046,7 +1050,7 @@ void Launcher::runJob()
     }
     if (job.kind == Job::THEME) job.theme = files->read(job.media.theme);
     else if (job.kind == Job::CHOICES){
-        job.choices = listFiles(readScript(dir));
+        job.choices = listFiles(readScript(dir), SIZE_MAX);
         std::vector<std::string> &music = job.choices.music;
         music.erase(std::remove_if(music.begin(), music.end(), [&](const std::string &file){ return !isTheme(*files, file); }), music.end());
     }
