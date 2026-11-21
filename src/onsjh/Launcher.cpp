@@ -1178,7 +1178,7 @@ void Launcher::runJob()
         files_of = job.game;
     }
     const std::string screens_file = job.cache + ".screens.txt";
-    auto sheetFile = [&](int page){ return job.cache + "." + std::to_string(page) + ".jpg"; };
+    auto sheetFile = [&](int page){ return job.cache + ".screens." + std::to_string(page) + ".jpg"; };
     switch (job.kind){
     case Job::THEME:
         job.theme = files->read(job.file);
