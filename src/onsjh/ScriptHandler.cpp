@@ -186,6 +186,8 @@ bool ScriptHandler::isInOneByteText( const char *pos )
     for ( ; buf < pos ; buf++){
         if (*buf == '`') flag = !flag;
         else if ( IS_TWO_BYTE(*buf) ) buf++;
+        else if (*buf == '"' && !flag) // a ` in a string argument does not start a text
+            while (++buf < pos && *buf != '"');
     }
     return flag;
 }
