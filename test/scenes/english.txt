@@ -9,6 +9,8 @@ print 1
 `Sun and !w100 wind, 100% sure!
 `joined!d50 by a slash /
 `into one line.
+mov $1,`Text from a variable`
+puttext $1
 getscreenshot 640,480
 savescreenshot "out/1.bmp"
 end

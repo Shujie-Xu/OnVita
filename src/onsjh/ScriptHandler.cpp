@@ -1316,8 +1316,10 @@ void ScriptHandler::parseStr( char **buf )
         int no = parseInt(buf);
         VariableData &vd = getVariableData(no);
 
-        if ( vd.str )
+        if ( vd.str ){
             strcpy( str_string_buffer, vd.str );
+            if ( vd.str[0] == '`' ) end_status |= END_1BYTE_CHAR;
+        }
         else
             str_string_buffer[0] = '\0';
         current_variable.type = VAR_STR;
