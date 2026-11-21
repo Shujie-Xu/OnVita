@@ -63,6 +63,7 @@ const float DRAG_START = 12;
 const int PANEL_W = 600, PANEL_TITLE_H = 64, VALUE_W = 220;
 const int GRID_COLS = 4, GRID_ROWS = 3, PER_PAGE = GRID_COLS * GRID_ROWS; // the cover picker's pages
 const int CELL_W = 208, CELL_H = 117, CELL_GAP = 16, GRID_X = 40, GRID_Y = 72;
+const int SMALL_W = CELL_W / 4, SMALL_H = CELL_H / 4; // a screen as the picker keeps it: quick to make, and too dim to spoil the story
 const int TRACK_H = 48, TRACKS = 8; // the music picker's rows
 const int SCAN_STEP = 16; // images a job looks through for the next one to show
 const int PAGES_AHEAD = 4; // pages of screens found beyond the one shown
@@ -766,6 +767,7 @@ struct Job {
         CHOICES, // the images and music to choose from, and the screens found among the images before
         SCREEN,  // the next screen-shaped image, drawn into the sheet of its page
         SHEET,   // a page's sheet of small screens, as an earlier job left it in the cache
+        PREVIEW, // the image the picker is at, as it is
         COVER    // the image made the cover
     };
     Kind kind;
@@ -857,6 +859,7 @@ private:
     SDL_Rect warningRect() const;
     void choose();
     void resetMedia();
+    void closePreview();
     void closePicker();
     void saveRecent() const;
 
@@ -871,7 +874,7 @@ private:
     bool confirm_cross, music_on;
 
     Text logo, clock, list_hints[2], panel_hint, picker_hints[2], picker_names[2], loading;
-    Text no_images, no_music, current, warning_text, warning_hints[2];
+    Text no_images, no_music, current, warning_text, warning_hints[2], preview_hints[2];
     Text empty, empty_hint, less, greater, settings_title;
     int clock_minute = -1;
     SDL_Texture *shade; // darkens the cover behind the list
@@ -903,7 +906,9 @@ private:
     Uint32 fading_until = 0; // a cover is fading in
 
     bool picking = false; // choosing the selected game's cover and theme
-    bool warning = false; // asking whether to show the picker, whose pictures may be of the story's end
+    bool warning = false; // asking whether to show the screen the picker is at as it is, which may be of the story's end
+    int previewing = -1; // the image shown so, or on its way
+    SDL_Texture *preview = nullptr;
     int tab = 0; // 0 for covers, 1 for music
     Choices choices; // what there is to choose from, once read
     int choices_of = -1;
@@ -937,12 +942,14 @@ Launcher::Launcher(const std::vector<std::string> &dirs)
     for (int cross = 0; cross < 2; cross++)
         picker_hints[cross] = canvas.text(Canvas::SMALL, std::string("L R 封面 / 音乐    ") + (cross ? "×" : "○") + " 选用    START 恢复自动    △ 返回", DIM);
     no_images = canvas.text(Canvas::NORMAL, "没有可选的图片", DIM);
-    warning_text = canvas.text(Canvas::NORMAL, "这里的图片和音乐可能剧透游戏的内容", TEXT);
+    warning_text = canvas.text(Canvas::NORMAL, "清晰的图片可能剧透游戏的内容", TEXT);
     for (int cross = 0; cross < 2; cross++)
-        warning_hints[cross] = canvas.text(Canvas::SMALL, std::string(cross ? "×" : "○") + " 继续    " + (cross ? "○" : "×") + " 返回", DIM);
+        warning_hints[cross] = canvas.text(Canvas::SMALL, std::string(cross ? "×" : "○") + " 查看    " + (cross ? "○" : "×") + " 返回", DIM);
+    for (int cross = 0; cross < 2; cross++)
+        preview_hints[cross] = canvas.text(Canvas::SMALL, std::string(cross ? "×" : "○") + " 选为封面    " + (cross ? "○" : "×") + " 返回", TEXT);
     no_music = canvas.text(Canvas::NORMAL, "没有可选的音乐", DIM);
     current = canvas.text(Canvas::SMALL, "当前", TEXT);
-    sheet = SDL_CreateRGBSurfaceWithFormat(0, GRID_COLS * CELL_W, GRID_ROWS * CELL_H, 32, SDL_PIXELFORMAT_ARGB8888);
+    sheet = SDL_CreateRGBSurfaceWithFormat(0, GRID_COLS * SMALL_W, GRID_ROWS * SMALL_H, 32, SDL_PIXELFORMAT_ARGB8888);
     picker_names[0] = canvas.text(Canvas::NORMAL, "封面", TEXT);
     picker_names[1] = canvas.text(Canvas::NORMAL, "音乐", TEXT);
     loading = canvas.text(Canvas::SMALL, "正在读取…", DIM);
@@ -1129,7 +1136,13 @@ bool Launcher::act(Action action)
     }
     if (picking && warning){
         warning = false;
-        if (action != CONFIRM) closePicker();
+        if (action == CONFIRM) previewing = screens[screen_at];
+        return false;
+    }
+    if (picking && previewing >= 0){
+        if (action != CONFIRM && action != CANCEL && action != MENU && action != PICK) return false;
+        if (action == CONFIRM && preview) cover_wanted = previewing;
+        closePreview();
         return false;
     }
     if (picking){
@@ -1161,7 +1174,6 @@ bool Launcher::act(Action action)
     case PICK:
         picking = !games.empty();
         tab = 0;
-        warning = picking;
         break;
     case SETTINGS: openPanel(global_panel, SETTINGS_FILE, settings_title); break;
     default: break;
@@ -1185,6 +1197,7 @@ bool Launcher::tap(int x, int y)
         return false;
     }
     if (picking && warning) return act(contains(warningRect(), x, y) ? CONFIRM : CANCEL);
+    if (picking && previewing >= 0) return act(y < SCREEN_H - FOOTER_H ? CONFIRM : CANCEL);
     if (picking){
         int at = tab ? track_at : screen_at, n = tab ? choices.music.size() : screens.size(), tapped = -1;
         if (y < GRID_Y){
@@ -1274,6 +1287,7 @@ bool Launcher::work(bool rested)
     if (!game.media_loaded) startJob(Job::MEDIA, selected);
     else if (picking && choices_of != selected) startJob(Job::CHOICES, selected);
     else if (picking && cover_wanted >= 0) startJob(Job::COVER, selected);
+    else if (picking && previewing >= 0 && !preview) startJob(Job::PREVIEW, selected);
     else if (rested && (theme_of != selected || theme_file != themeWanted()) && SDL_TICKS_PASSED(SDL_GetTicks(), theme_at)){
         theme_file = themeWanted();
         if (!(music_on || picking) || theme_file.empty()) stopTheme(); // a piece tried in the picker may still be playing
@@ -1311,7 +1325,7 @@ void Launcher::startJob(Job::Kind kind, int game, int page)
     job.media = games[game].media;
     job.file = theme_file;
     job.page = page;
-    job.image = cover_wanted;
+    job.image = kind == Job::PREVIEW ? previewing : cover_wanted;
     job.screens = screens;
     job.scanned = scanned;
     job.missed = missed;
@@ -1348,8 +1362,8 @@ void Launcher::runJob()
         files.reset(new GameFiles(dir, job.media));
         files_of = job.game;
     }
-    const std::string screens_file = job.cache + ".pictures.txt";
-    auto sheetFile = [&](int page){ return job.cache + ".pictures." + std::to_string(page) + ".jpg"; };
+    const std::string screens_file = job.cache + ".small.txt";
+    auto sheetFile = [&](int page){ return job.cache + ".small." + std::to_string(page) + ".jpg"; };
     switch (job.kind){
     case Job::THEME:
         job.theme = files->read(job.file);
@@ -1383,12 +1397,12 @@ void Launcher::runJob()
                 while (job.scanned < images && kindOf(choices.images[job.scanned]) == kind) job.scanned++;
                 continue;
             }
-            SDL_Surface *image = loadScreen(*files, choices.images[job.scanned++], CELL_H);
+            SDL_Surface *image = loadScreen(*files, choices.images[job.scanned++], SMALL_H);
             job.missed = image ? 0 : kind == job.missed_kind ? job.missed + 1 : 1;
             job.missed_kind = kind;
             if (!image) continue;
             int cell = job.screens.size() % PER_PAGE;
-            SDL_Rect rect = {cell % GRID_COLS * CELL_W, cell / GRID_COLS * CELL_H, CELL_W, CELL_H};
+            SDL_Rect rect = {cell % GRID_COLS * SMALL_W, cell / GRID_COLS * SMALL_H, SMALL_W, SMALL_H};
             fit(image, sheet, &rect);
             SDL_FreeSurface(image);
             job.screens.push_back(job.scanned - 1);
@@ -1406,6 +1420,15 @@ void Launcher::runJob()
         }
         break;
     }
+    case Job::PREVIEW:
+        if (SDL_Surface *image = loadScreen(*files, choices.images[job.image])){
+            SDL_Surface *scaled = SDL_CreateRGBSurfaceWithFormat(0, COVER_W, COVER_H, 32, SDL_PIXELFORMAT_ARGB8888);
+            fit(image, scaled, NULL);
+            job.cover = forTexture(scaled);
+            SDL_FreeSurface(scaled);
+            SDL_FreeSurface(image);
+        }
+        break;
     case Job::COVER:
         if (SDL_Surface *image = loadScreen(*files, choices.images[job.image])){
             job.cover = saveCover(image, job.cache);
@@ -1486,6 +1509,13 @@ void Launcher::finishJob()
             sheets[job.page] = SDL_CreateTextureFromSurface(canvas.renderer, job.cover);
         SDL_FreeSurface(job.cover);
         break;
+    case Job::PREVIEW:
+        if (picking && selected == job.game && previewing == job.image){
+            if (job.cover) preview = SDL_CreateTextureFromSurface(canvas.renderer, job.cover);
+            if (!preview) previewing = -1;
+        }
+        SDL_FreeSurface(job.cover);
+        break;
     case Job::COVER:
         if (!job.cover || SDL_AtomicGet(&job_cancelled)){
             SDL_FreeSurface(job.cover);
@@ -1521,7 +1551,7 @@ void Launcher::stopTheme()
 // What should be playing: in the music picker the piece it is at, otherwise the game's theme.
 std::string Launcher::themeWanted() const
 {
-    bool trying = picking && !warning && tab && choices_of == selected && !choices.music.empty();
+    bool trying = picking && tab && choices_of == selected && !choices.music.empty();
     return trying ? choices.music[track_at] : games[selected].media.theme;
 }
 
@@ -1548,7 +1578,7 @@ void Launcher::choose()
     if (choices_of != selected) return;
     Game &game = games[selected];
     if (!tab){
-        if (!screens.empty()) cover_wanted = screens[screen_at];
+        warning = !screens.empty();
     }
     else if (!choices.music.empty()){
         game.media.theme = choices.music[track_at];
@@ -1570,9 +1600,17 @@ void Launcher::resetMedia()
     theme_at = SDL_GetTicks();
 }
 
+void Launcher::closePreview()
+{
+    SDL_DestroyTexture(preview);
+    preview = nullptr;
+    previewing = -1;
+}
+
 void Launcher::closePicker()
 {
-    picking = false;
+    picking = warning = false;
+    closePreview();
     choices_of = cover_wanted = -1;
     if (thread && job.kind == Job::SCREEN) SDL_AtomicSet(&job_cancelled, 1);
     for (SDL_Texture *texture : sheets) SDL_DestroyTexture(texture);
@@ -1678,12 +1716,12 @@ void Launcher::drawGame(int index)
 void Launcher::drawPicker()
 {
     canvas.fill({0, 0, SCREEN_W, SCREEN_H}, SHADE);
-    if (warning){
-        SDL_Rect box = warningRect();
-        const Text &answers = warning_hints[confirm_cross];
-        canvas.fill(box, BAR);
-        canvas.blit(warning_text, box.x + (box.w - warning_text.w) / 2, box.y + 3 * MARGIN / 2);
-        canvas.blit(answers, box.x + (box.w - answers.w) / 2, box.y + box.h - 3 * MARGIN / 2 - answers.h);
+    if (previewing >= 0){
+        const Text &answers = preview_hints[confirm_cross];
+        if (preview) SDL_RenderCopy(canvas.renderer, preview, NULL, NULL);
+        else canvas.center(loading, {0, 0, SCREEN_W, SCREEN_H});
+        canvas.fill({0, SCREEN_H - FOOTER_H, SCREEN_W, FOOTER_H}, BAR, 0.8f);
+        canvas.blit(answers, GRID_X, SCREEN_H - (FOOTER_H + answers.h) / 2);
         return;
     }
     for (int i = 0, x = GRID_X; i < 2; x += picker_names[i++].w + MARGIN){
@@ -1731,13 +1769,20 @@ void Launcher::drawPicker()
     }
     int page = at / PER_PAGE;
     for (int cell = 0, i = page * PER_PAGE; cell < PER_PAGE && i < n; cell++, i++){
-        SDL_Rect from = {cell % GRID_COLS * CELL_W, cell / GRID_COLS * CELL_H, CELL_W, CELL_H};
+        SDL_Rect from = {cell % GRID_COLS * SMALL_W, cell / GRID_COLS * SMALL_H, SMALL_W, SMALL_H};
         SDL_Rect to = {GRID_X + cell % GRID_COLS * (CELL_W + CELL_GAP), GRID_Y + cell / GRID_COLS * (CELL_H + CELL_GAP), CELL_W, CELL_H};
         if (i == at) canvas.fill({to.x - 4, to.y - 4, CELL_W + 8, CELL_H + 8}, TEXT);
         canvas.fill(to, BAR);
         if (page < (int)sheets.size() && sheets[page]) SDL_RenderCopy(canvas.renderer, sheets[page], &from, &to);
         if (choices.images[screens[i]] == media.cover) mark(to.x, to.y);
     }
+    if (!warning) return;
+    SDL_Rect box = warningRect();
+    const Text &answers = warning_hints[confirm_cross];
+    canvas.fill({0, 0, SCREEN_W, SCREEN_H}, SHADE);
+    canvas.fill(box, BAR);
+    canvas.blit(warning_text, box.x + (box.w - warning_text.w) / 2, box.y + 3 * MARGIN / 2);
+    canvas.blit(answers, box.x + (box.w - answers.w) / 2, box.y + box.h - 3 * MARGIN / 2 - answers.h);
 }
 
 void Launcher::drawPanel()
