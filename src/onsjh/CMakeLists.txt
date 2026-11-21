@@ -55,6 +55,7 @@ if(VITA)
   add_executable(${PROJECT_NAME} ../common/vita_sbrk.c Launcher.cpp ${ONSJH_SOURCES})
   target_link_libraries(${PROJECT_NAME}
     ${ENGINE_LIBS_STATIC_LIBRARIES}
+    jpeg
     SceAppMgr_stub
     SceAppUtil_stub
     SceAvPlayer_stub

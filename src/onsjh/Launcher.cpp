@@ -27,6 +27,7 @@
 #include <SDL2/SDL_ttf.h>
 #include <dirent.h>
 #include <math.h>
+#include <setjmp.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -36,6 +37,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <jpeglib.h>
 #include <psp2/apputil.h>
 #include <psp2/rtc.h>
 #include <psp2/system_param.h>
@@ -507,12 +509,46 @@ bool mayHoldScreen(const std::vector<unsigned char> &d)
     return true;
 }
 
+// Decodes a JPEG at the smallest of the sizes its decoder can make directly, a
+// half, a quarter and an eighth, that is still min_h high, which takes a
+// fraction of the time of the whole. Returns NULL if it can't.
+SDL_Surface *loadSmallJpeg(const std::vector<unsigned char> &data, int min_h, int *scale)
+{
+    struct Failure { jpeg_error_mgr manager; jmp_buf jump; } failure;
+    jpeg_decompress_struct jpeg;
+    SDL_Surface *volatile image = NULL;
+    jpeg.err = jpeg_std_error(&failure.manager);
+    failure.manager.error_exit = [](j_common_ptr info){ longjmp(((Failure*)info->err)->jump, 1); };
+    if (setjmp(failure.jump)){
+        jpeg_destroy_decompress(&jpeg);
+        SDL_FreeSurface(image);
+        return NULL;
+    }
+    jpeg_create_decompress(&jpeg);
+    jpeg_mem_src(&jpeg, data.data(), data.size());
+    jpeg_read_header(&jpeg, TRUE);
+    *scale = 1;
+    while (*scale < 8 && (int)jpeg.image_height / (*scale * 2) >= min_h) *scale *= 2;
+    jpeg.scale_denom = *scale;
+    jpeg.out_color_space = JCS_RGB;
+    jpeg.dct_method = JDCT_IFAST;
+    jpeg_start_decompress(&jpeg);
+    image = SDL_CreateRGBSurfaceWithFormat(0, jpeg.output_width, jpeg.output_height, 24, SDL_PIXELFORMAT_RGB24);
+    while (image && jpeg.output_scanline < jpeg.output_height){
+        JSAMPROW row = (Uint8*)image->pixels + jpeg.output_scanline * image->pitch;
+        jpeg_read_scanlines(&jpeg, &row, 1);
+    }
+    if (image) jpeg_finish_decompress(&jpeg);
+    jpeg_destroy_decompress(&jpeg);
+    return image;
+}
+
 // The part of an ARGB image that is a picture filling a screen, or false if it
 // has none. Games keep sprites in images of a screen's shape too; those are
 // told by what a sprite needs and a background doesn't: a mask in the right
 // half that isn't all one shade, transparent pixels, or a flat ground along
 // the top and the sides. A background may carry a mask of one shade.
-bool findScreen(SDL_Surface *image, SDL_Rect *part)
+bool findScreen(SDL_Surface *image, int scale, SDL_Rect *part)
 {
     const int GRID = 32, ALL = GRID * GRID;
     auto pixel = [&](int x, int y){ return ((Uint32*)((Uint8*)image->pixels + y * image->pitch))[x]; };
@@ -528,7 +564,7 @@ bool findScreen(SDL_Surface *image, SDL_Rect *part)
         if (shades[0] && shades[2]) return false;
         part->w = half;
     }
-    if (!isScreen(part->w, part->h)) return false;
+    if (!isScreen(part->w * scale, part->h * scale)) return false;
 
     Uint32 corner = pixel(0, 0);
     auto ground = [&](int x, int y){
@@ -546,18 +582,24 @@ bool findScreen(SDL_Surface *image, SDL_Rect *part)
 }
 
 // The picture in the image file, if it holds one that fills a screen and is
-// more than a few colours.
-SDL_Surface *loadScreen(GameFiles &files, const std::string &file)
+// more than a few colours. With min_h, it may be a smaller copy that high.
+SDL_Surface *loadScreen(GameFiles &files, const std::string &file, int min_h = 0)
 {
     const int MIN_COLOURS = 6;
     std::vector<unsigned char> data = files.read(file);
-    SDL_Surface *loaded = data.empty() || !mayHoldScreen(data) ? NULL : IMG_Load_RW(SDL_RWFromConstMem(data.data(), data.size()), 1);
+    if (data.empty() || !mayHoldScreen(data)) return NULL;
+    int scale = 1;
+    SDL_Surface *loaded = min_h && data[0] == 0xff ? loadSmallJpeg(data, min_h, &scale) : NULL;
+    if (!loaded){
+        scale = 1;
+        loaded = IMG_Load_RW(SDL_RWFromConstMem(data.data(), data.size()), 1);
+    }
     if (!loaded) return NULL;
     SDL_Surface *image = SDL_ConvertSurfaceFormat(loaded, SDL_PIXELFORMAT_ARGB8888, 0);
     SDL_FreeSurface(loaded);
     SDL_Rect part;
     SDL_Surface *screen = NULL;
-    if (image && findScreen(image, &part)){
+    if (image && findScreen(image, scale, &part)){
         screen = SDL_CreateRGBSurfaceWithFormat(0, part.w, part.h, 32, SDL_PIXELFORMAT_ARGB8888);
         SDL_SetSurfaceBlendMode(image, SDL_BLENDMODE_NONE);
         SDL_BlitSurface(image, &part, screen, NULL);
@@ -765,6 +807,8 @@ private:
     void stopTheme();
     std::string themeWanted() const;
     void movePicker(int by);
+    int picturesShown() const;
+    SDL_Rect warningRect() const;
     void choose();
     void resetMedia();
     void closePicker();
@@ -781,7 +825,7 @@ private:
     bool confirm_cross, music_on;
 
     Text logo, clock, list_hints[2], panel_hint, picker_hints[2], picker_names[2], loading;
-    Text no_images, no_music, current;
+    Text no_images, no_music, current, warning_text, warning_hints[2];
     Text empty, empty_hint, less, greater, settings_title;
     int clock_minute = -1;
     SDL_Texture *shade; // darkens the cover behind the list
@@ -813,6 +857,8 @@ private:
     Uint32 fading_until = 0; // a cover is fading in
 
     bool picking = false; // choosing the selected game's cover and theme
+    bool spoilers = false; // the picker shows pictures past the first page, which may be of the story's end
+    bool warning = false; // asking whether it should
     int tab = 0; // 0 for covers, 1 for music
     Choices choices; // what there is to choose from, once read
     int choices_of = -1;
@@ -846,6 +892,9 @@ Launcher::Launcher(const std::vector<std::string> &dirs)
     for (int cross = 0; cross < 2; cross++)
         picker_hints[cross] = canvas.text(Canvas::SMALL, std::string("L R 封面 / 音乐    ") + (cross ? "×" : "○") + " 选用    START 恢复自动    △ 返回", DIM);
     no_images = canvas.text(Canvas::NORMAL, "没有可选的图片", DIM);
+    warning_text = canvas.text(Canvas::NORMAL, "后面的图片可能剧透游戏的内容", TEXT);
+    for (int cross = 0; cross < 2; cross++)
+        warning_hints[cross] = canvas.text(Canvas::SMALL, std::string(cross ? "×" : "○") + " 继续显示    " + (cross ? "○" : "×") + " 返回", DIM);
     no_music = canvas.text(Canvas::NORMAL, "没有可选的音乐", DIM);
     current = canvas.text(Canvas::SMALL, "当前", TEXT);
     sheet = SDL_CreateRGBSurfaceWithFormat(0, GRID_COLS * CELL_W, GRID_ROWS * CELL_H, 32, SDL_PIXELFORMAT_ARGB8888);
@@ -1033,6 +1082,11 @@ bool Launcher::act(Action action)
         }
         return false;
     }
+    if (picking && warning){
+        warning = false;
+        spoilers = action == CONFIRM;
+        return false;
+    }
     if (picking){
         switch (action){
         case UP: movePicker(tab ? -1 : -GRID_COLS); break;
@@ -1062,6 +1116,7 @@ bool Launcher::act(Action action)
     case PICK:
         picking = !games.empty();
         tab = 0;
+        spoilers = warning = false;
         break;
     case SETTINGS: openPanel(global_panel, SETTINGS_FILE, settings_title); break;
     default: break;
@@ -1084,8 +1139,9 @@ bool Launcher::tap(int x, int y)
         }
         return false;
     }
+    if (picking && warning) return act(contains(warningRect(), x, y) ? CONFIRM : CANCEL);
     if (picking){
-        int at = tab ? track_at : screen_at, n = tab ? choices.music.size() : screens.size(), tapped = -1;
+        int at = tab ? track_at : screen_at, n = tab ? choices.music.size() : picturesShown(), tapped = -1;
         if (y < GRID_Y){
             if (tab != (x >= GRID_X + picker_names[0].w + MARGIN) && x < GRID_X + picker_names[0].w + picker_names[1].w + 2 * MARGIN) act(PAGE_DOWN);
         }
@@ -1282,7 +1338,7 @@ void Launcher::runJob()
                 while (job.scanned < images && kindOf(choices.images[job.scanned]) == kind) job.scanned++;
                 continue;
             }
-            SDL_Surface *image = loadScreen(*files, choices.images[job.scanned++]);
+            SDL_Surface *image = loadScreen(*files, choices.images[job.scanned++], CELL_H);
             job.missed = image ? 0 : kind == job.missed_kind ? job.missed + 1 : 1;
             job.missed_kind = kind;
             if (!image) continue;
@@ -1354,6 +1410,7 @@ void Launcher::finishJob()
         track_at = place(choices.music, game.media.theme);
         auto screen = std::find(screens.begin(), screens.end(), place(choices.images, game.media.cover));
         screen_at = screen != screens.end() ? screen - screens.begin() : 0;
+        spoilers = screen_at >= PER_PAGE; // the player has chosen one of them before
         break;
     }
     case Job::SCREEN: {
@@ -1428,11 +1485,29 @@ std::string Launcher::themeWanted() const
 void Launcher::movePicker(int by)
 {
     if (choices_of != selected) return;
-    int &at = tab ? track_at : screen_at, n = tab ? choices.music.size() : screens.size();
+    int &at = tab ? track_at : screen_at, n = tab ? choices.music.size() : picturesShown();
+    bool hidden = !tab && !spoilers && n == PER_PAGE && ((int)screens.size() > n || scanned < (int)choices.images.size());
+    if (hidden && at + by >= n){
+        warning = true;
+        return;
+    }
     at = std::max(0, std::min(at + by, n - 1));
     if (theme_file == themeWanted()) return;
     theme_at = SDL_GetTicks() + THEME_DELAY;
     Mix_FadeOutMusic(THEME_DELAY / 2);
+}
+
+// How many of the pictures found the picker shows: the first page, of what
+// the game starts with, until the player asks for the rest.
+int Launcher::picturesShown() const
+{
+    return spoilers ? screens.size() : std::min((int)screens.size(), PER_PAGE);
+}
+
+SDL_Rect Launcher::warningRect() const
+{
+    int w = std::max(warning_text.w, warning_hints[0].w) + 4 * MARGIN, h = warning_text.h + warning_hints[0].h + 4 * MARGIN;
+    return {(SCREEN_W - w) / 2, (SCREEN_H - h) / 2, w, h};
 }
 
 // Makes what the picker is at the game's cover or theme.
@@ -1580,8 +1655,8 @@ void Launcher::drawPicker()
 
     const Media &media = games[selected].media;
     bool ready = choices_of == selected;
-    int n = !ready ? 0 : tab ? choices.music.size() : screens.size(), at = tab ? track_at : screen_at;
-    bool more = !ready || (!tab && scanned < (int)choices.images.size());
+    int n = !ready ? 0 : tab ? choices.music.size() : picturesShown(), at = tab ? track_at : screen_at;
+    bool more = !ready || (!tab && (scanned < (int)choices.images.size() || n < (int)screens.size()));
     std::string place = n ? std::to_string(at + 1) + " / " + std::to_string(n) + (more ? "+" : "") : "";
     if (place != page_shown){
         if (page_text.texture) canvas.discard(page_text);
@@ -1623,6 +1698,13 @@ void Launcher::drawPicker()
         if (page < (int)sheets.size() && sheets[page]) SDL_RenderCopy(canvas.renderer, sheets[page], &from, &to);
         if (choices.images[screens[i]] == media.cover) mark(to.x, to.y);
     }
+    if (!warning) return;
+    SDL_Rect box = warningRect();
+    canvas.fill({0, 0, SCREEN_W, SCREEN_H}, SHADE);
+    canvas.fill(box, BAR);
+    const Text &answers = warning_hints[confirm_cross];
+    canvas.blit(warning_text, box.x + (box.w - warning_text.w) / 2, box.y + 3 * MARGIN / 2);
+    canvas.blit(answers, box.x + (box.w - answers.w) / 2, box.y + box.h - 3 * MARGIN / 2 - answers.h);
 }
 
 void Launcher::drawPanel()
