@@ -33,6 +33,7 @@
 #include <time.h>
 #include <algorithm>
 #include <bitset>
+#include <map>
 #include <memory>
 #include <set>
 #include <psp2/apputil.h>
@@ -397,6 +398,18 @@ public:
         return data;
     }
 
+    // The files in the archives and their lengths there. The archives spell
+    // the names in capitals with backslashes.
+    std::map<std::string, size_t> archived()
+    {
+        std::map<std::string, size_t> lengths;
+        for (int i = 0, n = reader.getNumFiles(); i < n; i++){
+            BaseReader::FileInfo info = reader.getFileByIndex(i);
+            lengths[info.name] = info.length;
+        }
+        return lengths;
+    }
+
 private:
     std::string root;
     NsaReader reader;
@@ -439,9 +452,34 @@ Choices listFiles(const std::string &script, size_t max_images)
 }
 
 // Music shorter than this is a sound or a voice.
-bool isTheme(GameFiles &files, const std::string &file)
+const size_t MIN_THEME_BYTES = 500000;
+
+// Makes the files a script names what there is to choose from: drops the music
+// too short for a theme and adds the images and music in the archives that the
+// script does not name itself, since many scripts put file names together as
+// they run. Lengths come from the archives' own lists where they can, which
+// spares the memory card a visit for each of a game's voices.
+void completeChoices(Choices &choices, GameFiles &files)
 {
-    return files.length(file) >= 500000;
+    auto spell = [](std::string name){
+        for (char &c : name) c = c == '/' ? '\\' : toupper((unsigned char)c);
+        return name;
+    };
+    const std::map<std::string, size_t> archived = files.archived();
+    std::set<std::string> named;
+    for (const std::string &file : choices.images) named.insert(spell(file));
+    std::vector<std::string> themes;
+    for (const std::string &file : choices.music){
+        auto found = archived.find(spell(file));
+        named.insert(spell(file));
+        if ((found != archived.end() ? found->second : files.length(file)) >= MIN_THEME_BYTES) themes.push_back(file);
+    }
+    choices.music.swap(themes);
+    for (const auto &file : archived){
+        if (named.count(file.first)) continue;
+        if (hasExtension(file.first, {"bmp", "jpg", "jpeg", "png"})) choices.images.push_back(file.first);
+        else if (hasExtension(file.first, {"ogg", "mp3"}) && file.second >= MIN_THEME_BYTES) choices.music.push_back(file.first);
+    }
 }
 
 // The image, if it is shaped like a screen: between 6:5 and 2:1. Wider ones are
@@ -502,7 +540,7 @@ void extractMedia(const std::string &dir, const std::string &cache, SDL_atomic_t
         }
         SDL_FreeSurface(image);
     }
-    auto theme = std::find_if(choices.music.begin(), choices.music.end(), [&](const std::string &file){ return isTheme(files, file); });
+    auto theme = std::find_if(choices.music.begin(), choices.music.end(), [&](const std::string &file){ return files.length(file) >= MIN_THEME_BYTES; });
     if (theme != choices.music.end()) media.theme = *theme;
 
     SDL_Surface *cover = best ? saveCover(best, cache) : NULL;
@@ -1051,8 +1089,7 @@ void Launcher::runJob()
     if (job.kind == Job::THEME) job.theme = files->read(job.media.theme);
     else if (job.kind == Job::CHOICES){
         job.choices = listFiles(readScript(dir), SIZE_MAX);
-        std::vector<std::string> &music = job.choices.music;
-        music.erase(std::remove_if(music.begin(), music.end(), [&](const std::string &file){ return !isTheme(*files, file); }), music.end());
+        completeChoices(job.choices, *files);
     }
     else {
         int n = choices.images.size();
