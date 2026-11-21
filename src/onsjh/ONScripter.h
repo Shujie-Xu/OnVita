@@ -97,6 +97,7 @@ public:
     void setFullscreenMode();
     void setWindowMode();
     void setCompatibilityMode();
+    void disableGlow();
     void setVsyncOff();
     void setFontCache();
     void setDebugLevel(int debug);
@@ -362,6 +363,8 @@ private:
     bool edit_flag;
     char *key_exe_file;
     bool compatibilityMode;
+    bool glow_mode;
+    SDL_Texture *glow_texture[2]; // the frame at 1/4 and 1/16 of its size
     bool vsync;
     bool cacheFont;
     bool screen_dirty_flag;
@@ -434,6 +437,7 @@ private:
     void flushDirect( SDL_Rect &rect, int refresh_mode );
     void updateScreen( SDL_Rect &rect, int refresh_mode );
     void renderScreen();
+    void renderGlow(const SDL_Rect &picture, int output_w, int output_h);
     void presentScreen();
     void mouseOverCheck( int x, int y );
     void warpMouse(int x, int y);

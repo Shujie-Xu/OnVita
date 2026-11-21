@@ -29,6 +29,7 @@
 #include "coding2utf16.h"
 #include "simd/simd.h"
 #include <stdlib.h>
+#include <algorithm>
 
 extern Coding2UTF16 *coding2utf16;
 extern "C" void waveCallback(int channel);
@@ -47,6 +48,9 @@ static void SDL_Quit_Wrapper()
     SDL_Quit();
 }
 #endif
+
+static const int GLOW_MIN_BAR = 16;      // narrower bars stay black: not worth two more passes
+static const Uint8 GLOW_BRIGHTNESS = 128;
 
 void ONScripter::calcRenderRect() {
     int vieww, viewh;
@@ -304,6 +308,8 @@ ONScripter::ONScripter()
     smpeg_info = NULL;
     current_button_state.down_flag = false;
     compatibilityMode = false;
+    glow_mode = true;
+    glow_texture[0] = glow_texture[1] = NULL;
     vsync = true;
 
     int i;
@@ -376,6 +382,11 @@ void ONScripter::setWindowMode()
 void ONScripter::setCompatibilityMode()
 {
     compatibilityMode = true;
+}
+
+void ONScripter::disableGlow()
+{
+    glow_mode = false;
 }
 #if defined(PSV)
 void ONScripter::setTouchMode(const char *mode)
@@ -475,6 +486,11 @@ int ONScripter::init()
     present_time = 0;
 
     texture = SDL_CreateTexture(renderer, texture_format, SDL_TEXTUREACCESS_STREAMING, accumulation_surface->w, accumulation_surface->h); 
+    for (int i = 0; i < 2 && glow_mode; i++){
+        int shrink = i ? 16 : 4;
+        glow_texture[i] = SDL_CreateTexture(renderer, texture_format, SDL_TEXTUREACCESS_TARGET,
+            std::max(1, accumulation_surface->w / shrink), std::max(1, accumulation_surface->h / shrink));
+    }
 
     effect_tmp = 0;
     tmp_image_buf = NULL;
@@ -758,11 +774,52 @@ void ONScripter::renderScreen()
     SDL_Rect dst_rect = {0, 0, device_width, device_height};
     if (!fullscreen_mode)
         dst_rect = {screen_device_shiftx, screen_device_shifty, screen_device_width, screen_device_height};
-    if (compatibilityMode) SDL_RenderClear(renderer);
-    SDL_RenderCopy(renderer, texture, NULL, &dst_rect);
 #else
-    SDL_RenderCopy(renderer, texture, NULL, &render_view_rect);
+    SDL_Rect dst_rect = render_view_rect;
 #endif
+    int output_w, output_h;
+    SDL_GetRendererOutputSize(renderer, &output_w, &output_h);
+    if (glow_texture[0] && (output_w - dst_rect.w >= GLOW_MIN_BAR || output_h - dst_rect.h >= GLOW_MIN_BAR))
+        renderGlow(dst_rect, output_w, output_h);
+    else if (compatibilityMode)
+        SDL_RenderClear(renderer);
+    SDL_RenderCopy(renderer, texture, NULL, &dst_rect);
+}
+
+// Fills the bars around the picture with the frame itself, enlarged to cover the
+// screen, blurred and dimmed. The GPU does all of it: each pass shrinks the frame
+// to a quarter with linear filtering, and stretching the last one back blurs it.
+void ONScripter::renderGlow(const SDL_Rect &picture, int output_w, int output_h)
+{
+    for (int i = 0; i < 2; i++){
+        SDL_SetRenderTarget(renderer, glow_texture[i]);
+        SDL_RenderCopy(renderer, i ? glow_texture[i - 1] : texture, NULL, NULL);
+    }
+    SDL_SetRenderTarget(renderer, NULL);
+
+    // The enlarged frame is cover; each bar is the part of it that the bar's place shows.
+    // Texture coordinates stop half a texel short of the edges, which would blend in the opposite edge.
+    float scale = std::max((float)output_w / picture.w, (float)output_h / picture.h);
+    SDL_FRect cover = {(output_w - picture.w * scale) / 2, (output_h - picture.h * scale) / 2, picture.w * scale, picture.h * scale};
+    int glow_w, glow_h;
+    SDL_QueryTexture(glow_texture[1], NULL, NULL, &glow_w, &glow_h);
+    SDL_Rect bars[2] = {{0, 0, picture.x, output_h}, {picture.x + picture.w, 0, output_w - picture.x - picture.w, output_h}};
+    if (picture.w == output_w){
+        bars[0] = {0, 0, output_w, picture.y};
+        bars[1] = {0, picture.y + picture.h, output_w, output_h - picture.y - picture.h};
+    }
+    const SDL_Color dim = {GLOW_BRIGHTNESS, GLOW_BRIGHTNESS, GLOW_BRIGHTNESS, 255};
+    const int indices[6] = {0, 1, 2, 2, 1, 3};
+    for (const SDL_Rect &bar : bars){
+        SDL_Vertex vertices[4];
+        for (int i = 0; i < 4; i++){
+            float x = bar.x + (i & 1) * bar.w, y = bar.y + (i >> 1) * bar.h;
+            float u = std::min(std::max((x - cover.x) / cover.w, 0.5f / glow_w), 1 - 0.5f / glow_w);
+            float v = std::min(std::max((y - cover.y) / cover.h, 0.5f / glow_h), 1 - 0.5f / glow_h);
+            vertices[i] = {{x, y}, dim, {u, v}};
+        }
+        SDL_RenderGeometry(renderer, glow_texture[1], vertices, 4, indices, 6);
+    }
 }
 
 void ONScripter::presentScreen()
