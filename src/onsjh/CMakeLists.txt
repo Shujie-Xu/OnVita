@@ -66,14 +66,15 @@ if(VITA)
     taihen_stub
     pthread
   )
-  target_compile_definitions(${PROJECT_NAME} PRIVATE PSV)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE PSV ONVITA_FONT="app0:default.ttf")
   vita_create_self(${PROJECT_NAME}.self ${PROJECT_NAME})
 else()
   pkg_check_modules(ENGINE_LIBS REQUIRED IMPORTED_TARGET sdl2 SDL2_mixer vorbisfile SDL2_image SDL2_ttf luajit bzip2)
 
   add_executable(${PROJECT_NAME} ${ONSJH_SOURCES})
   target_link_libraries(${PROJECT_NAME} PkgConfig::ENGINE_LIBS)
-  target_compile_definitions(${PROJECT_NAME} PRIVATE $<IF:$<BOOL:${APPLE}>,MACOSX,LINUX>)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE $<IF:$<BOOL:${APPLE}>,MACOSX,LINUX>
+    ONVITA_FONT="${CMAKE_SOURCE_DIR}/asset/NotoSansSC-Regular.otf")
 endif()
 
 target_include_directories(${PROJECT_NAME} BEFORE PRIVATE

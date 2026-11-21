@@ -21,6 +21,8 @@ import time
 import wave
 from pathlib import Path
 
+from fontTools import subset
+from fontTools.ttLib import TTFont
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent
@@ -33,13 +35,16 @@ TIMEOUT = 30
 # several setups runs once per setup and must draw the same pictures each time.
 #   script:   file name the script is stored under, which selects its obfuscation
 #   encoding: text encoding of the script
-#   archive:  pack the assets into this archive instead of leaving them loose
+#   archive:  pack the assets into this archive instead of leaving them loose; "a+b" splits them over both
+#   font:     "latin" ships a game font that only has ASCII glyphs
 #   args:     extra engine arguments
 SETUPS = {
     "script": [{"script": name} for name in ("0.txt", "00.txt", "nscript.dat", "nscr_sec.dat", "onscript.nt2")],
     "sjis": [{"encoding": "cp932", "args": ["--enc:sjis"]}],
+    "fallback": [{"font": "latin"}],
+    "gettag": [{}, {"encoding": "cp932", "args": ["--enc:sjis"]}],
     "sar": [{"archive": "arc.sar"}],
-    "archive": [{"archive": "arc.nsa"}, {"archive": "00.ns2"}],
+    "archive": [{"archive": "arc.nsa"}, {"archive": "00.ns2"}, {"archive": "arc.sar+arc.nsa"}],
 }
 
 
@@ -133,9 +138,20 @@ def run_scene(engine, scene, setup, assets, keep, verbose):
         game = Path(tmp)
         for f in assets.iterdir():
             os.link(f, game / f.name)
-        (game / "default.ttf").symlink_to(FONT)
+        if setup.get("font") == "latin":
+            # A game font without CJK glyphs, as English releases ship.
+            subsetter = subset.Subsetter()
+            subsetter.populate(unicodes=range(0x20, 0x7f))
+            font = TTFont(FONT)
+            subsetter.subset(font)
+            font.save(game / "default.ttf")
+        else:
+            (game / "default.ttf").symlink_to(FONT)
         if "archive" in setup:
-            pack_archive(game / setup["archive"], sorted(f for f in game.iterdir() if not f.is_symlink()))
+            files = sorted(f for f in game.iterdir() if not f.is_symlink())
+            archives = setup["archive"].split("+")
+            for i, archive in enumerate(archives):
+                pack_archive(game / archive, files[i::len(archives)])
         text = scene.read_text(encoding="utf-8").encode(setup.get("encoding", "gbk"))
         (game / script).write_bytes(encode_script(text, script))
         (game / "out").mkdir()

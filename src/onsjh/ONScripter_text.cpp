@@ -85,18 +85,18 @@ void ONScripter::drawGlyph( SDL_Surface *dst_surface, FontInfo *info, SDL_Color 
         else unicode = text[0];
     }
 
+    TTF_Font **font = (TTF_Font**)info->ttf_font;
+    if (!TTF_GlyphIsProvided(font[0], unicode)){
+        TTF_Font **fallback = (TTF_Font**)info->fallbackFont(screen_ratio1, screen_ratio2);
+        if (fallback) font = fallback;
+    }
+
     int minx, maxx, miny, maxy, advanced;
-#if 0
-    if (TTF_GetFontStyle( (TTF_Font*)info->ttf_font[0] ) !=
-        (info->is_bold?TTF_STYLE_BOLD:TTF_STYLE_NORMAL) )
-        TTF_SetFontStyle( (TTF_Font*)info->ttf_font[0], (info->is_bold?TTF_STYLE_BOLD:TTF_STYLE_NORMAL));
-#endif    
-    TTF_GlyphMetrics( (TTF_Font*)info->ttf_font[0], unicode,
+    TTF_GlyphMetrics( font[0], unicode,
                       &minx, &maxx, &miny, &maxy, &advanced );
-    //utils::printInfo("min %d %d %d %d %d %d\n", minx, maxx, miny, maxy, advanced,TTF_FontAscent((TTF_Font*)info->ttf_font[0])  );
 
     static SDL_Color fcol={0xff, 0xff, 0xff}, bcol={0, 0, 0};
-    SDL_Surface *tmp_surface = TTF_RenderGlyph_Shaded((TTF_Font*)info->ttf_font[0], unicode, fcol, bcol);
+    SDL_Surface *tmp_surface = TTF_RenderGlyph_Shaded(font[0], unicode, fcol, bcol);
     
     SDL_Color scolor = {0, 0, 0};
     SDL_Surface *tmp_surface_s = tmp_surface;
@@ -108,7 +108,7 @@ void ONScripter::drawGlyph( SDL_Surface *dst_surface, FontInfo *info, SDL_Color 
         else                  scolor.r = 0;
         scolor.g = scolor.b = scolor.r;
 
-        tmp_surface_s = TTF_RenderGlyph_Shaded((TTF_Font*)info->ttf_font[1], unicode, fcol, bcol);
+        tmp_surface_s = TTF_RenderGlyph_Shaded(font[1], unicode, fcol, bcol);
         if (tmp_surface && tmp_surface_s){
             if ((tmp_surface_s->w-tmp_surface->w) & 1) shiftHalfPixelX(tmp_surface_s);
             if ((tmp_surface_s->h-tmp_surface->h) & 1) shiftHalfPixelY(tmp_surface_s);
@@ -121,7 +121,7 @@ void ONScripter::drawGlyph( SDL_Surface *dst_surface, FontInfo *info, SDL_Color 
     dst_rect.x = xy[0];
     dst_rect.y = xy[1];
 
-    dst_rect.y -= (TTF_FontHeight((TTF_Font*)info->ttf_font[0]) - info->font_size_xy[1]*screen_ratio1/screen_ratio2)/2;
+    dst_rect.y -= (TTF_FontHeight(font[0]) - info->font_size_xy[1]*screen_ratio1/screen_ratio2)/2;
 
     if ( rotate_flag ) dst_rect.x += miny - minx;
         
