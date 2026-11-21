@@ -26,6 +26,7 @@
 #include "Utils.h"
 #include "Perf.h"
 #include <new>
+#include <vorbis/vorbisfile.h>
 #if defined(LINUX)
 #include <signal.h>
 #endif
@@ -47,6 +48,101 @@ extern SDL_TimerID timer_bgmfade_id;
 extern "C" Uint32 SDLCALL bgmfadeCallback( Uint32 interval, void *param );
 
 #define TMP_MUSIC_FILE "tmp.mus"
+
+// An Ogg Vorbis file decoded into a sample by a thread, most of it while the
+// sample plays: decoding a spoken line whole takes a Vita a few tenths of a
+// second, in which nothing else can happen. The mixer reads the sample as the
+// thread writes it, and hears silence if it ever gets ahead.
+struct WaveStream {
+    unsigned char *data;
+    ogg_int64_t length, at;
+    OggVorbis_File file;
+    SDL_AudioStream *converter;
+    Mix_Chunk *chunk;
+    Uint32 filled;
+    SDL_Thread *thread;
+    SDL_atomic_t stopped;
+
+    // Takes the data, unless it returns NULL for what it cannot decode so.
+    static WaveStream *open(unsigned char *data, long length, const SDL_AudioSpec &to)
+    {
+        static const ov_callbacks callbacks = {
+            [](void *out, size_t size, size_t count, void *self) -> size_t {
+                WaveStream *s = (WaveStream*)self;
+                size_t n = size ? SDL_min(count, (size_t)(s->length - s->at) / size) : 0;
+                memcpy(out, s->data + s->at, n * size);
+                s->at += n * size;
+                return n;
+            },
+            [](void *self, ogg_int64_t offset, int whence) -> int {
+                WaveStream *s = (WaveStream*)self;
+                ogg_int64_t at = offset + (whence == SEEK_CUR ? s->at : whence == SEEK_END ? s->length : 0);
+                if (at < 0 || at > s->length) return -1;
+                s->at = at;
+                return 0;
+            },
+            NULL,
+            [](void *self) -> long { return ((WaveStream*)self)->at; }
+        };
+        WaveStream *s = new WaveStream();
+        s->data = data;
+        s->length = length;
+        if (ov_open_callbacks(s, &s->file, NULL, 0, callbacks) != 0){
+            s->data = NULL;
+            delete s;
+            return NULL;
+        }
+        const vorbis_info *info = ov_info(&s->file, -1);
+        ogg_int64_t frames = ov_pcm_total(&s->file, -1);
+        if (frames > 0) s->converter = SDL_NewAudioStream(AUDIO_S16SYS, info->channels, info->rate, to.format, to.channels, to.freq);
+        const Uint32 frame = SDL_AUDIO_BITSIZE(to.format) / 8 * to.channels;
+        const Uint32 size = frames > 0 ? (frames * to.freq / info->rate + 1) * frame : 0;
+        Uint8 *samples = s->converter ? (Uint8*)SDL_malloc(size) : NULL;
+        if (samples) s->chunk = (Mix_Chunk*)SDL_malloc(sizeof(Mix_Chunk));
+        if (!s->chunk){
+            SDL_free(samples);
+            ov_clear(&s->file);
+            s->data = NULL;
+            delete s;
+            return NULL;
+        }
+        memset(samples, 0, size); // silence in every format a Vita mixes
+        *s->chunk = {1, samples, size, MIX_MAX_VOLUME}; // allocated, so Mix_FreeChunk() frees the samples
+        const Uint32 ahead = to.freq / 4 * frame;
+        bool more = true;
+        while (more && s->filled < ahead) more = s->decode();
+        if (more) s->thread = SDL_CreateThreadWithStackSize([](void *self){
+            WaveStream *s = (WaveStream*)self;
+            while (!SDL_AtomicGet(&s->stopped) && s->decode());
+            return 0;
+        }, "sound", 256 * 1024, s);
+        return s;
+    }
+
+    // Whether there is more of the sample to decode.
+    bool decode()
+    {
+        char pcm[4096];
+        int section;
+        long n = ov_read(&file, pcm, sizeof(pcm), SDL_BYTEORDER == SDL_BIG_ENDIAN, 2, 1, &section);
+        if (n == OV_HOLE) return true;
+        if (n > 0) SDL_AudioStreamPut(converter, pcm, n);
+        else SDL_AudioStreamFlush(converter);
+        int got = SDL_AudioStreamGet(converter, chunk->abuf + filled, chunk->alen - filled);
+        if (got > 0) filled += got;
+        return n > 0 && filled < chunk->alen;
+    }
+
+    // Leaves the sample to whoever plays it.
+    ~WaveStream()
+    {
+        SDL_AtomicSet(&stopped, 1);
+        if (thread) SDL_WaitThread(thread, NULL);
+        if (converter) SDL_FreeAudioStream(converter);
+        if (chunk) ov_clear(&file);
+        delete[] data;
+    }
+};
 
 int ONScripter::playSound(const char *filename, int format, bool loop_flag, int channel)
 {
@@ -96,16 +192,19 @@ int ONScripter::playSound(const char *filename, int format, bool loop_flag, int 
     }
     
     if (format & SOUND_CHUNK){
+        WaveStream *stream;
         Mix_Chunk *chunk;
         {
             perf::Scope scope(perf::SOUND_DECODE);
-            chunk = Mix_LoadWAV_RW(SDL_RWFromMem(buffer, length), 1);
+            stream = WaveStream::open(buffer, length, audio_format);
+            chunk = stream ? stream->chunk : Mix_LoadWAV_RW(SDL_RWFromMem(buffer, length), 1);
         }
         if (chunk == NULL) {
             utils::printError("can't load chunk \"%s\": %s\n", filename, Mix_GetError());
         }
         if (playWave(chunk, format, loop_flag, channel) == 0){
-            delete[] buffer;
+            wave_stream[channel] = stream;
+            if (!stream) delete[] buffer;
             return SOUND_CHUNK;
         }
     }
@@ -162,7 +261,7 @@ int ONScripter::playWave(Mix_Chunk *chunk, int format, bool loop_flag, int chann
     if (!chunk) return -1;
 
     Mix_Pause( channel );
-    if ( wave_sample[channel] ) Mix_FreeChunk( wave_sample[channel] );
+    freeWave( channel );
     wave_sample[channel] = chunk;
 
     if      (channel == 0)               Mix_Volume( channel, voice_volume * MIX_MAX_VOLUME / 100 );
@@ -173,6 +272,14 @@ int ONScripter::playWave(Mix_Chunk *chunk, int format, bool loop_flag, int chann
         Mix_PlayChannel( channel, wave_sample[channel], loop_flag?-1:0 );
 
     return 0;
+}
+
+void ONScripter::freeWave(int channel)
+{
+    delete wave_stream[channel];
+    wave_stream[channel] = NULL;
+    if ( wave_sample[channel] ) Mix_FreeChunk( wave_sample[channel] );
+    wave_sample[channel] = NULL;
 }
 
 int ONScripter::playMIDI(bool loop_flag)
@@ -426,8 +533,7 @@ void ONScripter::stopBGM( bool continue_flag )
 
     if ( wave_sample[MIX_BGM_CHANNEL] ){
         Mix_Pause( MIX_BGM_CHANNEL );
-        Mix_FreeChunk( wave_sample[MIX_BGM_CHANNEL] );
-        wave_sample[MIX_BGM_CHANNEL] = NULL;
+        freeWave( MIX_BGM_CHANNEL );
     }
 
     if ( music_info ){
@@ -464,8 +570,7 @@ void ONScripter::stopAllDWAVE()
     for (int ch=0; ch<ONS_MIX_CHANNELS ; ch++)
         if ( wave_sample[ch] ){
             Mix_Pause( ch );
-            Mix_FreeChunk( wave_sample[ch] );
-            wave_sample[ch] = NULL;
+            freeWave( ch );
         }
 }
 

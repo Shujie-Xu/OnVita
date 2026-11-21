@@ -89,8 +89,7 @@ int ONScripter::wavestopCommand()
 {
     if ( wave_sample[MIX_WAVE_CHANNEL] ){
         Mix_Pause( MIX_WAVE_CHANNEL );
-        Mix_FreeChunk( wave_sample[MIX_WAVE_CHANNEL] );
-        wave_sample[MIX_WAVE_CHANNEL] = NULL;
+        freeWave( MIX_WAVE_CHANNEL );
     }
     setStr( &wave_file_name, NULL );
 
@@ -1698,13 +1697,11 @@ int ONScripter::loopbgmstopCommand()
 {
     if ( wave_sample[MIX_LOOPBGM_CHANNEL0] ){
         Mix_Pause(MIX_LOOPBGM_CHANNEL0);
-        Mix_FreeChunk( wave_sample[MIX_LOOPBGM_CHANNEL0] );
-        wave_sample[MIX_LOOPBGM_CHANNEL0] = NULL;
+        freeWave( MIX_LOOPBGM_CHANNEL0 );
     }
     if ( wave_sample[MIX_LOOPBGM_CHANNEL1] ){
         Mix_Pause(MIX_LOOPBGM_CHANNEL1);
-        Mix_FreeChunk( wave_sample[MIX_LOOPBGM_CHANNEL1] );
-        wave_sample[MIX_LOOPBGM_CHANNEL1] = NULL;
+        freeWave( MIX_LOOPBGM_CHANNEL1 );
     }
     setStr(&loop_bgm_name[0], NULL);
     
@@ -2814,8 +2811,7 @@ int ONScripter::dwavestopCommand()
 
     if ( wave_sample[ch] ){
         Mix_Pause( ch );
-        Mix_FreeChunk( wave_sample[ch] );
-        wave_sample[ch] = NULL;
+        freeWave( ch );
     }
 
     return RET_CONTINUE;
