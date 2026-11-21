@@ -267,6 +267,12 @@ void ONScripter::drawString( const char *str, uchar3 color, FontInfo *info, bool
     while( *str ){
         while (*str == ' ' && skip_whitespace_flag) str++;
 
+        if ( *str == '`' ){
+            str++;
+            skip_whitespace_flag = false;
+            continue;
+        }
+
         if (cache_info && !cache_info->is_tight_region){
             if (*str == '('){
                 startRuby(str+1, *info);
@@ -793,6 +799,11 @@ bool ONScripter::processText()
     new_line_skip_flag = false;
     
     char ch = script_h.getStringBuffer()[string_buffer_offset];
+    // Text after a "`" is drawn as written, except for the waits "!w", "!d", "!s" and a line-joining "/".
+    const char *next = script_h.getStringBuffer() + string_buffer_offset + 1;
+    bool one_byte_flag = script_h.getEndStatus() & ScriptHandler::END_1BYTE_CHAR;
+    bool wait_flag = !one_byte_flag || (next[0] == 's' && next[1] == 'd') ||
+        (next[0] && strchr("swd", next[0]) && isdigit((unsigned char)next[1]));
     if ( IS_TWO_BYTE(ch) ){ // Shift jis
         /* ---------------------------------------- */
         /* Kinsoku process */
@@ -860,7 +871,7 @@ bool ONScripter::processText()
         
         return true;
     }
-    else if ( ch == '!' && !(script_h.getEndStatus() & ScriptHandler::END_1BYTE_CHAR) ){
+    else if ( ch == '!' && wait_flag ){
         string_buffer_offset++;
         if ( script_h.getStringBuffer()[ string_buffer_offset ] == 's' ){
             string_buffer_offset++;
@@ -876,8 +887,9 @@ bool ONScripter::processText()
                     string_buffer_offset++;
                 }
                 sentence_font.wait_time = t;
-                while (script_h.getStringBuffer()[ string_buffer_offset ] == ' ' ||
-                       script_h.getStringBuffer()[ string_buffer_offset ] == '\t') string_buffer_offset++;
+                while (!one_byte_flag &&
+                       (script_h.getStringBuffer()[ string_buffer_offset ] == ' ' ||
+                        script_h.getStringBuffer()[ string_buffer_offset ] == '\t')) string_buffer_offset++;
             }
         }
         else if ( script_h.getStringBuffer()[ string_buffer_offset ] == 'w' ||
@@ -891,8 +903,9 @@ bool ONScripter::processText()
                 t = t*10 + script_h.getStringBuffer()[ string_buffer_offset ] - '0';
                 string_buffer_offset++;
             }
-            while (script_h.getStringBuffer()[ string_buffer_offset ] == ' ' ||
-                   script_h.getStringBuffer()[ string_buffer_offset ] == '\t') string_buffer_offset++;
+            while (!one_byte_flag &&
+                   (script_h.getStringBuffer()[ string_buffer_offset ] == ' ' ||
+                    script_h.getStringBuffer()[ string_buffer_offset ] == '\t')) string_buffer_offset++;
             if (!skip_mode && !ctrl_pressed_status){
                 event_mode = WAIT_TIMER_MODE;
                 if (flag) event_mode |= WAIT_INPUT_MODE;
@@ -916,7 +929,7 @@ bool ONScripter::processText()
         string_buffer_offset++;
         return true;
     }
-    else if ( ch == '/' && !(script_h.getEndStatus() & ScriptHandler::END_1BYTE_CHAR) ){
+    else if ( ch == '/' && (!one_byte_flag || next[0] == 0x00) ){
         if ( ruby_struct.stage == RubyStruct::BODY ){
             current_page->add('/');
             sentence_font.addLineOffset(ruby_struct.margin);

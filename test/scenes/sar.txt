@@ -1,0 +1,13 @@
+*define
+arc "arc.sar|arc.sar"
+game
+*start
+bg "bg.png",1
+lsp 3,":a;sp_mask.bmp",40,40
+lsp 2,"tachi.png",300,60
+lsp 1,"sp_alpha.png",480,200
+print 1
+dwave 0,"low.wav"
+getscreenshot 640,480
+savescreenshot "out/1.bmp"
+end

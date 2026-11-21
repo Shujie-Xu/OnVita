@@ -1,0 +1,13 @@
+*define
+game
+*start
+bg "bg.png",1
+setwindow 40,30,30,8,22,22,0,4,0,0,1,#404080,20,20,620,300
+!s0
+日本語のテキスト。
+ソフトの表示能力、予定。
+mov $1,"ひらがな"
+$1カタカナ
+getscreenshot 640,480
+savescreenshot "out/1.bmp"
+end

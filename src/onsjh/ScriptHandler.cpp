@@ -202,7 +202,6 @@ const char *ScriptHandler::readToken()
              ch == '@' || ch == '\\' || ch == '/' ||
              ch == '%' || ch == '?' || ch == '$' ||
              ch == '[' || ch == '(' || ch == '<' ||
-             ch == '`' ||
              (!english_mode && ch == '>') ||
              ch == '!' || ch == '#' || ch == ',' || ch == '"'){ // text
         bool ignore_clickstr_flag = false;
@@ -240,6 +239,21 @@ const char *ScriptHandler::readToken()
         }
 
         text_flag = true;
+    }
+    else if (ch == '`'){
+        ch = *++buf;
+        while (ch != '`' && ch != 0x0a && ch !='\0'){
+            if ( IS_TWO_BYTE(ch) ){
+                addStringBuffer( ch );
+                ch = *++buf;
+            }
+            addStringBuffer( ch );
+            ch = *++buf;
+        }
+        if (ch == '`') buf++;
+        
+        text_flag = true;
+        end_status |= END_1BYTE_CHAR;
     }
     else if (english_mode && ch == '>'){
         ch = *++buf;
@@ -647,6 +661,11 @@ int ScriptHandler::checkClickstr(const char *buf, bool recursive_flag)
     bool double_byte_check = true;
     char *click_buf = clickstr_list;
     while(click_buf[0]){
+        if (click_buf[0] == '`'){
+            click_buf++;
+            double_byte_check = false;
+            continue;
+        }
         if (double_byte_check){
             if ( click_buf[0] == buf[0] && click_buf[1] == buf[1] ){
                 if (!recursive_flag && checkClickstr(buf+2, true) > 0) return 0;
@@ -1136,6 +1155,11 @@ void ScriptHandler::readConfiguration()
                 screen_height = 240;
                 buf += 3;
             }
+            else if (!strncmp( buf, "w720", 4 )){
+                screen_width  = 1280;
+                screen_height = 720;
+                buf += 4;
+            }
             else
                 break;
         }
@@ -1298,6 +1322,16 @@ void ScriptHandler::parseStr( char **buf )
         str_string_buffer[c] = '\0';
         if ( **buf == '"' ) (*buf)++;
         current_variable.type |= VAR_CONST;
+    }
+    else if ( **buf == '`' ){
+        int c=0;
+        str_string_buffer[c++] = *(*buf)++;
+        while ( **buf != '`' && **buf != 0x0a )
+            str_string_buffer[c++] = *(*buf)++;
+        str_string_buffer[c] = '\0';
+        if ( **buf == '`' ) (*buf)++;
+        current_variable.type |= VAR_CONST;
+        end_status |= END_1BYTE_CHAR;
     }
     else if ( **buf == '#' ){ // for color
         for ( int i=0 ; i<7 ; i++ )

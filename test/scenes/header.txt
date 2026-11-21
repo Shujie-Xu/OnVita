@@ -1,0 +1,9 @@
+;$V2000G1000S1280,720L10000
+*define
+game
+*start
+bg "bg.png",1
+mov %1500,5
+getscreenshot 1280,720
+savescreenshot "out/1.bmp"
+end
