@@ -49,8 +49,7 @@ static void SDL_Quit_Wrapper()
 }
 #endif
 
-static const int GLOW_MIN_BAR = 16;      // narrower bars stay black: not worth two more passes
-static const Uint8 GLOW_BRIGHTNESS = 128;
+static const int GLOW_MIN_BAR = 16; // narrower bars stay black
 
 void ONScripter::calcRenderRect() {
     int vieww, viewh;
@@ -83,7 +82,10 @@ void ONScripter::setCaption(const char *title, const char *iconstr) {
 void ONScripter::setScreenDirty(bool screen_dirty)
 {
     // Content drawn straight to the renderer goes on top of the pending frame.
-    if (screen_dirty && present_pending) presentScreen();
+    if (screen_dirty && present_pending){
+        presentScreen();
+        present_pending = false; // the glow may still be changing, but must not cover that content
+    }
     screen_dirty_flag = screen_dirty;
 }
 
@@ -309,7 +311,9 @@ ONScripter::ONScripter()
     current_button_state.down_flag = false;
     compatibilityMode = false;
     glow_mode = true;
-    glow_texture[0] = glow_texture[1] = NULL;
+    glow_stale = false;
+    memset(glow_color, 0, sizeof(glow_color));
+    memset(glow_target, 0, sizeof(glow_target));
     vsync = true;
 
     int i;
@@ -486,11 +490,6 @@ int ONScripter::init()
     present_time = 0;
 
     texture = SDL_CreateTexture(renderer, texture_format, SDL_TEXTUREACCESS_STREAMING, accumulation_surface->w, accumulation_surface->h); 
-    for (int i = 0; i < 2 && glow_mode; i++){
-        int shrink = i ? 16 : 4;
-        glow_texture[i] = SDL_CreateTexture(renderer, texture_format, SDL_TEXTUREACCESS_TARGET,
-            std::max(1, accumulation_surface->w / shrink), std::max(1, accumulation_surface->h / shrink));
-    }
 
     effect_tmp = 0;
     tmp_image_buf = NULL;
@@ -766,6 +765,7 @@ void ONScripter::updateScreen(SDL_Rect &rect, int refresh_mode)
         (Uint8*)accumulation_surface->pixels + accumulation_surface->pitch*clipped.y + clipped.x*sizeof(ONSBuf),
         accumulation_surface->pitch);
     present_pending = true;
+    glow_stale = true;
 }
 
 void ONScripter::renderScreen()
@@ -779,58 +779,112 @@ void ONScripter::renderScreen()
 #endif
     int output_w, output_h;
     SDL_GetRendererOutputSize(renderer, &output_w, &output_h);
-    if (glow_texture[0] && (output_w - dst_rect.w >= GLOW_MIN_BAR || output_h - dst_rect.h >= GLOW_MIN_BAR))
-        renderGlow(dst_rect, output_w, output_h);
+    bool sides = output_w - dst_rect.w >= GLOW_MIN_BAR;
+    if (glow_mode && (sides || output_h - dst_rect.h >= GLOW_MIN_BAR))
+        renderGlow(dst_rect, output_w, output_h, sides);
     else if (compatibilityMode)
         SDL_RenderClear(renderer);
     SDL_RenderCopy(renderer, texture, NULL, &dst_rect);
 }
 
-// Fills the bars around the picture with the frame itself, enlarged to cover the
-// screen, blurred and dimmed. The GPU does all of it: each pass shrinks the frame
-// to a quarter with linear filtering, and stretching the last one back blurs it.
-void ONScripter::renderGlow(const SDL_Rect &picture, int output_w, int output_h)
+// Fills the two bars beside the picture with its colours rather than its content:
+// each bar is a gradient through the average colours of the strips of the picture
+// nearest to it, fading away from the picture. Text windows and other shapes in the
+// frame leave no trace, and a change of scene eases in over a few frames.
+void ONScripter::renderGlow(const SDL_Rect &picture, int output_w, int output_h, bool sides)
 {
-    for (int i = 0; i < 2; i++){
-        SDL_SetRenderTarget(renderer, glow_texture[i]);
-        SDL_RenderCopy(renderer, i ? glow_texture[i - 1] : texture, NULL, NULL);
-    }
-    SDL_SetRenderTarget(renderer, NULL);
+    const int STEP = 4;         // reads every fourth pixel of every fourth line
+    const float REACH = 0.25f;  // how far into the picture a bar's colours come from
+    const float EASE = 0.12f;   // share of the way to the new colours taken per frame
+    const float FADE[3] = {0.85f, 0.6f, 0.4f}; // brightness at the picture, 2/5 of the way out, the screen edge
 
-    // The enlarged frame is cover; each bar is the part of it that the bar's place shows.
-    // Texture coordinates stop half a texel short of the edges, which would blend in the opposite edge.
-    float scale = std::max((float)output_w / picture.w, (float)output_h / picture.h);
-    SDL_FRect cover = {(output_w - picture.w * scale) / 2, (output_h - picture.h * scale) / 2, picture.w * scale, picture.h * scale};
-    int glow_w, glow_h;
-    SDL_QueryTexture(glow_texture[1], NULL, NULL, &glow_w, &glow_h);
-    SDL_Rect bars[2] = {{0, 0, picture.x, output_h}, {picture.x + picture.w, 0, output_w - picture.x - picture.w, output_h}};
-    if (picture.w == output_w){
-        bars[0] = {0, 0, output_w, picture.y};
-        bars[1] = {0, picture.y + picture.h, output_w, output_h - picture.y - picture.h};
-    }
-    const SDL_Color dim = {GLOW_BRIGHTNESS, GLOW_BRIGHTNESS, GLOW_BRIGHTNESS, 255};
-    const int indices[6] = {0, 1, 2, 2, 1, 3};
-    for (const SDL_Rect &bar : bars){
-        SDL_Vertex vertices[4];
-        for (int i = 0; i < 4; i++){
-            float x = bar.x + (i & 1) * bar.w, y = bar.y + (i >> 1) * bar.h;
-            float u = std::min(std::max((x - cover.x) / cover.w, 0.5f / glow_w), 1 - 0.5f / glow_w);
-            float v = std::min(std::max((y - cover.y) / cover.h, 0.5f / glow_h), 1 - 0.5f / glow_h);
-            vertices[i] = {{x, y}, dim, {u, v}};
+    if (glow_stale){
+        glow_stale = false;
+        const SDL_Surface *frame = accumulation_surface;
+        const SDL_PixelFormat *format = frame->format;
+        int length = sides ? frame->h : frame->w;
+        int depth = std::max(STEP, (int)((sides ? frame->w : frame->h) * REACH));
+        for (int bar = 0; bar < 2; bar++){
+            int first = bar ? (sides ? frame->w : frame->h) - depth : 0;
+            for (int stop = 0; stop < GLOW_STOPS; stop++){
+                unsigned sum[3] = {0, 0, 0}, count = 0;
+                for (int along = length * stop / GLOW_STOPS; along < length * (stop + 1) / GLOW_STOPS; along += STEP)
+                    for (int across = first; across < first + depth; across += STEP){
+                        int x = sides ? across : along, y = sides ? along : across;
+                        ONSBuf pixel = *((ONSBuf*)((Uint8*)frame->pixels + frame->pitch * y) + x);
+                        sum[0] += (pixel & format->Rmask) >> format->Rshift;
+                        sum[1] += (pixel & format->Gmask) >> format->Gshift;
+                        sum[2] += (pixel & format->Bmask) >> format->Bshift;
+                        count++;
+                    }
+                for (int c = 0; c < 3; c++) glow_target[bar][stop][c] = count ? (float)sum[c] / count : 0;
+            }
+            // Neighbouring strips share their colours, so no strip stands out as a block.
+            for (int pass = 0; pass < 2; pass++)
+                for (int c = 0; c < 3; c++){
+                    float before = glow_target[bar][0][c];
+                    for (int stop = 0; stop < GLOW_STOPS; stop++){
+                        float here = glow_target[bar][stop][c];
+                        float after = glow_target[bar][std::min(stop + 1, GLOW_STOPS - 1)][c];
+                        glow_target[bar][stop][c] = (before + 2 * here + after) / 4;
+                        before = here;
+                    }
+                }
         }
-        SDL_RenderGeometry(renderer, glow_texture[1], vertices, 4, indices, 6);
+    }
+
+    bool settled = true;
+    for (int i = 0; i < 2 * GLOW_STOPS * 3; i++){
+        float &colour = (&glow_color[0][0][0])[i], target = (&glow_target[0][0][0])[i];
+        if (fabsf(target - colour) < 1)
+            colour = target;
+        else{
+            colour += (target - colour) * EASE;
+            settled = false;
+        }
+    }
+    if (!settled) present_pending = true;
+
+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, SDL_ALPHA_OPAQUE);
+    SDL_RenderClear(renderer);
+    for (int bar = 0; bar < 2; bar++){
+        // across runs from the picture's edge to the screen's, along runs down or across the bar
+        float inner = sides ? (bar ? picture.x + picture.w : picture.x) : (bar ? picture.y + picture.h : picture.y);
+        float outer = bar ? (sides ? output_w : output_h) : 0;
+        float length = sides ? output_h : output_w;
+        const float across[3] = {inner, inner + (outer - inner) * 0.4f, outer};
+        SDL_Vertex vertices[(GLOW_STOPS + 2) * 3];
+        int indices[(GLOW_STOPS + 1) * 2 * 6], n = 0;
+        for (int row = 0; row < GLOW_STOPS + 2; row++){
+            int stop = std::min(std::max(row - 1, 0), GLOW_STOPS - 1);
+            float along = row == 0 ? 0 : row == GLOW_STOPS + 1 ? length : length * (stop + 0.5f) / GLOW_STOPS;
+            for (int column = 0; column < 3; column++){
+                const float *colour = glow_color[bar][stop];
+                SDL_Vertex &vertex = vertices[row * 3 + column];
+                vertex.position = sides ? SDL_FPoint{across[column], along} : SDL_FPoint{along, across[column]};
+                vertex.color = {(Uint8)(colour[0] * FADE[column]), (Uint8)(colour[1] * FADE[column]), (Uint8)(colour[2] * FADE[column]), 255};
+                vertex.tex_coord = {0, 0};
+                if (row > 0 && column > 0){
+                    int corner = row * 3 + column;
+                    const int quad[6] = {corner - 4, corner - 3, corner - 1, corner - 1, corner - 3, corner};
+                    memcpy(indices + n, quad, sizeof(quad));
+                    n += 6;
+                }
+            }
+        }
+        SDL_RenderGeometry(renderer, NULL, vertices, (GLOW_STOPS + 2) * 3, indices, n);
     }
 }
 
 void ONScripter::presentScreen()
 {
     perf::Scope scope(perf::PRESENT);
-    renderScreen();
+    present_pending = false;
+    renderScreen(); // asks for another frame while the glow is changing
     SDL_RenderPresent(renderer);
 
     // The whole texture was copied, so the screen matches accumulation_surface again.
     screen_dirty_flag = false;
-    present_pending = false;
     present_time = SDL_GetTicks();
 }
 

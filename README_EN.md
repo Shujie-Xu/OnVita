@@ -18,7 +18,7 @@ Screenshots are from the Vita3K emulator. The games and pictures in them are tes
 
 - **Game list.** A PSP-style vertical menu that takes each game's cover and theme music from the game's own files, driven by buttons or touch. You can choose a different cover or track in a picker; the picker shows small blurred pictures and warns about spoilers before showing one in full.
 - **Smooth reading.** The engine is compiled with optimisation, runs the CPU and GPU at full clock, and blends on three cores. At most one frame is presented per refresh, so text and input no longer queue behind each other. Voice lines are decoded while they play instead of before.
-- **Display.** Games that are not 16:9 can have their borders filled with a blurred glow of the current frame, keep black borders, or stretch to full screen.
+- **Display.** Games that are not 16:9 can have their borders filled with a soft glow in the colours of the current frame, keep black borders, or stretch to full screen.
 - **Compatibility.** Script interpretation, saves and game folders match the PS Vita port of ONScripter-Jh. Supports `0.txt`, `nscript.dat`, `onscript.nt2` and other script formats, SAR/NSA/NS2 archives, GBK and Shift-JIS encodings, and one-byte English text. Installs alongside the official Vita Ons and shares its game folder.
 - **Font.** The complete Noto Sans SC is built in, so games without a font still show Chinese and Japanese.
 
