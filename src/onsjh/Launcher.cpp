@@ -1295,14 +1295,13 @@ void Launcher::finishJob()
         break;
     }
     case Job::SHEET:
-        if (choices_of != job.game);
-        else if (!job.cover){
+        if (choices_of == job.game && !job.cover){
             // A page gone from the cache: the screens are found again from the first.
             screens.clear();
             scanned = screen_at = 0;
             SDL_FillRect(sheet, NULL, 0);
         }
-        else if (job.page < (int)sheets.size() && !sheets[job.page])
+        else if (choices_of == job.game && job.page < (int)sheets.size() && !sheets[job.page])
             sheets[job.page] = SDL_CreateTextureFromSurface(canvas.renderer, job.cover);
         SDL_FreeSurface(job.cover);
         break;
