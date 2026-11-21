@@ -1,0 +1,66 @@
+*define
+numalias fails,0
+numalias n,1
+numalias m,2
+stralias red,"#ff0000"
+dim ?0[3][4]
+defsub triple
+game
+*start
+; arithmetic and comparison
+mov %n,7*3+2 : notif %n=23 mov %fails,1
+mov %n,-5 : add %n,8 : mul %n,4 : div %n,5 : mod %n,2 : notif %n=0 mov %fails,2
+inc %n : dec %n : notif %n<1 && %n>=0 mov %fails,3
+mov %n,10 : notif %n<>11 & %n!=9 mov %fails,4
+; strings
+mov $1,"abc"+"def" : len %n,$1 : notif %n=6 mov %fails,5
+mid $2,$1,2,3 : notif $2="cde" mov %fails,6
+mid $2,$1,9,3 : notif $2="" mov %fails,7
+itoa $2,-42 : notif $2="-42" mov %fails,8
+atoi %n,"123" : notif %n=123 mov %fails,9
+add $1,"!" : notif $1="abcdef!" mov %fails,10
+mov $2,"a,b,c" : split $2,",",$3,$4,$5 : notif $4="b" mov %fails,11
+; arrays
+mov ?0[2][3],9 : mov %n,2 : notif ?0[%n][3]=9 mov %fails,12
+; flow control
+mov %m,0 : for %n=1 to 9 step 2 : add %m,%n : next : notif %m=25 mov %fails,13
+mov %m,0 : for %n=3 to 1 step -1 : add %m,%n : next : notif %m=6 mov %fails,14
+mov %m,0 : for %n=1 to 5 : if %n=3 break : inc %m : next : notif %m=2 mov %fails,15
+triple %m,5 : notif %m=15 mov %fails,16
+mov %n,2 : tablegoto %n,*t0,*t1,*t2
+*t0
+*t1
+mov %fails,17
+*t2
+gosub *s1 : notif %m=77 mov %fails,18
+notif %n=3 mov %m,1
+notif %m=1 mov %fails,19
+mov %n,0 : if %n=0 mov %n,5 : mov %n,6
+notif %n=6 mov %fails,20
+mov %n,0 : if %n=1 mov %n,5 : mov %n,6
+notif %n=0 mov %fails,21
+; system variables
+mov %300,3 : mov %600,4 : notif %300+%600=7 mov %fails,22
+getversion %n : notif %n>0 mov %fails,23
+rnd %n,10 : notif %n>=0 && %n<10 mov %fails,24
+rnd2 %n,5,6 : notif %n>=5 && %n<=6 mov %fails,25
+mov %n,12 : mov %%n,34 : notif %12=34 mov %fails,26
+cmp %n,"a","b" : notif %n<0 mov %fails,28
+skip 2
+mov %fails,29
+~
+jumpf : mov %fails,30 : ~ : mov %n,40
+notif %n=40 mov %fails,31
+if %fails=0 bg #00ff00,1
+if %fails>0 bg #ff0000,1 : itoa $9,%fails : caption $9 : puttext $9
+getscreenshot 640,480
+savescreenshot "out/1.bmp"
+end
+
+*triple
+getparam i%200,%201
+mov %%200,%201*3
+return
+*s1
+mov %m,77
+return

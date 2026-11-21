@@ -418,7 +418,7 @@ void ONScripter::disableRescale()
 
 void ONScripter::renderFontOutline()
 {
-#if (SDL_TTF_MAJOR_VERSION>=2) && (SDL_TTF_MINOR_VERSION>=0) && (SDL_TTF_PATCHLEVEL>=10)
+#if SDL_TTF_VERSION_ATLEAST(2, 0, 10)
     render_font_outline = true;
 #else
     utils::printError("--render-font-outline is not supported with SDL_ttf %d.%d.%d\n", SDL_TTF_MAJOR_VERSION, SDL_TTF_MINOR_VERSION, SDL_TTF_PATCHLEVEL);

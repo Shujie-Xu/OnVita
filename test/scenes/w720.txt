@@ -1,0 +1,8 @@
+;modew720
+*define
+game
+*start
+bg "bg.png",1
+getscreenshot 1280,720
+savescreenshot "out/1.bmp"
+end

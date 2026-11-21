@@ -1,0 +1,9 @@
+*define
+game
+*start
+bg "bg.png",1
+lsp 1,":a;sp_mask.bmp",40,40
+print 1
+getscreenshot 640,480
+savescreenshot "out/1.bmp"
+end
