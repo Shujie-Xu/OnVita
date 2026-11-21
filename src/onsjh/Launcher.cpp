@@ -733,9 +733,12 @@ Launcher::Launcher(const std::vector<std::string> &dirs)
 
 Launcher::~Launcher()
 {
-    SDL_AtomicSet(&job_cancelled, 1);
-    if (thread) SDL_WaitThread(thread, NULL);
-    SDL_FreeSurface(job.cover);
+    if (thread){
+        // A cover being chosen is seen through, so that the cache names the cover it holds.
+        if (job.kind != Job::COVER) SDL_AtomicSet(&job_cancelled, 1);
+        SDL_WaitThread(thread, NULL);
+        finishJob();
+    }
     stopTheme();
 }
 
