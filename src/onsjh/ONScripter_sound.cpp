@@ -96,7 +96,11 @@ int ONScripter::playSound(const char *filename, int format, bool loop_flag, int 
     }
     
     if (format & SOUND_CHUNK){
-        Mix_Chunk *chunk = Mix_LoadWAV_RW(SDL_RWFromMem(buffer, length), 1);
+        Mix_Chunk *chunk;
+        {
+            perf::Scope scope(perf::SOUND_DECODE);
+            chunk = Mix_LoadWAV_RW(SDL_RWFromMem(buffer, length), 1);
+        }
         if (chunk == NULL) {
             utils::printError("can't load chunk \"%s\": %s\n", filename, Mix_GetError());
         }

@@ -22,6 +22,7 @@ namespace perf {
         IMAGE_DECODE,
         IMAGE_CACHE_HIT,
         SOUND_READ,
+        SOUND_DECODE,
         COMPOSE,
         UPLOAD,
         PRESENT,
