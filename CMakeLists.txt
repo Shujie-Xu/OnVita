@@ -29,7 +29,7 @@ add_subdirectory(src/onsjh)
 
 set(VITA_APP_NAME "OnVita")
 set(VITA_TITLEID  "ONVT00001")
-set(VITA_VERSION  "00.02") # PROJECT_VERSION as XX.YY
+set(VITA_VERSION  "00.03") # PROJECT_VERSION as XX.YY
 
 set(VITA_PACK_ARGS
   -s ${CMAKE_CURRENT_BINARY_DIR}/param.sfo
