@@ -23,25 +23,44 @@
 
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_image.h>
+#include <SDL2/SDL_mixer.h>
 #include <SDL2/SDL_ttf.h>
 #include <dirent.h>
+#include <math.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <algorithm>
+#include <bitset>
+#include <set>
 #include <psp2/apputil.h>
+#include <psp2/rtc.h>
 #include <psp2/system_param.h>
+
+#include "NsaReader.h"
 
 namespace {
 
 const char *const FONT_FILE = "app0:default.ttf";
-const std::string SETTINGS_FILE = "ux0:data/OnVita/settings.txt";
+const std::string DATA_DIR = "ux0:data/OnVita";
+const std::string SETTINGS_FILE = DATA_DIR + "/settings.txt";
+const std::string RECENT_FILE = DATA_DIR + "/recent.txt"; // "time folder" for each game started
+const std::string CACHE_DIR = DATA_DIR + "/cache"; // covers and theme names taken from the games
 
 const int SCREEN_W = 960, SCREEN_H = 544;
-const int HEADER_H = 56, FOOTER_H = 44, ROW_H = 54, MARGIN = 24, ICON_SIZE = 44;
-const int LIST_TOP = HEADER_H + 8, ROWS = (SCREEN_H - LIST_TOP - FOOTER_H) / ROW_H;
+const int MARGIN = 24, FOOTER_H = 44, ROW_H = 54;
+const int LIST_X = 36, LIST_W = 520, LIST_TOP = 70, LIST_BOTTOM = SCREEN_H - 56;
+const int LIST_Y = 250; // the middle of the selected game's row
+const int ITEM_H = 52, THUMB = 38, FOCUS_H = 116, FOCUS_THUMB = 92, PAGE = 5;
+const int COVER_W = 640, COVER_H = 362; // cached covers: the screen's shape at two thirds its size
+const int MEDIA_RANGE = 6; // games on each side of the selected one whose covers stay loaded
+const float DRAG_START = 12;
 const int PANEL_W = 600, PANEL_TITLE_H = 64, VALUE_W = 220;
 const int PROMPT_W = 520, PROMPT_H = 200, BUTTON_H = 52;
-const Uint32 REPEAT_DELAY = 400, REPEAT_INTERVAL = 80;
+const Uint32 REPEAT_DELAY = 400, REPEAT_INTERVAL = 80, IDLE_INTERVAL = 500;
+const Uint32 THEME_DELAY = 600; // a game's theme starts once the list has rested on it this long
+const Uint32 START_FADE = 250;
 
 const SDL_Color TEXT = {0xe8, 0xea, 0xed, 0xff}, DIM = {0x8a, 0x91, 0x9c, 0xff};
 const SDL_Color BACKGROUND = {0x16, 0x18, 0x1d, 0xff}, BAR = {0x20, 0x24, 0x2c, 0xff};
@@ -65,6 +84,7 @@ const std::vector<Option> GAME_OPTIONS = {
 };
 const std::vector<Option> GLOBAL_OPTIONS = {
     {"确认键", {{"跟随系统", ""}, {"○", "--confirm circle"}, {"×", "--confirm cross"}}},
+    {"列表音乐", {{"开", ""}, {"关", "--list-music off"}}},
 };
 
 enum Action { NONE, UP, DOWN, LEFT, RIGHT, PAGE_UP, PAGE_DOWN, CONFIRM, CANCEL, MENU, SETTINGS };
@@ -159,7 +179,7 @@ struct Text {
     int w = 0, h = 0;
 };
 
-// Draws boxes, images and text into a renderer; owns every texture it makes.
+// Draws boxes and text into a renderer; owns every text it makes.
 class Canvas {
 public:
     enum Size { TITLE, NORMAL, SMALL };
@@ -185,25 +205,25 @@ public:
         Text t;
         SDL_Surface *surface = fonts[size] ? TTF_RenderUTF8_Blended(fonts[size], str.c_str(), color) : NULL;
         if (!surface) return t;
-        t.texture = keep(SDL_CreateTextureFromSurface(renderer, surface));
+        t.texture = SDL_CreateTextureFromSurface(renderer, surface);
+        if (t.texture) textures.push_back(t.texture);
         t.w = surface->w;
         t.h = surface->h;
         SDL_FreeSurface(surface);
         return t;
     }
 
-    SDL_Texture *image(const std::string &file)
+    void discard(Text &t)
     {
-        SDL_Surface *surface = IMG_Load(file.c_str());
-        if (!surface) return NULL;
-        SDL_Texture *texture = keep(SDL_CreateTextureFromSurface(renderer, surface));
-        SDL_FreeSurface(surface);
-        return texture;
+        textures.erase(std::remove(textures.begin(), textures.end(), t.texture), textures.end());
+        SDL_DestroyTexture(t.texture);
+        t = Text();
     }
 
-    void blit(const Text &t, int x, int y, int max_w = SCREEN_W)
+    void blit(const Text &t, int x, int y, int max_w = SCREEN_W, float opacity = 1)
     {
         SDL_Rect src = {0, 0, std::min(t.w, max_w), t.h}, dst = {x, y, src.w, t.h};
+        SDL_SetTextureAlphaMod(t.texture, 255 * opacity);
         SDL_RenderCopy(renderer, t.texture, &src, &dst);
     }
 
@@ -212,33 +232,58 @@ public:
         blit(t, rect.x + (rect.w - t.w) / 2, rect.y + (rect.h - t.h) / 2, rect.w);
     }
 
-    void fill(const SDL_Rect &rect, SDL_Color color)
+    void fill(const SDL_Rect &rect, SDL_Color color, float opacity = 1)
     {
         SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-        SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
+        SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a * opacity);
         SDL_RenderFillRect(renderer, &rect);
     }
 
     SDL_Renderer *const renderer;
 
 private:
-    SDL_Texture *keep(SDL_Texture *texture)
-    {
-        if (texture) textures.push_back(texture);
-        return texture;
-    }
-
     TTF_Font *fonts[3];
     std::vector<SDL_Texture*> textures;
+};
+
+// What a game's script says about its files, kept in the cache as one line each.
+struct Media {
+    std::string theme;    // the music file, as the script names it
+    std::string save_dir; // savedir's folder
+    std::string nsa_dir;  // nsadir's folder
+    int nsa_offset = 0;   // 1 after ns2, 2 after ns3
+
+    bool load(const std::string &file)
+    {
+        FILE *fp = fopen(file.c_str(), "r");
+        if (!fp) return false;
+        char line[256];
+        std::string *fields[] = {&theme, &save_dir, &nsa_dir};
+        for (std::string *field : fields)
+            if (fgets(line, sizeof(line), fp)) field->assign(line, strcspn(line, "\n"));
+        if (fgets(line, sizeof(line), fp)) nsa_offset = atoi(line);
+        fclose(fp);
+        return true;
+    }
+
+    void save(const std::string &file) const
+    {
+        if (FILE *fp = fopen(file.c_str(), "w")){
+            fprintf(fp, "%s\n%s\n%s\n%d\n", theme.c_str(), save_dir.c_str(), nsa_dir.c_str(), nsa_offset);
+            fclose(fp);
+        }
+    }
 };
 
 struct Game {
     Game(const std::string &dir, const std::string &name, int root) : dir(dir), name(name), root(root) {}
     std::string dir, name;
     int root;
-    Text label;
-    SDL_Texture *icon = nullptr;
-    bool icon_loaded = false;
+    time_t played = 0; // when it was last started from the list
+    Text label, title, detail;
+    bool media_loaded = false;
+    SDL_Texture *cover = nullptr;
+    Media media;
 };
 
 bool isGame(const std::string &dir)
@@ -249,19 +294,209 @@ bool isGame(const std::string &dir)
     return false;
 }
 
+// The game's script as plain text. Scripts that need a key from the game's EXE
+// (nscript.___) or their own header (onscript.nt3) come back empty.
+std::string readScript(const std::string &dir)
+{
+    enum { PLAIN, XOR_84, XOR_MAGIC, NT2 };
+    std::string text;
+    auto append = [&](const std::string &name, int format){
+        static const unsigned char magic[5] = {0x79, 0x57, 0x0d, 0x80, 0x04};
+        FILE *fp = fopen((dir + "/" + name).c_str(), "rb");
+        if (!fp) return false;
+        size_t start = text.size();
+        char buf[4096];
+        for (size_t n; (n = fread(buf, 1, sizeof(buf), fp)) > 0; ) text.append(buf, n);
+        fclose(fp);
+        for (size_t i = start; i < text.size(); i++){
+            unsigned char ch = text[i];
+            if (format == XOR_84) ch ^= 0x84;
+            else if (format == XOR_MAGIC) ch ^= magic[(i - start) % 5];
+            else if (format == NT2) ch = (ch ^ 0x85) - 1;
+            text[i] = ch;
+        }
+        text += '\n';
+        return true;
+    };
+    if (append("0.txt", PLAIN) || append("00.txt", PLAIN)){
+        for (int i = 1; i < 100; i++){
+            char name[8];
+            sprintf(name, "%d.txt", i);
+            if (append(name, PLAIN)) continue;
+            sprintf(name, "%02d.txt", i);
+            append(name, PLAIN);
+        }
+    }
+    else if (!append("nscr_sec.dat", XOR_MAGIC) && !append("nscript.dat", XOR_84)) append("onscript.nt2", NT2);
+    return text;
+}
+
+// Whether a line of the script starts with the command, and its string argument if it has one.
+bool findCommand(const std::string &script, const char *command, std::string *argument = NULL)
+{
+    size_t length = strlen(command);
+    for (size_t line = 0, next; line < script.size(); line = next){
+        next = script.find('\n', line);
+        next = next == std::string::npos ? script.size() : next + 1;
+        size_t start = script.find_first_not_of(" \t", line);
+        if (start == std::string::npos || strncasecmp(&script[start], command, length)) continue;
+        char after = script[start + length];
+        if (isalnum((unsigned char)after) || after == '_') continue;
+        size_t open = script.find('"', start + length), close = script.find('"', open + 1);
+        if (argument && close < next) *argument = script.substr(open + 1, close - open - 1);
+        return true;
+    }
+    return false;
+}
+
+bool hasExtension(const std::string &file, std::initializer_list<const char*> extensions)
+{
+    size_t dot = file.rfind('.');
+    if (dot == std::string::npos) return false;
+    std::string ext = file.substr(dot + 1);
+    for (char &c : ext) c = tolower(c);
+    return std::find(extensions.begin(), extensions.end(), ext) != extensions.end();
+}
+
+// A game's files, read the way the engine reads them: from the folder or its archives.
+class GameFiles {
+public:
+    GameFiles(const std::string &dir, const Media &media)
+        : root(dir + "/"), reader(media.nsa_offset, &root[0], BaseReader::ARCHIVE_TYPE_NS2 | BaseReader::ARCHIVE_TYPE_NSA)
+    {
+        reader.open(media.nsa_dir.empty() ? NULL : (media.nsa_dir + "/").c_str());
+    }
+
+    size_t length(const std::string &file) { return reader.getFileLength(file.c_str()); }
+
+    std::vector<unsigned char> read(const std::string &file)
+    {
+        std::vector<unsigned char> data(length(file));
+        if (!data.empty()) reader.getFile(file.c_str(), data.data());
+        return data;
+    }
+
+private:
+    std::string root;
+    NsaReader reader;
+};
+
+// How many of 4096 colours a grid of the image's pixels uses. Logos, masks and
+// frames on a flat ground use few.
+int countColours(SDL_Surface *image)
+{
+    const int GRID = 32;
+    std::bitset<4096> used;
+    for (int y = 0; y < GRID; y++){
+        const Uint32 *row = (Uint32*)((Uint8*)image->pixels + image->h * y / GRID * image->pitch);
+        for (int x = 0; x < GRID; x++){
+            Uint32 p = row[image->w * x / GRID];
+            used.set((p >> 12 & 0xf00) | (p >> 8 & 0xf0) | (p >> 4 & 0xf));
+        }
+    }
+    return used.count();
+}
+
+// Picks a game's cover and theme from the files its script names, which start
+// with what its title screen shows and plays: of the first screen-shaped images
+// the most colourful, and the first music too long to be a sound or a voice.
+// Writes the cover as cache.jpg and the rest as cache.txt.
+void extractMedia(const std::string &dir, const std::string &cache)
+{
+    const size_t MAX_IMAGES = 12, MAX_FILES = 400, MIN_THEME_BYTES = 500000;
+    const std::string script = readScript(dir);
+    Media media;
+    findCommand(script, "savedir", &media.save_dir);
+    findCommand(script, "nsadir", &media.nsa_dir);
+    media.nsa_offset = findCommand(script, "ns3") ? 2 : findCommand(script, "ns2") ? 1 : 0;
+    GameFiles files(dir, media);
+    std::set<std::string> seen;
+    std::string &theme = media.theme;
+    SDL_Surface *best = NULL;
+    int best_colours = 0;
+    size_t images = 0;
+
+    for (size_t open = script.find('"'); open != std::string::npos && seen.size() < MAX_FILES && (images < MAX_IMAGES || theme.empty()); ){
+        size_t close = script.find_first_of("\"\n", open + 1);
+        if (close == std::string::npos) break;
+        size_t tag = script.rfind(';', close); // sprite tags like ":a;" come before the name
+        std::string file = script.substr(tag != std::string::npos && tag > open ? tag + 1 : open + 1, close - open - 1);
+        file = script[close] == '"' ? file.substr(0, file.find('"')) : "";
+        open = script.find('"', close + 1);
+
+        bool is_image = images < MAX_IMAGES && hasExtension(file, {"bmp", "jpg", "jpeg", "png"});
+        bool is_theme = theme.empty() && hasExtension(file, {"ogg", "mp3"});
+        if ((!is_image && !is_theme) || !seen.insert(file).second) continue;
+        if (is_theme){
+            if (files.length(file) >= MIN_THEME_BYTES) theme = file;
+            continue;
+        }
+        std::vector<unsigned char> data = files.read(file);
+        SDL_Surface *loaded = data.empty() ? NULL : IMG_Load_RW(SDL_RWFromConstMem(data.data(), data.size()), 1);
+        if (!loaded) continue;
+        SDL_Surface *image = SDL_ConvertSurfaceFormat(loaded, SDL_PIXELFORMAT_ARGB8888, 0);
+        SDL_FreeSurface(loaded);
+        // Between 6:5 and 2:1; wider ones are sprite strips or carry a mask.
+        if (image && image->w >= 320 && image->w * 5 >= image->h * 6 && image->w <= image->h * 2){
+            images++;
+            int colours = countColours(image);
+            if (colours > best_colours){
+                std::swap(image, best);
+                best_colours = colours;
+            }
+        }
+        SDL_FreeSurface(image);
+    }
+
+    mkdir(DATA_DIR.c_str(), 0777);
+    mkdir(CACHE_DIR.c_str(), 0777);
+    if (best){
+        SDL_Rect crop = {0, 0, best->w, std::min(best->h, best->w * COVER_H / COVER_W)};
+        crop.y = (best->h - crop.h) / 2;
+        SDL_Surface *cover = SDL_CreateRGBSurfaceWithFormat(0, COVER_W, COVER_H, 32, SDL_PIXELFORMAT_ARGB8888);
+        SDL_SoftStretchLinear(best, &crop, cover, NULL);
+        bool saved = IMG_SaveJPG(cover, (cache + ".jpg").c_str(), 88) == 0;
+        SDL_FreeSurface(cover);
+        SDL_FreeSurface(best);
+        if (!saved) return; // without cache.txt, the next launch tries again
+    }
+    media.save(cache + ".txt");
+}
+
+int countSaves(const std::string &dir)
+{
+    int saves = 0;
+    if (DIR *d = opendir(dir.c_str())){
+        while (struct dirent *entry = readdir(d))
+            if (!strncmp(entry->d_name, "save", 4) && isdigit(entry->d_name[4])) saves++;
+        closedir(d);
+    }
+    return saves;
+}
+
+std::string timeAgo(time_t then)
+{
+    long minutes = (time(NULL) - then) / 60;
+    if (minutes < 60) return "刚刚";
+    if (minutes < 24 * 60) return std::to_string(minutes / 60) + " 小时前";
+    return std::to_string(minutes / 60 / 24) + " 天前";
+}
+
 // The launcher's window, made before and destroyed after everything drawn in it.
 struct Window {
     Window()
     {
-        SDL_Init(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK);
+        SDL_Init(SDL_INIT_VIDEO | SDL_INIT_JOYSTICK | SDL_INIT_AUDIO);
         SDL_JoystickOpen(0);
         SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
         window = SDL_CreateWindow("OnVita", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, SCREEN_W, SCREEN_H, 0);
         renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_PRESENTVSYNC);
+        Mix_OpenAudio(44100, MIX_DEFAULT_FORMAT, 2, 2048);
     }
 
     ~Window()
     {
+        Mix_CloseAudio();
         SDL_DestroyRenderer(renderer);
         SDL_DestroyWindow(window);
         SDL_Quit();
@@ -296,31 +531,57 @@ struct Panel {
 class Launcher {
 public:
     explicit Launcher(const std::vector<std::string> &dirs);
+    ~Launcher();
     std::vector<std::string> run();
 
 private:
     std::vector<std::string> gameArgs() const;
     Action buttonAction(Uint8 button) const;
+    bool handle(const SDL_Event &event);
     bool act(Action action);
     bool tap(int x, int y);
     void select(int index);
     void cycle(int step);
     void openPanel(Panel &p, const std::string &file, const Text &title);
     void closePanel();
+    void applySettings(const Settings &global);
 
+    bool loadNearbyMedia();
+    void loadMedia(Game &game);
+    void playTheme();
+    void stopTheme();
+    void saveRecent() const;
+
+    int rowMiddle(int index) const;
     void draw();
+    void drawGame(int index);
     void drawPanel();
 
     Window window;
     Canvas canvas;
-    bool confirm_cross;
+    bool confirm_cross, music_on;
 
-    Text title, version, list_hints[2], panel_hint, empty, empty_hint, less, greater, settings_title;
-    std::vector<Text> roots;
+    Text logo, clock, list_hints[2], panel_hint, empty, empty_hint, less, greater, settings_title;
+    int clock_minute = -1;
+    SDL_Texture *shade; // darkens the cover behind the list
+    std::vector<std::string> root_names;
     Panel game_panel, global_panel;
 
     std::vector<Game> games;
-    int selected = 0, top = 0;
+    int selected = 0;
+    float position = 0; // the list's scroll position in games, which eases towards selected
+    float fade = 0; // how far the screen has faded out before a game starts
+
+    Action held = NONE; // repeated while its button stays down
+    Uint32 repeat_at = 0;
+    SDL_FingerID finger = 0;
+    bool touching = false, dragging = false;
+    float touch_y = 0, touch_position = 0;
+
+    int theme_of = -1; // the game whose theme is playing or was found missing
+    Uint32 theme_at = 0;
+    Mix_Music *music = nullptr;
+    std::vector<unsigned char> music_data;
 
     Panel *panel = nullptr; // the open settings panel, if any
     std::string panel_file;
@@ -333,20 +594,25 @@ private:
 Launcher::Launcher(const std::vector<std::string> &dirs)
     : canvas(window.renderer), game_panel(canvas, GAME_OPTIONS), global_panel(canvas, GLOBAL_OPTIONS)
 {
-    confirm_cross = confirmIsCross(Settings::load(SETTINGS_FILE, GLOBAL_OPTIONS));
+    applySettings(Settings::load(SETTINGS_FILE, GLOBAL_OPTIONS));
     for (int cross = 0; cross < 2; cross++)
-        list_hints[cross] = canvas.text(Canvas::SMALL, std::string(cross ? "×" : "○") + " 开始游戏    △ 游戏设置    START 设置    L / R 翻页", DIM);
+        list_hints[cross] = canvas.text(Canvas::SMALL, std::string(cross ? "×" : "○") + " 开始游戏    △ 游戏设置    START 设置", DIM);
     panel_hint = canvas.text(Canvas::SMALL, "↑↓ 选择    ←→ 更改    △ 返回", DIM);
-    title = canvas.text(Canvas::TITLE, "OnVita", TEXT);
-    version = canvas.text(Canvas::SMALL, "v" ONVITA_VERSION, DIM);
+    logo = canvas.text(Canvas::SMALL, "OnVita  v" ONVITA_VERSION, DIM);
     empty = canvas.text(Canvas::NORMAL, "没有找到游戏", TEXT);
     empty_hint = canvas.text(Canvas::SMALL, "请把游戏文件夹放到 " + dirs.front() + "/ 下", DIM);
     less = canvas.text(Canvas::NORMAL, "<", DIM);
     greater = canvas.text(Canvas::NORMAL, ">", DIM);
     settings_title = canvas.text(Canvas::NORMAL, "设置", TEXT);
 
+    // Opaque enough behind the list to read it, clearing towards the right.
+    SDL_Surface *gradient = SDL_CreateRGBSurfaceWithFormat(0, 256, 1, 32, SDL_PIXELFORMAT_ARGB8888);
+    for (int x = 0; x < 256; x++) ((Uint32*)gradient->pixels)[x] = (x < 96 ? 224 : 224 - (x - 96)) << 24;
+    shade = SDL_CreateTextureFromSurface(canvas.renderer, gradient);
+    SDL_FreeSurface(gradient);
+
     for (size_t r = 0; r < dirs.size(); r++){
-        roots.push_back(canvas.text(Canvas::SMALL, dirs[r].substr(0, dirs[r].find(':')), DIM));
+        root_names.push_back(dirs[r].substr(0, dirs[r].find(':')));
         DIR *dir = opendir(dirs[r].c_str());
         if (!dir) continue;
         while (struct dirent *entry = readdir(dir)){
@@ -355,52 +621,112 @@ Launcher::Launcher(const std::vector<std::string> &dirs)
         }
         closedir(dir);
     }
-    std::sort(games.begin(), games.end(), [](const Game &a, const Game &b){ return a.name < b.name; });
+    if (FILE *fp = fopen(RECENT_FILE.c_str(), "r")){
+        char line[512];
+        while (fgets(line, sizeof(line), fp)){
+            char *dir;
+            long played = strtol(line, &dir, 10);
+            std::string path(dir + 1, strcspn(dir + 1, "\n"));
+            for (Game &game : games)
+                if (game.dir == path) game.played = played;
+        }
+        fclose(fp);
+    }
+    std::sort(games.begin(), games.end(), [](const Game &a, const Game &b){
+        return a.played != b.played ? a.played > b.played : a.name < b.name;
+    });
+}
+
+Launcher::~Launcher()
+{
+    stopTheme();
 }
 
 std::vector<std::string> Launcher::run()
 {
-    Action held = NONE; // repeated while its button stays down
-    Uint32 repeat_at = 0;
-    bool redraw = true;
+    Uint32 last = SDL_GetTicks();
     for (;;){
-        if (redraw) draw();
-        redraw = true;
+        Uint32 now = SDL_GetTicks();
+        if (!dragging){
+            // Covers 90% of the remaining distance every 160 ms.
+            position += (selected - position) * (1 - expf((now - last) / -70.f));
+            if (fabsf(selected - position) < 0.002f) position = selected;
+        }
+        last = now;
+        draw();
+
+        bool busy = dragging || position != selected;
+        if (!busy && !games.empty()){
+            busy = loadNearbyMedia();
+            if (!busy && theme_of != selected && SDL_TICKS_PASSED(SDL_GetTicks(), theme_at)) playTheme();
+        }
+        if (held != NONE && SDL_TICKS_PASSED(SDL_GetTicks(), repeat_at)){
+            repeat_at = SDL_GetTicks() + REPEAT_INTERVAL;
+            act(held);
+        }
 
         SDL_Event event;
-        int wait = held == NONE ? -1 : std::max(0, (int)(repeat_at - SDL_GetTicks()));
-        if (!SDL_WaitEventTimeout(&event, wait)){
-            repeat_at = SDL_GetTicks() + REPEAT_INTERVAL;
-            if (act(held)) return gameArgs();
-            continue;
+        bool start = false;
+        // While idle, wake up for the button repeat, the theme and the clock.
+        if (SDL_WaitEventTimeout(&event, busy ? 0 : held != NONE ? REPEAT_INTERVAL : IDLE_INTERVAL)){
+            do {
+                if (event.type == SDL_QUIT) return {};
+                start = start || handle(event);
+            } while (SDL_PollEvent(&event));
         }
-        switch (event.type){
-        case SDL_QUIT:
-            return {};
-        case SDL_JOYBUTTONDOWN: {
-            Action action = buttonAction(event.jbutton.button);
-            if (action == UP || action == DOWN || action == PAGE_UP || action == PAGE_DOWN){
-                held = action;
-                repeat_at = SDL_GetTicks() + REPEAT_DELAY;
-            }
-            if (act(action)) return gameArgs();
-            break;
+        if (!start) continue;
+
+        Mix_FadeOutMusic(START_FADE);
+        for (Uint32 began = SDL_GetTicks(), t; (t = SDL_GetTicks() - began) < START_FADE; ){
+            fade = (float)t / START_FADE;
+            draw();
         }
-        case SDL_JOYBUTTONUP:
-            if (buttonAction(event.jbutton.button) == held) held = NONE;
-            redraw = false;
-            break;
-        case SDL_FINGERDOWN:
-            if (SDL_GetTouchDeviceType(event.tfinger.touchId) == SDL_TOUCH_DEVICE_DIRECT &&
-                tap(event.tfinger.x * SCREEN_W, event.tfinger.y * SCREEN_H))
-                return gameArgs();
-            break;
-        case SDL_WINDOWEVENT:
-            break;
-        default:
-            redraw = false;
-        }
+        games[selected].played = time(NULL);
+        saveRecent();
+        return gameArgs();
     }
+}
+
+// Returns true when the selected game should start.
+bool Launcher::handle(const SDL_Event &event)
+{
+    switch (event.type){
+    case SDL_JOYBUTTONDOWN: {
+        Action action = buttonAction(event.jbutton.button);
+        if (action == UP || action == DOWN || action == PAGE_UP || action == PAGE_DOWN){
+            held = action;
+            repeat_at = SDL_GetTicks() + REPEAT_DELAY;
+        }
+        return act(action);
+    }
+    case SDL_JOYBUTTONUP:
+        if (buttonAction(event.jbutton.button) == held) held = NONE;
+        break;
+    case SDL_FINGERDOWN:
+        if (touching || SDL_GetTouchDeviceType(event.tfinger.touchId) != SDL_TOUCH_DEVICE_DIRECT) break;
+        finger = event.tfinger.fingerId;
+        touching = true;
+        touch_y = event.tfinger.y * SCREEN_H;
+        touch_position = position;
+        break;
+    case SDL_FINGERMOTION: {
+        if (!touching || event.tfinger.fingerId != finger || panel || games.empty()) break;
+        float moved = event.tfinger.y * SCREEN_H - touch_y;
+        if (fabsf(moved) > DRAG_START) dragging = true;
+        if (!dragging) break;
+        position = std::max(0.f, std::min(touch_position - moved / ITEM_H, games.size() - 1.f));
+        if (lroundf(position) != selected) select(lroundf(position));
+        break;
+    }
+    case SDL_FINGERUP: {
+        if (!touching || event.tfinger.fingerId != finger) break;
+        bool tapped = !dragging;
+        touching = dragging = false;
+        if (tapped) return tap(event.tfinger.x * SCREEN_W, event.tfinger.y * SCREEN_H);
+        break;
+    }
+    }
+    return false;
 }
 
 std::vector<std::string> Launcher::gameArgs() const
@@ -445,11 +771,11 @@ bool Launcher::act(Action action)
     switch (action){
     case UP: select(selected - 1); break;
     case DOWN: select(selected + 1); break;
-    case PAGE_UP: select(selected - ROWS); break;
-    case PAGE_DOWN: select(selected + ROWS); break;
+    case PAGE_UP: select(selected - PAGE); break;
+    case PAGE_DOWN: select(selected + PAGE); break;
     case CONFIRM: return !games.empty();
     case MENU:
-        if (!games.empty()) openPanel(game_panel, games[selected].dir + "/ons_args", games[selected].label);
+        if (!games.empty()) openPanel(game_panel, games[selected].dir + "/ons_args", games[selected].title);
         break;
     case SETTINGS: openPanel(global_panel, SETTINGS_FILE, settings_title); break;
     default: break;
@@ -457,8 +783,8 @@ bool Launcher::act(Action action)
     return false;
 }
 
-// A tap selects a game and a second tap on it starts it; in a settings panel, a
-// tap changes an option and a tap outside the panel closes it.
+// A tap selects a game and a tap on the selected one starts it; in a settings
+// panel, a tap changes an option and a tap outside the panel closes it.
 bool Launcher::tap(int x, int y)
 {
     if (panel){
@@ -471,17 +797,23 @@ bool Launcher::tap(int x, int y)
         }
         return false;
     }
-    int row = y - LIST_TOP, index = top + row / ROW_H;
-    if (row < 0 || row >= ROWS * ROW_H || index >= (int)games.size()) return false;
-    if (index == selected) return true;
-    selected = index;
+    if (x >= LIST_W) return false;
+    for (int i = 0; i < (int)games.size(); i++){
+        if (abs(y - rowMiddle(i)) > (i == selected ? FOCUS_H : ITEM_H) / 2) continue;
+        if (i == selected) return true;
+        select(i);
+        break;
+    }
     return false;
 }
 
 void Launcher::select(int index)
 {
-    selected = std::max(0, std::min(index, (int)games.size() - 1));
-    top = std::max(std::min(top, selected), selected - ROWS + 1);
+    index = std::max(0, std::min(index, (int)games.size() - 1));
+    if (index == selected) return;
+    selected = index;
+    theme_at = SDL_GetTicks() + THEME_DELAY;
+    Mix_FadeOutMusic(THEME_DELAY / 2);
 }
 
 void Launcher::cycle(int step)
@@ -504,51 +836,162 @@ void Launcher::closePanel()
 {
     if (settings.choice != saved_choice){
         settings.save(panel_file, panel->options);
-        if (panel == &global_panel) confirm_cross = confirmIsCross(settings);
+        if (panel == &global_panel) applySettings(settings);
     }
     panel = nullptr;
 }
 
+void Launcher::applySettings(const Settings &global)
+{
+    confirm_cross = confirmIsCross(global);
+    music_on = global.choice[1] == 0;
+    stopTheme();
+}
+
+// Loads what the list shows of the games around the selected one, one game a
+// call, nearest first, and frees the covers of those far away. Returns true if
+// there may be more to load.
+bool Launcher::loadNearbyMedia()
+{
+    for (int i = 0; i < (int)games.size(); i++){
+        if (abs(i - selected) <= MEDIA_RANGE * 2 || !games[i].media_loaded) continue;
+        SDL_DestroyTexture(games[i].cover);
+        games[i].cover = nullptr;
+        games[i].media_loaded = false;
+    }
+    for (int distance = 0; distance <= MEDIA_RANGE; distance++){
+        for (int i : {selected - distance, selected + distance}){
+            if (i < 0 || i >= (int)games.size() || games[i].media_loaded) continue;
+            loadMedia(games[i]);
+            return true;
+        }
+    }
+    return false;
+}
+
+void Launcher::loadMedia(Game &game)
+{
+    std::string cache = CACHE_DIR + "/" + root_names[game.root] + "_" + game.name;
+    if (!game.media.load(cache + ".txt")){
+        extractMedia(game.dir, cache);
+        game.media.load(cache + ".txt");
+    }
+    if (SDL_Surface *surface = IMG_Load((cache + ".jpg").c_str())){
+        game.cover = SDL_CreateTextureFromSurface(canvas.renderer, surface);
+        SDL_SetTextureBlendMode(game.cover, SDL_BLENDMODE_BLEND);
+        SDL_FreeSurface(surface);
+    }
+    if (!game.detail.texture){
+        std::string detail = game.played ? "上次游玩 " + timeAgo(game.played) : "尚未游玩";
+        if (int saves = countSaves(game.dir + "/" + game.media.save_dir)) detail += "    存档 " + std::to_string(saves) + " 个";
+        game.detail = canvas.text(Canvas::SMALL, detail + "    " + root_names[game.root], DIM);
+    }
+    game.media_loaded = true;
+}
+
+void Launcher::playTheme()
+{
+    stopTheme();
+    theme_of = selected;
+    const Game &game = games[selected];
+    if (!music_on || game.media.theme.empty()) return;
+    music_data = GameFiles(game.dir, game.media).read(game.media.theme);
+    music = Mix_LoadMUS_RW(SDL_RWFromConstMem(music_data.data(), music_data.size()), 1);
+    if (music) Mix_FadeInMusic(music, -1, THEME_DELAY);
+}
+
+void Launcher::stopTheme()
+{
+    Mix_HaltMusic();
+    if (music) Mix_FreeMusic(music);
+    music = nullptr;
+    theme_of = -1;
+}
+
+void Launcher::saveRecent() const
+{
+    mkdir(DATA_DIR.c_str(), 0777);
+    if (FILE *fp = fopen(RECENT_FILE.c_str(), "w")){
+        for (const Game &game : games)
+            if (game.played) fprintf(fp, "%ld %s\n", (long)game.played, game.dir.c_str());
+        fclose(fp);
+    }
+}
+
+// The selected game's row is taller than the rest, which makes room around it.
+int Launcher::rowMiddle(int index) const
+{
+    float offset = index - position;
+    return LIST_Y + offset * ITEM_H + std::max(-1.f, std::min(offset, 1.f)) * (FOCUS_H - ITEM_H) / 2;
+}
+
 void Launcher::draw()
 {
-    canvas.fill({0, 0, SCREEN_W, SCREEN_H}, BACKGROUND);
-    canvas.fill({0, 0, SCREEN_W, HEADER_H}, BAR);
-    canvas.blit(title, MARGIN, (HEADER_H - title.h) / 2);
-    canvas.blit(version, SCREEN_W - MARGIN - version.w, (HEADER_H - version.h) / 2);
+    const SDL_Rect screen = {0, 0, SCREEN_W, SCREEN_H};
+    canvas.fill(screen, BACKGROUND);
+    // The covers of the two games the list is between, cross-faded.
+    for (int i = position; i <= (int)position + 1 && i < (int)games.size(); i++){
+        if (!games[i].cover) continue;
+        SDL_SetTextureAlphaMod(games[i].cover, 255 * (1 - fabsf(i - position)));
+        SDL_RenderCopy(canvas.renderer, games[i].cover, NULL, NULL);
+    }
+    SDL_RenderCopy(canvas.renderer, shade, NULL, NULL);
 
+    for (int i = 0; i < (int)games.size(); i++) drawGame(i);
     if (games.empty()){
         canvas.blit(empty, (SCREEN_W - empty.w) / 2, SCREEN_H / 2 - empty.h);
         canvas.blit(empty_hint, (SCREEN_W - empty_hint.w) / 2, SCREEN_H / 2 + 8);
     }
-    for (int i = top; i < std::min(top + ROWS, (int)games.size()); i++){
-        Game &game = games[i];
-        int y = LIST_TOP + (i - top) * ROW_H, mid = y + (ROW_H - 4) / 2;
-        if (i == selected) canvas.fill({MARGIN / 2, y, SCREEN_W - MARGIN, ROW_H - 4}, ACCENT);
 
-        if (!game.icon_loaded){
-            game.icon = canvas.image(game.dir + "/icon.png");
-            game.icon_loaded = true;
-        }
-        SDL_Rect icon = {MARGIN, mid - ICON_SIZE / 2, ICON_SIZE, ICON_SIZE};
-        if (game.icon) SDL_RenderCopy(canvas.renderer, game.icon, NULL, &icon);
-        else canvas.fill(icon, BAR);
-
-        if (!game.label.texture) game.label = canvas.text(Canvas::NORMAL, game.name, TEXT);
-        const Text &root = roots[game.root];
-        int name_x = icon.x + ICON_SIZE + 16, root_x = SCREEN_W - MARGIN - root.w;
-        canvas.blit(game.label, name_x, mid - game.label.h / 2, root_x - MARGIN - name_x);
-        canvas.blit(root, root_x, mid - root.h / 2);
+    SceDateTime time;
+    sceRtcGetCurrentClockLocalTime(&time);
+    if (time.hour * 60 + time.minute != clock_minute){
+        clock_minute = time.hour * 60 + time.minute;
+        char text[8];
+        sprintf(text, "%02d:%02d", time.hour, time.minute);
+        if (clock.texture) canvas.discard(clock);
+        clock = canvas.text(Canvas::SMALL, text, TEXT);
     }
-    if ((int)games.size() > ROWS){
-        int track = ROWS * ROW_H, thumb = std::max(24, track * ROWS / (int)games.size());
-        canvas.fill({SCREEN_W - 6, LIST_TOP + (track - thumb) * top / ((int)games.size() - ROWS), 3, thumb}, DIM);
-    }
+    canvas.blit(logo, LIST_X, MARGIN);
+    canvas.blit(clock, SCREEN_W - LIST_X - clock.w, MARGIN);
     const Text &hint = list_hints[confirm_cross];
-    canvas.fill({0, SCREEN_H - FOOTER_H, SCREEN_W, FOOTER_H}, BAR);
-    canvas.blit(hint, MARGIN, SCREEN_H - FOOTER_H + (FOOTER_H - hint.h) / 2);
+    canvas.blit(hint, LIST_X, SCREEN_H - MARGIN - hint.h);
 
     if (panel) drawPanel();
+    if (fade > 0) canvas.fill(screen, {0, 0, 0, 0xff}, fade);
     SDL_RenderPresent(canvas.renderer);
+}
+
+void Launcher::drawGame(int index)
+{
+    Game &game = games[index];
+    int middle = rowMiddle(index);
+    // Rows fade out towards the logo above and the hints below.
+    float opacity = std::min(1.f, std::min(middle - LIST_TOP, LIST_BOTTOM - middle) / (float)ITEM_H);
+    if (opacity <= 0) return;
+    float focus = std::max(0.f, 1 - fabsf(index - position));
+    int size = THUMB + focus * (FOCUS_THUMB - THUMB);
+    SDL_Rect thumb = {LIST_X, middle - size / 2, size, size};
+
+    canvas.fill({thumb.x - 3, thumb.y - 3, size + 6, size + 6}, TEXT, focus * opacity);
+    canvas.fill(thumb, BAR, opacity);
+    if (game.cover){
+        SDL_Rect square = {(COVER_W - COVER_H) / 2, 0, COVER_H, COVER_H};
+        SDL_SetTextureAlphaMod(game.cover, 255 * opacity * (0.6f + 0.4f * focus));
+        SDL_RenderCopy(canvas.renderer, game.cover, &square, &thumb);
+    }
+
+    if (!game.label.texture){
+        game.label = canvas.text(Canvas::NORMAL, game.name, TEXT);
+        game.title = canvas.text(Canvas::TITLE, game.name, TEXT);
+    }
+    int x = thumb.x + size + 18, max_w = LIST_W - x;
+    // The two sizes of the name swap rather than blend, so neither shows as a ghost of the other.
+    float small = std::max(0.f, 1 - focus * 2), large = std::max(0.f, focus * 2 - 1);
+    canvas.blit(game.label, x, middle - game.label.h / 2, max_w, opacity * small * 0.6f);
+    int top = middle - (game.title.h + 6 + game.detail.h) / 2;
+    canvas.blit(game.title, x, top, max_w, opacity * large);
+    canvas.blit(game.detail, x, top + game.title.h + 6, max_w, opacity * large);
 }
 
 void Launcher::drawPanel()

@@ -105,7 +105,7 @@ void SarReader::readArchive( ArchiveInfo *ai, int archive_type, unsigned int off
             unsigned char ch = key_table[fgetc( ai->file_handle )];
             while( (ch = key_table[fgetc( ai->file_handle )] ) != '"' ){
                 if ( 'a' <= ch && ch <= 'z' ) ch += 'A' - 'a';
-                ai->fi_list[i].name[count++] = ch;
+                if ( count < sizeof(ai->fi_list[i].name) - 1 ) ai->fi_list[i].name[count++] = ch;
             }
             ai->fi_list[i].name[count] = '\0';
             ai->fi_list[i].compression_type = getRegisteredCompressionType( ai->fi_list[i].name );
@@ -125,11 +125,11 @@ void SarReader::readArchive( ArchiveInfo *ai, int archive_type, unsigned int off
     
         for ( i=0 ; i<ai->num_of_files ; i++ ){
             unsigned char ch;
-            int count = 0;
+            unsigned int count = 0;
 
             while( (ch = key_table[fgetc( ai->file_handle )] ) ){
                 if ( 'a' <= ch && ch <= 'z' ) ch += 'A' - 'a';
-                ai->fi_list[i].name[count++] = ch;
+                if ( count < sizeof(ai->fi_list[i].name) - 1 ) ai->fi_list[i].name[count++] = ch;
             }
             ai->fi_list[i].name[count] = ch;
 
