@@ -1075,6 +1075,8 @@ void Launcher::finishJob()
         break;
     case Job::THEME:
         if (theme_of != job.game || selected != job.game || job.theme.empty()) break;
+        stopTheme();
+        theme_of = job.game;
         music_data.swap(job.theme);
         music = Mix_LoadMUS_RW(SDL_RWFromConstMem(music_data.data(), music_data.size()), 1);
         if (music) Mix_FadeInMusic(music, -1, THEME_DELAY);
