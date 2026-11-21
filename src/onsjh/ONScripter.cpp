@@ -845,6 +845,7 @@ void ONScripter::renderGlow(const SDL_Rect &picture, int output_w, int output_h,
     }
     if (!settled) present_pending = true;
 
+    SDL_SetRenderDrawColor(renderer, 0, 0, 0, SDL_ALPHA_OPAQUE);
     SDL_RenderClear(renderer);
     for (int bar = 0; bar < 2; bar++){
         // across runs from the picture's edge to the screen's, along runs down or across the bar

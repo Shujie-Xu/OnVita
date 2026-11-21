@@ -81,6 +81,7 @@ void DirectDraw::fill(int lx, int ly, int rx, int ry, int r, int g, int b)
     rect.w = rx - lx;
     rect.h = ry - ly;
     SDL_RenderFillRect(ons.renderer, &rect);
+    ons.setScreenDirty(true);
 }
 
 void DirectDraw::getTextureSize(int no, int &w, int &h)
@@ -105,4 +106,5 @@ void DirectDraw::clear()
 {
     SDL_SetRenderDrawColor(ons.renderer, 0, 0, 0 , SDL_ALPHA_OPAQUE);
     SDL_RenderClear(ons.renderer);
+    ons.setScreenDirty(true);
 }
