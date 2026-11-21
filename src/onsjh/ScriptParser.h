@@ -60,6 +60,9 @@ extern Coding2UTF16 *coding2utf16;
 
 typedef unsigned char uchar3[3];
 
+// Drops the decoded images kept by ONScripter::loadImage(); call it when the files they came from may have changed.
+void clearImageCache();
+
 class ScriptParser
 {
 public:

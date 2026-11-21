@@ -24,6 +24,7 @@
 
 #include "ONScripter.h"
 #include "Utils.h"
+#include "Perf.h"
 #include <new>
 #if defined(LINUX)
 #include <signal.h>
@@ -72,6 +73,7 @@ int ONScripter::playSound(const char *filename, int format, bool loop_flag, int 
             utils::printError("failed to load [%s] because file size [%lu] is too large.\n", filename, length);
             return SOUND_NONE;
         }
+        perf::Scope scope(perf::SOUND_READ);
         script_h.cBR->getFile( filename, buffer );
     }
     

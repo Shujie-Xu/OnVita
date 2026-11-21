@@ -25,6 +25,7 @@
 
 #include "ONScripter.h"
 #include "Utils.h"
+#include "Perf.h"
 #include "coding2utf16.h"
 #include "simd/simd.h"
 #include <stdlib.h>
@@ -32,7 +33,7 @@
 extern Coding2UTF16 *coding2utf16;
 extern "C" void waveCallback(int channel);
 
-#define DEFAULT_AUDIOBUF  4096
+#define DEFAULT_AUDIOBUF  2048 // sample frames per mix: 46 ms at 44.1 kHz
 
 #define FONT_FILE "default.ttf"
 #define REGISTRY_FILE "registry.txt"
@@ -744,6 +745,7 @@ void ONScripter::updateScreen(SDL_Rect &rect, int refresh_mode)
     if (AnimationInfo::doClipping(&clipped, &screen_rect)) return;
 
     refreshSurface(accumulation_surface, &clipped, refresh_mode);
+    perf::Scope scope(perf::UPLOAD);
     SDL_UpdateTexture(texture, &clipped,
         (Uint8*)accumulation_surface->pixels + accumulation_surface->pitch*clipped.y + clipped.x*sizeof(ONSBuf),
         accumulation_surface->pitch);
@@ -765,6 +767,7 @@ void ONScripter::renderScreen()
 
 void ONScripter::presentScreen()
 {
+    perf::Scope scope(perf::PRESENT);
     renderScreen();
     SDL_RenderPresent(renderer);
 
@@ -1375,6 +1378,13 @@ int ONScripter::refreshMode()
 void ONScripter::quit()
 {
     saveAll();
+
+    if (perf::enabled){
+        if (FILE *fp = fopen("perf.txt", "w", true)){
+            perf::report(fp);
+            fclose(fp);
+        }
+    }
 
     if ( midi_info ){
         Mix_HaltMusic();

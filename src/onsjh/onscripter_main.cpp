@@ -25,6 +25,7 @@
 
 #include "ONScripter.h"
 #include "Utils.h"
+#include "Perf.h"
 #include "gbk2utf16.h"
 #include "sjis2utf16.h"
 #include "version.h"
@@ -60,6 +61,7 @@ void optionHelp()
     printf( "      --touch mode\tuse the touch panels: off, front (default) or both\n");
     printf( "      --confirm button\tadvance the text with circle (default) or cross\n");
 #endif
+    printf( "      --perf\t\ttime the engine stages and write perf.txt to the save directory on exit\n");
     printf( "  -h, --help\t\tshow this help and exit\n");
     printf( "  -v, --version\t\tshow the version information and exit\n");
     exit(0);
@@ -151,6 +153,9 @@ void parseOption(int argc, char *argv[]) {
 			else if (!strcmp(argv[0]+1, "-no-vsync")){
 			    ons.setVsyncOff();
 			}
+            else if (!strcmp(argv[0]+1, "-perf")){
+                perf::enabled = true;
+            }
 #if defined(PSV)
             else if ( !strcmp(argv[0]+1, "-compatible") ){
                 ons.setCompatibilityMode();
