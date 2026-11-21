@@ -178,5 +178,5 @@ test/run.py --engine build-host/src/onsjh/onsjh
 项目代码采用 **GPL-2.0-or-later**，见 [LICENSE](LICENSE)。后续引入的第三方代码保留各自的版权与许可说明。
 
 - 引擎（`src/onsjh`）源自 ONScripter（Ogapee）、ONScripter-Jh（jh10001）及其 PSV 移植（wetor、YuriSizuku），各文件头标明 GPL-2.0-or-later。
-- 游戏列表（`src/onsjh/Launcher.cpp`）和 LiveArea 图片由本项目编写和生成。上游的 vita2d 启动器、气泡安装代码和美术素材均已移除；上游仓库另附的 CC BY-NC-SA 4.0 文本未说明适用范围，本项目不再包含其可能涉及的内容，因此不再随附。
+- 游戏列表（`src/onsjh/Launcher.cpp`）、气泡图标和 LiveArea 图片由本项目编写和生成。上游的 vita2d 启动器、气泡安装代码和美术素材均已移除；上游仓库另附的 CC BY-NC-SA 4.0 文本未说明适用范围，本项目不再包含其可能涉及的内容，因此不再随附。
 - 内置字体是 Noto Sans SC 的子集，采用 SIL Open Font License 1.1，见 `licenses/NotoSansSC-OFL.txt`。
