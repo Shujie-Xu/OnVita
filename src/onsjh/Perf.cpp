@@ -20,6 +20,7 @@ static const char *names[NUM_STAGES] = {
     "image decode",
     "image cache hit",
     "sound read",
+    "sound decode",
     "compose",
     "texture upload",
     "present (waits for vsync)",

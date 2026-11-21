@@ -733,6 +733,7 @@ private:
     char *loop_bgm_name[2];
     
     Mix_Chunk *wave_sample[ONS_MIX_CHANNELS+ONS_MIX_EXTRA_CHANNELS];
+    struct WaveStream *wave_stream[ONS_MIX_CHANNELS+ONS_MIX_EXTRA_CHANNELS]; // what still decodes each sample, if anything
 
     char *midi_cmd;
 
@@ -743,6 +744,7 @@ private:
     int playSound(const char *filename, int format, bool loop_flag, int channel=0);
     void playCDAudio();
     int playWave(Mix_Chunk *chunk, int format, bool loop_flag, int channel);
+    void freeWave(int channel);
     int playMIDI(bool loop_flag);
     
     int playAVC(const char *filename, bool click_flag, bool loop_flag=false);

@@ -49,7 +49,7 @@ if(VITA)
   set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d PARENTAL_LEVEL=1")
   set(VITA_MAKE_FSELF_FLAGS "${VITA_MAKE_FSELF_FLAGS} -a 0x2808000000000001")
 
-  pkg_check_modules(ENGINE_LIBS REQUIRED SDL2_mixer SDL2_image SDL2_ttf luajit bzip2)
+  pkg_check_modules(ENGINE_LIBS REQUIRED SDL2_mixer vorbisfile SDL2_image SDL2_ttf luajit bzip2)
 
   # vita_sbrk.c lifts newlib's 32 MiB heap limit.
   add_executable(${PROJECT_NAME} ../common/vita_sbrk.c Launcher.cpp ${ONSJH_SOURCES})
@@ -69,7 +69,7 @@ if(VITA)
   target_compile_definitions(${PROJECT_NAME} PRIVATE PSV)
   vita_create_self(${PROJECT_NAME}.self ${PROJECT_NAME})
 else()
-  pkg_check_modules(ENGINE_LIBS REQUIRED IMPORTED_TARGET sdl2 SDL2_mixer SDL2_image SDL2_ttf luajit bzip2)
+  pkg_check_modules(ENGINE_LIBS REQUIRED IMPORTED_TARGET sdl2 SDL2_mixer vorbisfile SDL2_image SDL2_ttf luajit bzip2)
 
   add_executable(${PROJECT_NAME} ${ONSJH_SOURCES})
   target_link_libraries(${PROJECT_NAME} PkgConfig::ENGINE_LIBS)

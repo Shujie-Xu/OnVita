@@ -537,7 +537,7 @@ int ONScripter::init()
     loop_bgm_name[1] = NULL;
 
     int i;
-    for (i=0 ; i<ONS_MIX_CHANNELS+ONS_MIX_EXTRA_CHANNELS ; i++) wave_sample[i] = NULL;
+    for (i=0 ; i<ONS_MIX_CHANNELS+ONS_MIX_EXTRA_CHANNELS ; i++) wave_sample[i] = NULL, wave_stream[i] = NULL;
 
     // ----------------------------------------
     // Initialize misc variables
