@@ -47,6 +47,7 @@ void optionHelp()
     printf( "  -r, --root path\tset the root path to the archives\n");
     printf( "      --fullscreen\tstart in fullscreen mode\n");
     printf( "      --window\t\tstart in windowed mode\n");
+    printf( "      --no-glow\t\tleave the bars around the picture black\n");
     printf( "      --force-button-shortcut\tignore useescspc and getenter command\n");
     printf( "      --enable-wheeldown-advance\tadvance the text on mouse wheel down\n");
     printf( "      --disable-rescale\tdo not rescale the images in the archives\n");
@@ -120,6 +121,9 @@ void parseOption(int argc, char *argv[]) {
             }
             else if ( !strcmp( argv[0]+1, "-window" ) ){
                 ons.setWindowMode();
+            }
+            else if ( !strcmp( argv[0]+1, "-no-glow" ) ){
+                ons.disableGlow();
             }
             else if ( !strcmp( argv[0]+1, "-force-button-shortcut" ) ){
                 ons.enableButtonShortCut();

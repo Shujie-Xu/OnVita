@@ -83,7 +83,7 @@ struct Option { const char *name; std::vector<Choice> choices; };
 
 // The first choice of each option is the default and adds no arguments.
 const std::vector<Option> GAME_OPTIONS = {
-    {"画面", {{"保持比例", ""}, {"拉伸全屏", "--fullscreen"}}},
+    {"画面", {{"光晕填边", ""}, {"黑边", "--no-glow"}, {"拉伸全屏", "--fullscreen"}}},
     {"文字", {{"阴影", ""}, {"描边", "--render-font-outline"}}},
     {"脚本编码", {{"GBK", ""}, {"Shift-JIS", "--enc:sjis"}}},
     {"触摸", {{"前面板", ""}, {"前后面板", "--touch both"}, {"关闭", "--touch off"}}},
