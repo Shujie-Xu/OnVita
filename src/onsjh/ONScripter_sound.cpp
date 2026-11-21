@@ -94,7 +94,8 @@ struct WaveStream {
         }
         const vorbis_info *info = ov_info(&s->file, -1);
         ogg_int64_t frames = ov_pcm_total(&s->file, -1);
-        if (frames > 0) s->converter = SDL_NewAudioStream(AUDIO_S16SYS, info->channels, info->rate, to.format, to.channels, to.freq);
+        // Chained files may change format midway, and more than two channels need reordering: left to the mixer.
+        if (frames > 0 && ov_streams(&s->file) == 1 && info->channels <= 2) s->converter = SDL_NewAudioStream(AUDIO_S16SYS, info->channels, info->rate, to.format, to.channels, to.freq);
         const Uint32 frame = SDL_AUDIO_BITSIZE(to.format) / 8 * to.channels;
         const Uint32 size = frames > 0 ? (frames * to.freq / info->rate + 1) * frame : 0;
         Uint8 *samples = s->converter ? (Uint8*)SDL_malloc(size) : NULL;
