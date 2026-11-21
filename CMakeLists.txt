@@ -11,7 +11,7 @@ if(NOT ONVITA_HOST AND NOT DEFINED CMAKE_TOOLCHAIN_FILE)
   endif()
 endif()
 
-project(OnVita VERSION 0.2)
+project(OnVita VERSION 0.3)
 
 # The toolchain leaves CMAKE_CXX_FLAGS empty, so a build without a type
 # compiles the engine at -O0. Default to an optimized build that keeps symbols.
