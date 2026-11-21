@@ -173,6 +173,25 @@ void ScriptHandler::setKeyTable( const unsigned char *key_table )
     }
 }
 
+// true if pos is behind a click wait in a ` text, where the script goes on after a text callback
+bool ScriptHandler::isInOneByteText( const char *pos )
+{
+    if (pos <= script_buffer || pos >= script_buffer + script_buffer_length ||
+        *pos == 0x0a) return false;
+
+    const char *buf = pos;
+    while (buf > script_buffer && buf[-1] != 0x0a) buf--;
+
+    bool flag = false;
+    for ( ; buf < pos ; buf++){
+        if (*buf == '`') flag = !flag;
+        else if ( IS_TWO_BYTE(*buf) ) buf++;
+        else if (*buf == '"' && !flag) // a ` in a string argument does not start a text
+            while (++buf < pos && *buf != '"');
+    }
+    return flag;
+}
+
 // basic parser function
 const char *ScriptHandler::readToken()
 {
@@ -184,13 +203,34 @@ const char *ScriptHandler::readToken()
 
     text_flag = false;
 
-    SKIP_SPACE( buf );
+    bool one_byte_flag = isInOneByteText( buf );
+    if (!one_byte_flag) SKIP_SPACE( buf );
     markAsKidoku( buf );
 
   readTokenTop:
     string_counter = 0;
     char ch = *buf;
-    if (ch == ';'){ // comment
+    if (ch == '`' || one_byte_flag){
+        if (!one_byte_flag) ch = *++buf;
+        bool ignore_clickstr_flag = false;
+        while (ch != '`' && ch != 0x0a && ch !='\0'){
+            if ( IS_TWO_BYTE(ch) ){
+                addStringBuffer( ch );
+                ch = *++buf;
+            }
+            // a text callback returns behind the click wait, and behind a closing ` that follows it
+            else if (!wait_script && !ignore_clickstr_flag && (ch == '@' || ch == '\\'))
+                wait_script = buf + (buf[1] == '`' ? 2 : 1);
+            ignore_clickstr_flag = ch == '_';
+            addStringBuffer( ch );
+            ch = *++buf;
+        }
+        if (ch == '`') buf++;
+        
+        text_flag = true;
+        end_status |= END_1BYTE_CHAR;
+    }
+    else if (ch == ';'){ // comment
         addStringBuffer( ch );
         do{
             ch = *++buf;
@@ -239,21 +279,6 @@ const char *ScriptHandler::readToken()
         }
 
         text_flag = true;
-    }
-    else if (ch == '`'){
-        ch = *++buf;
-        while (ch != '`' && ch != 0x0a && ch !='\0'){
-            if ( IS_TWO_BYTE(ch) ){
-                addStringBuffer( ch );
-                ch = *++buf;
-            }
-            addStringBuffer( ch );
-            ch = *++buf;
-        }
-        if (ch == '`') buf++;
-        
-        text_flag = true;
-        end_status |= END_1BYTE_CHAR;
     }
     else if (english_mode && ch == '>'){
         ch = *++buf;
@@ -1307,8 +1332,10 @@ void ScriptHandler::parseStr( char **buf )
         int no = parseInt(buf);
         VariableData &vd = getVariableData(no);
 
-        if ( vd.str )
+        if ( vd.str ){
             strcpy( str_string_buffer, vd.str );
+            if ( vd.str[0] == '`' ) end_status |= END_1BYTE_CHAR;
+        }
         else
             str_string_buffer[0] = '\0';
         current_variable.type = VAR_STR;

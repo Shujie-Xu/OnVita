@@ -108,6 +108,7 @@ public:
 
     // basic parser function
     const char *readToken();
+    bool isInOneByteText( const char *pos );
     const char *readLabel();
     const char *readStr();
     int  readInt();

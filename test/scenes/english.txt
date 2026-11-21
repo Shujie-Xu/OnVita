@@ -3,12 +3,13 @@ game
 *start
 bg "bg.png",1
 setwindow 40,30,30,8,22,22,0,4,0,0,1,#404080,20,20,620,300
-lsp 1,":s/22,22,0;#ffff80`A text sprite",40,340
-print 1
+lsp 1,":s/22,22,0;#ffff80`A text sprite",40,340:print 1
 !s0
 `Sun and !w100 wind, 100% sure!
 `joined!d50 by a slash /
 `into one line.
+mov $1,`Text from a variable`
+puttext $1
 getscreenshot 640,480
 savescreenshot "out/1.bmp"
 end
