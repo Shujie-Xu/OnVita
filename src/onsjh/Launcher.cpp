@@ -1109,9 +1109,9 @@ bool Launcher::work(bool rested)
     else if (picking && cover_wanted >= 0) startJob(Job::COVER, selected);
     else if (rested && (theme_of != selected || theme_file != themeWanted()) && SDL_TICKS_PASSED(SDL_GetTicks(), theme_at)){
         theme_file = themeWanted();
-        if ((music_on || picking) && !theme_file.empty()) startJob(Job::THEME, selected);
-        else stopTheme(); // a piece tried in the picker may still be playing
+        if (!(music_on || picking) || theme_file.empty()) stopTheme(); // a piece tried in the picker may still be playing
         theme_of = selected;
+        if ((music_on || picking) && !theme_file.empty()) startJob(Job::THEME, selected);
     }
     else if (picking && !tab){
         // The page shown and those beside it, then a page more of screens to move on to.
