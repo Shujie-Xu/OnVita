@@ -125,7 +125,10 @@ public:
     inline char *getCurrent(bool use_script=false){ return (use_script && is_internal_script)?last_script_context->current_script:current_script; };
     inline char *getNext(){ return next_script; };
     inline char *getWait(){ return wait_script?wait_script:next_script; };
-    void setCurrent(char *pos);
+    // true if getWait() points into the middle of a ` text
+    inline bool isOneByteWait(){ return wait_script && (end_status & END_1BYTE_CHAR) &&
+                                        *wait_script != 0x0a && wait_script[-1] != '`'; };
+    void setCurrent(char *pos, bool one_byte_flag=false);
     void pushCurrent( char *pos );
     void popCurrent();
 
@@ -348,6 +351,7 @@ private:
     char *current_script;
     char *next_script;
     char *wait_script; // address where '@' or '//' appears
+    bool one_byte_resume_flag; // the next token continues a ` text behind a click wait
 
     char *pushed_current_script;
     char *pushed_next_script;

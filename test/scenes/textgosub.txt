@@ -1,0 +1,20 @@
+*define
+textgosub *tg
+game
+*tg
+texec
+return
+*start
+bg "bg.png",1
+setwindow 40,30,30,8,22,22,0,4,0,0,1,#404080,20,20,620,300
+!s0
+`First part@ second part.
+`Third@ fourth
+getscreenshot 640,480
+savescreenshot "out/1.bmp"
+\
+`New page_@ kept@ end.@
+中文@继续。
+getscreenshot 640,480
+savescreenshot "out/2.bmp"
+end

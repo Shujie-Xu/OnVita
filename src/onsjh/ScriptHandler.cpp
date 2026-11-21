@@ -121,6 +121,7 @@ void ScriptHandler::reset()
     text_flag = true;
     linepage_flag = false;
     english_mode = false;
+    one_byte_resume_flag = false;
     skip_enabled = false;
     if (clickstr_list){
         delete[] clickstr_list;
@@ -184,13 +185,35 @@ const char *ScriptHandler::readToken()
 
     text_flag = false;
 
-    SKIP_SPACE( buf );
+    bool one_byte_flag = one_byte_resume_flag;
+    one_byte_resume_flag = false;
+    if (!one_byte_flag) SKIP_SPACE( buf );
     markAsKidoku( buf );
 
   readTokenTop:
     string_counter = 0;
     char ch = *buf;
-    if (ch == ';'){ // comment
+    if (ch == '`' || one_byte_flag){
+        if (!one_byte_flag) ch = *++buf;
+        bool ignore_clickstr_flag = false;
+        while (ch != '`' && ch != 0x0a && ch !='\0'){
+            if ( IS_TWO_BYTE(ch) ){
+                addStringBuffer( ch );
+                ch = *++buf;
+            }
+            // a text callback returns behind the click wait, and behind a closing ` that follows it
+            else if (!wait_script && !ignore_clickstr_flag && (ch == '@' || ch == '\\'))
+                wait_script = buf + (buf[1] == '`' ? 2 : 1);
+            ignore_clickstr_flag = ch == '_';
+            addStringBuffer( ch );
+            ch = *++buf;
+        }
+        if (ch == '`') buf++;
+        
+        text_flag = true;
+        end_status |= END_1BYTE_CHAR;
+    }
+    else if (ch == ';'){ // comment
         addStringBuffer( ch );
         do{
             ch = *++buf;
@@ -239,21 +262,6 @@ const char *ScriptHandler::readToken()
         }
 
         text_flag = true;
-    }
-    else if (ch == '`'){
-        ch = *++buf;
-        while (ch != '`' && ch != 0x0a && ch !='\0'){
-            if ( IS_TWO_BYTE(ch) ){
-                addStringBuffer( ch );
-                ch = *++buf;
-            }
-            addStringBuffer( ch );
-            ch = *++buf;
-        }
-        if (ch == '`') buf++;
-        
-        text_flag = true;
-        end_status |= END_1BYTE_CHAR;
     }
     else if (english_mode && ch == '>'){
         ch = *++buf;
@@ -417,9 +425,10 @@ char *ScriptHandler::saveStringBuffer()
 }
 
 // script address direct manipulation function
-void ScriptHandler::setCurrent(char *pos)
+void ScriptHandler::setCurrent(char *pos, bool one_byte_flag)
 {
     current_script = next_script = pos;
+    one_byte_resume_flag = one_byte_flag;
 }
 
 void ScriptHandler::pushCurrent( char *pos )
