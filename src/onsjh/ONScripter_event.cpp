@@ -260,9 +260,9 @@ void ONScripter::flushEventSub( SDL_Event &event )
         playMIDI(midi_play_loop_flag);
     }
     else if ( event.type == ONS_CHUNK_EVENT ){ // for processing btntim2 and automode correctly
-        if ( wave_sample[event.user.code] ){
-            Mix_FreeChunk( wave_sample[event.user.code] );
-            wave_sample[event.user.code] = NULL;
+        // A channel playing again was stopped for the sample it plays now, which is not the one that ended.
+        if ( wave_sample[event.user.code] && !Mix_Playing( event.user.code ) ){
+            freeWave( event.user.code );
             if (event.user.code == MIX_LOOPBGM_CHANNEL0 && 
                 loop_bgm_name[1] &&
                 wave_sample[MIX_LOOPBGM_CHANNEL1])
