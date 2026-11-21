@@ -38,6 +38,7 @@ public:
     static char *cache_font_file;
     static void *font_cache;
     static int font_cache_size;
+    static const char *fallback_font_file;
     void *ttf_font[2]; // 0...normal rendering, 1...outline rendering
     uchar3 color;
     uchar3 on_color, off_color, nofile_color;
@@ -61,6 +62,7 @@ public:
     FontInfo();
     void reset();
     void *openFont( char *font_file, int ratio1, int ratio2 );
+    void **fallbackFont( int ratio1, int ratio2 );
     void setTateyokoMode( int tateyoko_mode );
     int getTateyokoMode();
     int getRemainingLine();

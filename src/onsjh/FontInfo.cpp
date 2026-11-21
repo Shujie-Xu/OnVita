@@ -32,17 +32,20 @@ static struct FontContainer{
     FontContainer *next;
     int size;
     TTF_Font *font[2];
+    TTF_Font *fallback[2];
 
     FontContainer(){
         size = 0;
         next = NULL;
         font[0] = font[1] = NULL;
+        fallback[0] = fallback[1] = NULL;
     };
 } root_font_container;
 
 char *FontInfo::cache_font_file = NULL;
 void *FontInfo::font_cache = NULL;
 int FontInfo::font_cache_size = 0;
+const char *FontInfo::fallback_font_file = NULL;
 
 FontInfo::FontInfo()
 {
@@ -111,6 +114,28 @@ void *FontInfo::openFont( char *font_file, int ratio1, int ratio2 )
     ttf_font[1] = (void*)fc->next->font[1];
     
     return fc->next->font;
+}
+
+// The fallback font at the size of the current font, opened on first use. NULL if there is none.
+void **FontInfo::fallbackFont( int ratio1, int ratio2 )
+{
+    if ( !fallback_font_file ) return NULL;
+
+    FontContainer *fc = root_font_container.next;
+    while( fc->font[0] != ttf_font[0] ) fc = fc->next;
+    if ( !fc->fallback[0] ){
+        int ptsize = fc->size * ratio1 / ratio2;
+        fc->fallback[0] = TTF_OpenFont( fallback_font_file, ptsize );
+        fc->fallback[1] = TTF_OpenFont( fallback_font_file, ptsize );
+        if ( !fc->fallback[0] || !fc->fallback[1] ){
+            utils::printError("Open font failed: %s\n", TTF_GetError());
+            fallback_font_file = NULL;
+            return NULL;
+        }
+        TTF_SetFontOutline( fc->fallback[1], 1 );
+    }
+
+    return (void**)fc->fallback;
 }
 
 void FontInfo::setTateyokoMode( int tateyoko_mode )

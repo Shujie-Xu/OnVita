@@ -1,0 +1,13 @@
+*define
+game
+*start
+bg "bg.png",1
+lsp 1,":s/22,22,0;#ffffff存档 Save",40,340
+print 1
+setwindow 40,30,30,8,22,22,0,4,0,0,1,#404080,20,20,620,300
+!s0
+`English from the game font.
+中文和かな来自内置字体。
+getscreenshot 640,480
+savescreenshot "out/1.bmp"
+end

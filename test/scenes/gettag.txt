@@ -1,0 +1,19 @@
+*define
+zenkakko
+pretextgosub *tag
+game
+*tag
+gettag $1,%1
+lsp %1,":s/22,22,0;#ffffff"+$1,40,%1*30
+print 1
+return
+*start
+bg "bg.png",1
+setwindow 40,200,30,8,22,22,0,4,0,0,1,#404080,20,180,620,460
+!s0
+[half/1]One.
+【山田/2】二。
+【full only】三。
+getscreenshot 640,480
+savescreenshot "out/1.bmp"
+end

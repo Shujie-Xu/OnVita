@@ -510,11 +510,13 @@ int ONScripter::init()
     else{
         font_file = new char[ strlen(archive_path) + strlen(FONT_FILE) + 1 ];
         sprintf( font_file, "%s%s", archive_path, FONT_FILE );
-#if defined(PSV)
-        // Games that ship no font use the one bundled with OnVita.
-        if (FILE *fp = ::fopen(font_file, "rb")) fclose(fp);
-        else setStr(&font_file, "app0:default.ttf");
-#endif
+        // Games that ship no font use the one bundled with OnVita; a game's own font falls back
+        // to it for the characters it lacks.
+        if (FILE *fp = ::fopen(font_file, "rb")){
+            fclose(fp);
+            FontInfo::fallback_font_file = ONVITA_FONT;
+        }
+        else setStr(&font_file, ONVITA_FONT);
     }
     
     // ----------------------------------------
