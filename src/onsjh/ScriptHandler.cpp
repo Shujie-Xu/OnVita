@@ -121,7 +121,6 @@ void ScriptHandler::reset()
     text_flag = true;
     linepage_flag = false;
     english_mode = false;
-    one_byte_resume_flag = false;
     skip_enabled = false;
     if (clickstr_list){
         delete[] clickstr_list;
@@ -174,6 +173,23 @@ void ScriptHandler::setKeyTable( const unsigned char *key_table )
     }
 }
 
+// true if pos is behind a click wait in a ` text, where the script goes on after a text callback
+bool ScriptHandler::isInOneByteText( const char *pos )
+{
+    if (pos <= script_buffer || pos >= script_buffer + script_buffer_length ||
+        *pos == 0x0a) return false;
+
+    const char *buf = pos;
+    while (buf > script_buffer && buf[-1] != 0x0a) buf--;
+
+    bool flag = false;
+    for ( ; buf < pos ; buf++){
+        if (*buf == '`') flag = !flag;
+        else if ( IS_TWO_BYTE(*buf) ) buf++;
+    }
+    return flag;
+}
+
 // basic parser function
 const char *ScriptHandler::readToken()
 {
@@ -185,8 +201,7 @@ const char *ScriptHandler::readToken()
 
     text_flag = false;
 
-    bool one_byte_flag = one_byte_resume_flag;
-    one_byte_resume_flag = false;
+    bool one_byte_flag = isInOneByteText( buf );
     if (!one_byte_flag) SKIP_SPACE( buf );
     markAsKidoku( buf );
 
@@ -425,10 +440,9 @@ char *ScriptHandler::saveStringBuffer()
 }
 
 // script address direct manipulation function
-void ScriptHandler::setCurrent(char *pos, bool one_byte_flag)
+void ScriptHandler::setCurrent(char *pos)
 {
     current_script = next_script = pos;
-    one_byte_resume_flag = one_byte_flag;
 }
 
 void ScriptHandler::pushCurrent( char *pos )

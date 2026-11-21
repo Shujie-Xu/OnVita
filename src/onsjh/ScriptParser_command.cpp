@@ -440,7 +440,7 @@ int ScriptParser::returnCommand()
 
     const char *label = script_h.readStr();
     if (label[0] != '*')
-        script_h.setCurrent( last_nest_info->next_script, last_nest_info->one_byte_flag );
+        script_h.setCurrent( last_nest_info->next_script );
     else
         setCurrentLabel( label+1 );
 
@@ -1025,7 +1025,7 @@ int ScriptParser::gotoCommand()
     return RET_CONTINUE;
 }
 
-void ScriptParser::gosubReal( const char *label, char *next_script, bool textgosub_flag, bool one_byte_flag )
+void ScriptParser::gosubReal( const char *label, char *next_script, bool textgosub_flag )
 {
     last_nest_info->next = new NestInfo();
     last_nest_info->next->previous = last_nest_info;
@@ -1033,7 +1033,6 @@ void ScriptParser::gosubReal( const char *label, char *next_script, bool textgos
     last_nest_info = last_nest_info->next;
     last_nest_info->next_script = next_script;
     last_nest_info->textgosub_flag = textgosub_flag;
-    last_nest_info->one_byte_flag = one_byte_flag;
 
     setCurrentLabel( label );
 }
