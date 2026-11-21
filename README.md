@@ -1,14 +1,32 @@
 # OnVita
 
-**为 PS Vita 重做的高性能 ONS 引擎。**
+**简体中文** | [English](README_EN.md)
 
-目标是让现有 ONS 游戏包在 PSV 上获得顺畅的阅读、及时的输入响应，以及简洁的游戏管理界面。
+**为 PS Vita 重做的 ONScripter 视觉小说引擎：更流畅的阅读、及时的按键和触摸、好看的游戏列表。**
 
-当前版本 0.2：以 ONScripter-jh-PSVita（yuri 分支 v0.5.1.3，提交 `01955d7`）为基础，修正编译优化，改造画面提交、时钟频率与多线程混合，并换上本项目自己的游戏列表和设置。脚本解释、存档和游戏目录与上游一致。0.1 已在实机上试玩《缘之空》和《素晴日》，后者出字时的慢动作已在 0.2 修正，待实机确认。性能结论来自桌面验证和静态分析，尚未在实机上测量。
+把现成的 ONS 游戏文件夹放进记忆卡就能玩，不需要转换，也不修改原始文件。
+
+| 游戏列表 | 自选封面和音乐 |
+| --- | --- |
+| ![游戏列表](docs/list.jpg) | ![封面选单](docs/picker.jpg) |
+| **查看原图前提醒剧透** | **非 16:9 游戏的光晕填边** |
+| ![剧透提醒](docs/warn.jpg) | ![光晕填边](docs/game.jpg) |
+
+截图来自 Vita3K 模拟器，图中的游戏和图片是本项目生成的测试素材。
+
+## 特点
+
+- **游戏列表。** PSP 式的纵向选单，自动从每个游戏自己的资源里取封面和主题曲，可按键也可触摸。封面和音乐不满意时可以在选单里自己挑；选单里的图片是模糊的小图，查看原图前会提醒可能剧透。
+- **阅读流畅。** 引擎以优化方式编译，CPU 和 GPU 满频运行，三核混合画面；每次刷新只提交一帧，出字和按键不再排队；语音边播边解码，点击后不用等整句解完。
+- **画面。** 非 16:9 的游戏可以用当前画面的模糊光晕填满黑边，也可以保留黑边或拉伸全屏。
+- **兼容。** 脚本解释、存档和游戏目录与 ONScripter-Jh 的 PSV 移植一致；支持 `0.txt`、`nscript.dat`、`onscript.nt2` 等脚本格式，SAR、NSA、NS2 封包，GBK 与 Shift-JIS 编码，以及英文单字节文字。可与官方 Vita Ons 同时安装，共用游戏目录。
+- **字体。** 内置完整的 Noto Sans SC，游戏不带字体也能显示中日文。
+
+当前版本 0.3，以 ONScripter-jh-PSVita（yuri 分支 v0.5.1.3，提交 `01955d7`）为基础。游戏列表、封面选单、光晕填边和语音解码已在 PSV 实机上试用；下文各项改动分别注明了是源码推断、桌面验证还是实机测量。
 
 ## 安装与使用
 
-1. 用 VitaShell 安装 `OnVita.vpk`。
+1. 用 VitaShell 安装 `OnVita.vpk`，安装包在[发布页](https://github.com/Shujie-Xu/OnVita/releases)下载。
 2. 把每个游戏放进单独的文件夹，再把文件夹放到 `ux0:onsemu/` 下（也可以放在 `uma0:`、`imc0:`、`ur0:` 的 `onsemu/` 下）。文件夹里需要有引擎能识别的脚本：`0.txt`、`00.txt`、`nscript.dat`、`nscr_sec.dat`、`nscript.___`、`onscript.nt2` 或 `onscript.nt3`。
 3. 从 LiveArea 启动 OnVita，在列表中选择游戏。
 
@@ -183,3 +201,5 @@ test/run.py --engine build-host/src/onsjh/onsjh
 - 引擎（`src/onsjh`）源自 ONScripter（Ogapee）、ONScripter-Jh（jh10001）及其 PSV 移植（wetor、YuriSizuku），各文件头标明 GPL-2.0-or-later。
 - 游戏列表（`src/onsjh/Launcher.cpp`）、气泡图标和 LiveArea 图片由本项目编写和生成。上游的 vita2d 启动器、气泡安装代码和美术素材均已移除；上游仓库另附的 CC BY-NC-SA 4.0 文本未说明适用范围，本项目不再包含其可能涉及的内容，因此不再随附。
 - 内置字体是 Noto Sans SC 的子集，采用 SIL Open Font License 1.1，见 `licenses/NotoSansSC-OFL.txt`。
+
+OnVita 不包含任何游戏，请配合你自己拥有的游戏使用。
