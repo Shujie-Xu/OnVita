@@ -510,16 +510,28 @@ bool mayHoldScreen(const std::vector<unsigned char> &d)
     return true;
 }
 
+// libjpeg ends the program on an error, such as a full memory card, unless
+// its error manager jumps out instead: to where setjmp(jump) was called.
+struct JpegFailure {
+    jpeg_error_mgr manager;
+    jmp_buf jump;
+
+    JpegFailure()
+    {
+        jpeg_std_error(&manager);
+        manager.error_exit = [](j_common_ptr info){ longjmp(((JpegFailure*)info->err)->jump, 1); };
+    }
+};
+
 // Decodes a JPEG at the smallest of the sizes its decoder can make directly, a
 // half, a quarter and an eighth, that is still min_h high, which takes a
 // fraction of the time of the whole. Returns NULL if it can't.
 SDL_Surface *loadSmallJpeg(const std::vector<unsigned char> &data, int min_h, int *scale)
 {
-    struct Failure { jpeg_error_mgr manager; jmp_buf jump; } failure;
+    JpegFailure failure;
     jpeg_decompress_struct jpeg;
     SDL_Surface *volatile image = NULL;
-    jpeg.err = jpeg_std_error(&failure.manager);
-    failure.manager.error_exit = [](j_common_ptr info){ longjmp(((Failure*)info->err)->jump, 1); };
+    jpeg.err = &failure.manager;
     if (setjmp(failure.jump)){
         jpeg_destroy_decompress(&jpeg);
         SDL_FreeSurface(image);
@@ -550,9 +562,15 @@ bool saveJpeg(SDL_Surface *image, const std::string &file, int quality)
 {
     FILE *fp = fopen(file.c_str(), "wb");
     if (!fp) return false;
+    JpegFailure failure;
     jpeg_compress_struct jpeg;
-    jpeg_error_mgr errors;
-    jpeg.err = jpeg_std_error(&errors); // of the errors it exits on, only memory can run out here
+    jpeg.err = &failure.manager;
+    if (setjmp(failure.jump)){
+        jpeg_destroy_compress(&jpeg);
+        fclose(fp);
+        remove(file.c_str());
+        return false;
+    }
     jpeg_create_compress(&jpeg);
     jpeg_stdio_dest(&jpeg, fp);
     jpeg.image_width = image->w;
