@@ -6,7 +6,7 @@
 #include <string.h>
 #include <strings.h>
 
-enum { MAIN_MODULE = 0x90, TLS_DIRECTORY = 9, MAX_IMAGE_TLS = 64 };
+enum { MAIN_MODULE = 0x90, TLS_DIRECTORY = 9 };
 typedef struct loaded {
     struct loaded* next;
     xp_module image;
@@ -21,7 +21,8 @@ typedef struct loaded {
 static loaded *modules, *last_module;
 static pthread_once_t module_once = PTHREAD_ONCE_INIT;
 static pthread_mutex_t module_lock;
-static unsigned tls_count;
+static uint64_t tls_used;
+static xp_image_tls* tls_threads;
 static const char command_line[] = "xp.exe";
 static const uint16_t command_line_w[] = {'x','p','.','e','x','e',0};
 
@@ -71,7 +72,7 @@ static int save_tls(loaded* l) {
     uint32_t size, rva = xp_pe_directory(&l->image, TLS_DIRECTORY, &size);
     l->tls = -1;
     if (!rva) return 1;
-    if (size < 24 || tls_count >= MAX_IMAGE_TLS) return 0;
+    if (size < 24 || tls_used == UINT64_MAX) return 0;
     const uint8_t* d = l->image.base + rva;
     uint32_t base = GUEST(l->image.base), begin = xp_u32(d), end = xp_u32(d + 4);
     uint32_t* index = xp_pe_rva(&l->image, xp_u32(d + 8) - base, 4);
@@ -85,24 +86,54 @@ static int save_tls(loaded* l) {
         l->tls_callbacks = xp_pe_rva(&l->image, callbacks - base, 4);
         if (!l->tls_callbacks) return 0;
     }
-    l->tls = tls_count++;
+    l->tls = __builtin_ctzll(~tls_used);
+    tls_used |= UINT64_C(1) << l->tls;
     memcpy(index, &l->tls, 4);
     return 1;
 }
 
-static int install_tls(const loaded* l) {
+static int install_tls(const loaded* l, xp_image_tls* tls) {
     if (l->tls < 0) return 1;
-    uint32_t* tls = *(uint32_t**)(xp_teb() + 0x2c);
-    if (tls[l->tls]) return 1;
-    uint8_t* bytes = calloc(1, l->tls_size + l->tls_zero ? l->tls_size + l->tls_zero : 1);
+    uint32_t size = l->tls_size + l->tls_zero;
+    uint8_t* bytes = calloc(1, size ? size : 1);
     if (!bytes) return 0;
     if (l->tls_size) memcpy(bytes, l->tls_data, l->tls_size);
-    tls[l->tls] = GUEST(bytes);
+    __atomic_store_n(&tls->values[l->tls], bytes, __ATOMIC_RELEASE);
     return 1;
 }
 
+static void clear_tls(xp_image_tls* tls) {
+    for (unsigned i = 0; i < XP_IMAGE_TLS_SLOTS; ++i) {
+        free(tls->values[i]);
+        tls->values[i] = NULL;
+    }
+}
+
+int xp_register_image_tls(xp_image_tls* tls) {
+    lock_modules();
+    for (loaded* l = modules; l; l = l->next) {
+        if (!install_tls(l, tls)) {
+            clear_tls(tls);
+            unlock_modules();
+            return 0;
+        }
+    }
+    tls->next = tls_threads;
+    tls_threads = tls;
+    unlock_modules();
+    return 1;
+}
+
+void xp_unregister_image_tls(xp_image_tls* tls) {
+    lock_modules();
+    xp_image_tls** link = &tls_threads;
+    while (*link != tls) link = &(*link)->next;
+    *link = tls->next;
+    unlock_modules();
+    clear_tls(tls);
+}
+
 static int call_dll(loaded* l, uint32_t reason) {
-    if ((reason == 1 || reason == 2) && !install_tls(l)) return 0;
     uint32_t args[] = {GUEST(l->image.base), reason, 0}, result = 1;
     if (l->tls_callbacks) {
         const uint8_t* end = l->image.base + l->image.size;
@@ -116,6 +147,22 @@ static int call_dll(loaded* l, uint32_t reason) {
     return reason != 1 || result;
 }
 
+static void drop_module(loaded* l) {
+    if (l->tls >= 0) {
+        for (xp_image_tls* t = tls_threads; t; t = t->next) {
+            free(t->values[l->tls]);
+            t->values[l->tls] = NULL;
+        }
+        tls_used &= ~(UINT64_C(1) << l->tls);
+    }
+    loaded** link = &modules;
+    while (*link != l) link = &(*link)->next;
+    *link = l->next;
+    xp_pe_unmap(&l->image);
+    free(l->path);
+    free(l);
+}
+
 static loaded* add_module(const uint8_t* data, size_t size, int mapped, const char* path) {
     loaded* l = calloc(1, sizeof *l);
     if (!l) return NULL;
@@ -127,20 +174,12 @@ static loaded* add_module(const uint8_t* data, size_t size, int mapped, const ch
     }
     l->next = modules;
     modules = l;
-    return l;
-}
-
-static void drop_module(loaded* l) {
     if (l->tls >= 0) {
-        uint32_t* tls = *(uint32_t**)(xp_teb() + 0x2c);
-        free((void*)(uintptr_t)tls[l->tls]); tls[l->tls] = 0;
+        for (xp_image_tls* t = tls_threads; t; t = t->next) {
+            if (!install_tls(l, t)) { drop_module(l); return NULL; }
+        }
     }
-    loaded** link = &modules;
-    while (*link != l) link = &(*link)->next;
-    *link = l->next;
-    xp_pe_unmap(&l->image);
-    free(l->path);
-    free(l);
+    return l;
 }
 
 int xp_load(xp_module* m, const uint8_t* image, size_t length, int mapped, xp_resolver resolve) {
@@ -148,7 +187,7 @@ int xp_load(xp_module* m, const uint8_t* image, size_t length, int mapped, xp_re
     lock_modules();
     loaded* l = add_module(image, length, mapped, NULL);
     if (l) {
-        if (!xp_pe_bind(&l->image, resolve, 0) || !install_tls(l)) { drop_module(l); l = NULL; }
+        if (!xp_pe_bind(&l->image, resolve, 0)) { drop_module(l); l = NULL; }
         else { l->pin = l->refs = 1; *m = l->image; }
     }
     unlock_modules();

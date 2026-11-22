@@ -1,6 +1,14 @@
 #pragma once
 #include "xp.h"
 
+enum { XP_IMAGE_TLS_SLOTS = 64 };
+typedef struct xp_image_tls {
+    struct xp_image_tls* next;
+    void* values[XP_IMAGE_TLS_SLOTS];
+} xp_image_tls;
+
+int xp_register_image_tls(xp_image_tls* tls);
+void xp_unregister_image_tls(xp_image_tls* tls);
 uint8_t* xp_teb(void);
 uint32_t xp_thread_id(void);
 int xp_callv(uint32_t address, uint32_t* result, unsigned nargs, const uint32_t* args);

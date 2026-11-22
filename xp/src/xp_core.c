@@ -17,7 +17,8 @@
 extern FILE* ftrace;
 typedef struct {
     uint32_t teb[0x1000 / 4];
-    void* image_tls[64];
+    xp_image_tls image_tls;
+    int tls_registered;
     x86emu_t* emu;
     void* stack;
     uint32_t id;
@@ -53,7 +54,7 @@ static guest_thread* current_thread(void) {
     t->teb[0x18 / 4] = (uintptr_t)t->teb;
     t->teb[0x20 / 4] = 1; // guest process ID
     t->teb[0x24 / 4] = t->id;
-    t->teb[0x2c / 4] = (uintptr_t)t->image_tls;
+    t->teb[0x2c / 4] = (uintptr_t)t->image_tls.values;
     t->teb[0x30 / 4] = (uintptr_t)peb;
     return t;
 }
@@ -62,7 +63,7 @@ static void free_thread(void* arg) {
     guest_thread* t = arg;
     pthread_setspecific(thread_key, t);
     FreeX86Emu(&t->emu);
-    for (unsigned i = 0; i < 64; ++i) free(t->image_tls[i]);
+    if (t->tls_registered) xp_unregister_image_tls(&t->image_tls);
     pthread_setspecific(thread_key, NULL);
     free(t->stack);
     free(t);
@@ -203,6 +204,13 @@ int xp_callv(uint32_t address, uint32_t* result, unsigned nargs, const uint32_t*
         t->failure[0] = 0;
     }
     if (t->return_to || t->failed) return 0;
+    if (!t->tls_registered) {
+        if (!xp_register_image_tls(&t->image_tls)) {
+            xp_fail("cannot allocate PE thread-local storage");
+            return 0;
+        }
+        t->tls_registered = 1;
+    }
     if (t->depth == MAX_DEPTH || R_ESP < t->teb[2] || R_ESP > t->teb[1] ||
         (nargs + UINT64_C(1)) * 4 > R_ESP - t->teb[2]) {
         xp_fail("guest stack exhausted");

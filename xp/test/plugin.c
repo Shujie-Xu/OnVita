@@ -163,6 +163,17 @@ static int files(void) {
     return 0;
 }
 
+typedef struct {
+    HANDLE ready, run;
+    FARPROC proc;
+} module_worker_args;
+
+static DWORD WINAPI module_worker(void* input) {
+    module_worker_args* params = input;
+    if (!SetEvent(params->ready) || WaitForSingleObject(params->run, 2000) != WAIT_OBJECT_0) return 1;
+    return params->proc() == 21 && params->proc() == 22 ? 0 : 2;
+}
+
 static int modules(void) {
     HMODULE module;
     wchar_t filename[260];
@@ -179,10 +190,24 @@ static int modules(void) {
     HMODULE kernel = GetModuleHandleW(L"KeRnEl32.DLL");
     CHECK(kernel && GetProcAddress(kernel, "VirtualAlloc"));
     CHECK(!GetProcAddress(kernel, "UnknownProcedureForFixture") && GetLastError() == ERROR_PROC_NOT_FOUND);
+    module_worker_args params = {CreateEventA(NULL, TRUE, FALSE, NULL), CreateEventA(NULL, TRUE, FALSE, NULL), NULL};
+    CHECK(params.ready && params.run);
+    HANDLE thread = CreateThread(NULL, 0, module_worker, &params, 0, NULL);
+    CHECK(thread && WaitForSingleObject(params.ready, 2000) == WAIT_OBJECT_0);
     HMODULE dependency = LoadLibraryW(L"xp_dep.dll");
     CHECK(dependency);
-    FARPROC proc = GetProcAddress(dependency, (const char*)1);
-    CHECK(proc && proc() == 21 && FreeLibrary(dependency));
+    params.proc = GetProcAddress(dependency, (const char*)1);
+    CHECK(params.proc && params.proc() == 21 && params.proc() == 22);
+    CHECK(SetEvent(params.run) && WaitForSingleObject(thread, 2000) == WAIT_OBJECT_0);
+    DWORD code;
+    CHECK(GetExitCodeThread(thread, &code) && code == 0);
+    CHECK(CloseHandle(thread) && CloseHandle(params.ready) && CloseHandle(params.run) && FreeLibrary(dependency));
+    for (int i = 0; i < 65; ++i) {
+        dependency = LoadLibraryA("xp_dep.dll");
+        CHECK(dependency);
+        FARPROC proc = GetProcAddress(dependency, (const char*)1);
+        CHECK(proc && proc() == 21 && FreeLibrary(dependency));
+    }
     return 0;
 }
 
