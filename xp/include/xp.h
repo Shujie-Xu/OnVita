@@ -30,9 +30,11 @@ int xp_load(xp_module* module, const uint8_t* image, size_t length, int image_is
 uint32_t xp_export(const xp_module* module, const char* name);
 // Calls guest code; returns 0 when the call was aborted by xp_fail().
 int xp_call(uint32_t address, uint32_t* result, int nargs, ...);
+// Array-form call with explicit thiscall ECX and the full EDX:EAX result.
+int xp_call_ex(uint32_t address, uint32_t ecx, uint64_t* result, int nargs, const uint32_t* args);
 // Called when guest code jumps to an address that was not declared as code, which is how it calls a
 // method of a host object. The handler returns how many stack arguments the callee removes, or -1.
-// Only seen under the dynarec; the interpreter does not check where it is.
+// Used by both the interpreter and dynarec.
 typedef int (*xp_foreign_fn)(uint32_t target, uint32_t* args, uint64_t* result);
 void xp_foreign(xp_foreign_fn handler);
 // Declares guest code. Only declared code is run as x86; under the dynarec it is translated.

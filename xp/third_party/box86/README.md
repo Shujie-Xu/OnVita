@@ -1,3 +1,7 @@
+# Interpreter foreign routing
+
+`emu/x86run.c` checks each instruction target through the same `xp_left_guest_code` handler as the
+dynarec fallback, so desktop interpreter calls use the owner's foreign ABI too.
 # box86 (vendored subset)
 
 Upstream: https://github.com/ptitSeb/box86, commit `bb716a2a6576cc06da811bf55e31e2f6f03b7596`, MIT (see `LICENSE`).

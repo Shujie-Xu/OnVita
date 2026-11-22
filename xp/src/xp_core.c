@@ -134,28 +134,40 @@ void xp_init(void) {
     *(uint32_t*)(xp_teb + 0x18) = (uint32_t)(uintptr_t)xp_teb;
 }
 
-int xp_call(uint32_t address, uint32_t* result, int nargs, ...) {
+int xp_call_ex(uint32_t address, uint32_t ecx, uint64_t* result, int nargs, const uint32_t* args) {
     // Nested calls arrive from inside a trap, so everything the outer run still needs is kept here.
     if (depth++ == 0) failed = 0;
     uintptr_t saved_esp = R_ESP, saved_eip = R_EIP;
+    uint32_t saved_ecx = R_ECX;
     defered_flags_t df = emu->df;
     uint32_t op1 = emu->op1, op2 = emu->op2, res = emu->res;
     R_ESP -= 4 * nargs;
     uint32_t* p = (uint32_t*)R_ESP;
-    va_list va;
-    va_start(va, nargs);
-    for (int i = 0; i < nargs; ++i) p[i] = va_arg(va, uint32_t);
-    va_end(va);
+    for (int i = 0; i < nargs; ++i) p[i] = args[i];
     R_ESP -= 4;
     *(uint32_t*)R_ESP = (uint32_t)(uintptr_t)trap_code;
     R_EIP = address;
+    R_ECX = ecx;
     emu->quit = 0;
     DynaRun(emu);
-    if (result) *result = R_EAX;
+    if (result) *result = (uint64_t)R_EDX << 32 | R_EAX;
     R_ESP = saved_esp;
     R_EIP = saved_eip;
+    R_ECX = saved_ecx;
     emu->df = df; emu->op1 = op1; emu->op2 = op2; emu->res = res;
     emu->quit = failed;  // a failure unwinds every nested run
     --depth;
     return !failed;
+}
+
+int xp_call(uint32_t address, uint32_t* result, int nargs, ...) {
+    uint32_t args[nargs ? nargs : 1];
+    va_list va;
+    va_start(va, nargs);
+    for (int i = 0; i < nargs; ++i) args[i] = va_arg(va, uint32_t);
+    va_end(va);
+    uint64_t wide = 0;
+    int ok = xp_call_ex(address, 0, &wide, nargs, args);
+    if (result) *result = (uint32_t)wide;
+    return ok;
 }
