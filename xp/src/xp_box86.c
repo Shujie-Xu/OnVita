@@ -64,6 +64,7 @@ void my_cpuid(x86emu_t* emu, uint32_t leaf) {
 // negative one and its NaN-operand rules (min/max); fastnan = 0 does not make test/insn pass more. fastround = 1
 // ignores non-default x87/SSE rounding modes and saturates out-of-range float->int conversions instead of returning
 // 0x80000000; fastround = 0 costs an FPSCR switch per conversion and currently breaks the SIMD snippets.
+// safeflags = 1 (upstream default) drops flags across a CALL and after a zero-count CL shift, as compilers expect.
 int box86_dynarec = 1, box86_dynarec_log = 0, box86_dynarec_dump = 0, box86_dynarec_forced = 0, box86_dynarec_largest = 0,
     box86_dynarec_bigblock = 1, box86_dynarec_forward = 128, box86_dynarec_strongmem = 0, box86_dynarec_x87double = 0,
     box86_dynarec_fastnan = 1, box86_dynarec_fastround = 1, box86_dynarec_safeflags = 1, box86_dynarec_callret = 0,
