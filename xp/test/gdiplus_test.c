@@ -2,6 +2,70 @@
 #include "gdiplus_digest.h"
 #include <time.h>
 
+static int scope_checks(void) {
+    char names[] =
+        "GdipAddPathArc GdipAddPathBezier GdipAddPathBeziers "
+        "GdipAddPathClosedCurve GdipAddPathClosedCurve2 GdipAddPathCurve "
+        "GdipAddPathCurve2 GdipAddPathCurve3 GdipAddPathEllipse "
+        "GdipAddPathLine GdipAddPathLine2 GdipAddPathPath "
+        "GdipAddPathPie GdipAddPathPolygon GdipAddPathRectangle "
+        "GdipAddPathRectangles GdipAddPathString GdipAlloc "
+        "GdipBeginContainer2 GdipBitmapGetPixel GdipCloneBrush "
+        "GdipCloneFontFamily GdipCloneImage GdipClonePen "
+        "GdipCloneStringFormat GdipClosePathFigure GdipCombineRegionRectI "
+        "GdipCreateAdjustableArrowCap GdipCreateBitmapFromScan0 GdipCreateFont "
+        "GdipCreateFontFamilyFromName GdipCreateHatchBrush GdipCreateLineBrush "
+        "GdipCreateLineBrushFromRect GdipCreateLineBrushFromRectWithAngle GdipCreateMatrix "
+        "GdipCreateMatrix2 GdipCreateMatrix3 GdipCreatePath "
+        "GdipCreatePathGradient GdipCreatePen1 GdipCreatePen2 "
+        "GdipCreateRegion GdipCreateRegionRectI GdipCreateSolidFill "
+        "GdipCreateTexture GdipCreateTexture2 GdipDeleteBrush "
+        "GdipDeleteCustomLineCap GdipDeleteFont GdipDeleteFontFamily "
+        "GdipDeleteGraphics GdipDeleteMatrix GdipDeletePath "
+        "GdipDeletePen GdipDeletePrivateFontCollection GdipDeleteRegion "
+        "GdipDeleteStringFormat GdipDisposeImage GdipDrawImagePointsRect "
+        "GdipDrawImageRect GdipDrawPath GdipDrawString "
+        "GdipEndContainer GdipFillPath GdipFree "
+        "GdipGetFamilyName GdipGetFontCollectionFamilyCount GdipGetFontCollectionFamilyList "
+        "GdipGetImageBounds GdipGetImageEncoders GdipGetImageEncodersSize "
+        "GdipGetImageFlags GdipGetImageGraphicsContext GdipGetImageHeight "
+        "GdipGetImageHorizontalResolution GdipGetImagePixelFormat GdipGetImageType "
+        "GdipGetImageVerticalResolution GdipGetImageWidth GdipGetMatrixElements "
+        "GdipGetPathGradientPointCount GdipGetPathWorldBounds GdipGetRegionBounds "
+        "GdipGetRegionScans GdipGetRegionScansCount GdipGraphicsClear "
+        "GdipImageRotateFlip GdipInvertMatrix GdipIsMatrixEqual "
+        "GdipIsMatrixIdentity GdipIsMatrixInvertible GdipLoadImageFromStream "
+        "GdipLoadImageFromStreamICM GdipMeasureCharacterRanges GdipMeasureString "
+        "GdipMultiplyMatrix GdipMultiplyWorldTransform GdipNewInstalledFontCollection "
+        "GdipNewPrivateFontCollection GdipPrivateAddFontFile GdipPrivateAddMemoryFont "
+        "GdipRecordMetafileStream GdipResetWorldTransform GdipRotateMatrix "
+        "GdipSaveImageToFile GdipScaleMatrix GdipSetAdjustableArrowCapMiddleInset "
+        "GdipSetClipRegion GdipSetCompositingMode GdipSetLineBlend "
+        "GdipSetLineGammaCorrection GdipSetLineLinearBlend GdipSetLinePresetBlend "
+        "GdipSetLineSigmaBlend GdipSetLineWrapMode GdipSetMatrixElements "
+        "GdipSetPathGradientBlend GdipSetPathGradientCenterColor GdipSetPathGradientCenterPoint "
+        "GdipSetPathGradientFocusScales GdipSetPathGradientGammaCorrection GdipSetPathGradientLinearBlend "
+        "GdipSetPathGradientPresetBlend GdipSetPathGradientSigmaBlend GdipSetPathGradientSurroundColorsWithCount "
+        "GdipSetPenCompoundArray GdipSetPenCustomEndCap GdipSetPenCustomStartCap "
+        "GdipSetPenDashArray GdipSetPenDashCap197819 GdipSetPenDashOffset "
+        "GdipSetPenDashStyle GdipSetPenEndCap GdipSetPenLineJoin "
+        "GdipSetPenMiterLimit GdipSetPenMode GdipSetPenStartCap "
+        "GdipSetPenWidth GdipSetSmoothingMode GdipSetStringFormatMeasurableCharacterRanges "
+        "GdipSetTextRenderingHint GdipSetWorldTransform GdipShearMatrix "
+        "GdipStartPathFigure GdipStringFormatGetGenericDefault GdipTransformMatrixPoints "
+        "GdipTranslateMatrix GdiplusShutdown GdiplusStartup ";
+    unsigned total = 0, resolved = 0;
+    uint32_t module = xp_system_module("gdiplus");
+    for (char* name = strtok(names, " "); name; name = strtok(NULL, " ")) {
+        ++total;
+        if (xp_system_proc(module, name)) ++resolved;
+        else fprintf(stderr, "unresolved GDI+ import: %s\n", name);
+    }
+    printf("GDI+ scope: %u/%u resolved\n", resolved, total);
+    return resolved != total || !xp_system_proc(module, "GdipTranslateMatrix") ||
+           xp_system_proc(module, "GdipSetPrivateFontCollection") != 0;
+}
+
 static unsigned provider_outlines, provider_bold;
 static const uint16_t provider_name[] = {'x', 'p', ' ', 'p', 'r', 'o', 'v', 'i', 'd', 'e', 'r', 0};
 static void* provider_find(const uint16_t* name, int style) {
@@ -210,30 +274,194 @@ static double seconds(void) {
     clock_gettime(CLOCK_MONOTONIC, &t);
     return t.tv_sec + t.tv_nsec / 1e9;
 }
-static void bench_span(void* user, int y, int x, int len, const unsigned char* cov) {
-    (void)y;
-    (void)x;
-    uint64_t* sum = user;
-    for (int i = 0; i < len; ++i)
-        *sum += cov[i];
+enum { BENCH_WIDTH = 960, BENCH_HEIGHT = 544, BENCH_FRAMES = 20 };
+// Per-pixel 4x4 point-in-polygon; cache only ray intersections for each sample row.
+static int naive_fill(gp_graphics* graphics, const gp_brush* brush) {
+    const gp_path* p = &graphics->flat;
+    typedef struct {
+        float x;
+        int winding;
+    } crossing;
+    crossing* edges = malloc(4 * p->n * sizeof *edges);
+    if (!edges && p->n) return GP_OOM;
+    gp_paint paint = {graphics, brush, gp_identity()};
+    for (int y = 0; y < BENCH_HEIGHT; ++y) {
+        size_t counts[4] = {0};
+        for (int sy = 0; sy < 4; ++sy) {
+            float sample = y + (sy + 0.5f) / 4;
+            size_t start = 0;
+            for (size_t i = 0; i < p->n; ++i) {
+                if (!(p->v[i].type & 7)) start = i;
+                int close = i + 1 == p->n || !(p->v[i + 1].type & 7) || (p->v[i].type & 128);
+                gp_point a = p->v[i].p, b = p->v[close ? start : i + 1].p;
+                a.x += 0.5f;
+                a.y += 0.5f;
+                b.x += 0.5f;
+                b.y += 0.5f;
+                if ((a.y <= sample && b.y > sample) || (b.y <= sample && a.y > sample))
+                    edges[sy * p->n + counts[sy]++] =
+                        (crossing){a.x + (b.x - a.x) * (sample - a.y) / (b.y - a.y), b.y > a.y ? 1 : -1};
+            }
+        }
+        unsigned char coverage[BENCH_WIDTH];
+        for (int x = 0; x < BENCH_WIDTH; ++x) {
+            unsigned hits = 0;
+            for (int sy = 0; sy < 4; ++sy)
+                for (int sx = 0; sx < 4; ++sx) {
+                    float sample = x + (sx + 0.5f) / 4;
+                    int winding = 0;
+                    for (size_t i = 0; i < counts[sy]; ++i) {
+                        crossing edge = edges[sy * p->n + i];
+                        if (edge.x > sample) winding += edge.winding;
+                    }
+                    hits += p->fill ? winding != 0 : (winding & 1) != 0;
+                }
+            coverage[x] = (hits * 255 + 8) / 16;
+        }
+        gp_clip_span(&paint, y, 0, BENCH_WIDTH, coverage);
+    }
+    free(edges);
+    return GP_OK;
+}
+static uint64_t bench_ink(const uint32_t* pixels) {
+    uint64_t ink = 0;
+    for (int i = 0; i < BENCH_WIDTH * BENCH_HEIGHT; ++i)
+        ink += pixels[i] >> 24;
+    return ink;
+}
+static int bench_case(const char* name, gp_graphics* graphics, const gp_path* path,
+                      const gp_pen* pen, const gp_brush* brush) {
+    gp_path outline = {.kind = GP_PATH};
+    gp_matrix identity = gp_identity();
+    double times[2];
+    uint64_t ink[2];
+    int status = GP_OK;
+    for (int naive = 0; naive < 2 && !status; ++naive) {
+        int frames = naive ? 1 : BENCH_FRAMES;
+        double t = seconds();
+        for (int i = 0; i < frames && !status; ++i) {
+            memset(graphics->image->pixels, 0, BENCH_WIDTH * BENCH_HEIGHT * 4);
+            if (pen) status = gp_widen(path, pen, &identity, &outline, &graphics->stroke);
+            const gp_path* shape = pen ? &outline : path;
+            if (!status && naive) status = gp_flatten(shape, &identity, &graphics->flat);
+            if (!status)
+                status = naive ? naive_fill(graphics, brush) : gp_render_path(graphics, shape, brush, 4);
+        }
+        times[naive] = (seconds() - t) / frames;
+        ink[naive] = bench_ink((uint32_t*)graphics->image->pixels);
+    }
+    free(outline.v);
+    if (status) return status;
+    printf("%-21s %9.3f %10.3f %8.2fx   %7.3f%%\n", name, times[0] * 1000, times[1] * 1000,
+           times[1] / times[0], 100.0 * fabs((double)ink[0] - ink[1]) / fmax(ink[0], 1));
+    return !ink[0] || !ink[1];
+}
+static uint32_t float_arg(float value) {
+    uint32_t bits;
+    memcpy(&bits, &value, sizeof bits);
+    return bits;
+}
+static int bench_api(const char* name, unsigned count, uint32_t* args) {
+    uint32_t status = GP_ERROR;
+    if (!xp_callv(xp_win32("gdiplus", name), &status, count, args) || status) {
+        fprintf(stderr, "benchmark setup: %s failed (%u)\n", name, status);
+        return 1;
+    }
+    return 0;
 }
 static int benchmark(void) {
-    gp_vertex v[] = {{{12.25, 10.25}, 0}, {{940.75, 30.25}, 1}, {{920.25, 520.5}, 1}, {{32.5, 530.5}, 129}};
-    gp_path p = {.kind = GP_PATH, .v = v, .n = 4};
-    gp_raster r = {0};
-    uint64_t sum = 0, ref = 0;
+    xp_init();
+    uint32_t* pixels = calloc(BENCH_WIDTH * BENCH_HEIGHT, 4);
+    if (!pixels) return 1;
+    gp_bitmap image = {.kind = GP_BITMAP, .width = BENCH_WIDTH, .height = BENCH_HEIGHT,
+                       .stride = BENCH_WIDTH * 4, .format = GP_PARGB, .pixels = (unsigned char*)pixels};
+    gp_graphics graphics = {.kind = GP_GRAPHICS, .image = &image,
+                            .world = gp_identity(), .base = gp_identity()};
+    gp_brush solid = {.kind = GP_SOLID, .color = 0x804080c0, .span = gp_solid_span};
+    gp_pen pen = {.kind = GP_PEN, .width = 1, .unit = 2, .join = 2, .miter = 10};
+    gp_vertex curve[] = {{{35, 450}, 0}, {{45, 20}, 3}, {{440, 20}, 3}, {{475, 270}, 3},
+                         {{520, 530}, 3}, {{880, 510}, 3}, {{925, 60}, 3},
+                         {{850, 70}, 1}, {{775, 180}, 1}, {{870, 260}, 1}, {{720, 440}, 1}};
+    gp_vertex polygon[12];
+    for (int i = 0; i < 12; ++i) {
+        double angle = i * 3.141592653589793 / 6, radius = i & 1 ? 0.45 : 1;
+        polygon[i] = (gp_vertex){{480 + cos(angle) * 450 * radius, 272 + sin(angle) * 245 * radius},
+                                 i ? 1 : 0};
+    }
+    polygon[11].type |= 128;
+    gp_path bezier = {.kind = GP_PATH, .v = curve, .n = sizeof curve / sizeof *curve, .fill = 1};
+    gp_path star = {.kind = GP_PATH, .v = polygon, .n = 12, .fill = 1};
+    gp_path *ellipse = NULL, *text = NULL;
+    gp_brush* gradient = NULL;
+    uint32_t family = 0, args[8] = {1, GUEST(&ellipse)};
+    int error = bench_api("GdipCreatePath", 2, args);
+    if (!error) {
+        uint32_t ellipse_args[] = {GUEST(ellipse), float_arg(25), float_arg(20), float_arg(910), float_arg(500)};
+        error = bench_api("GdipAddPathEllipse", 5, ellipse_args);
+    }
+    gp_point first = {0, 0}, last = {960, 0};
+    uint32_t gradient_args[] = {GUEST(&first), GUEST(&last), 0x804080c0, 0xc0f08020, 0, GUEST(&gradient)};
+    if (!error) error = bench_api("GdipCreateLineBrush", 6, gradient_args);
+    puts("960x544 PARGB SourceOver AA; milliseconds/frame; cell 20 frames, naive 1 frame");
+    puts("Naive: 4x4 point-in-polygon with row-ray caching; identical flatten/stroke/paint, clear included");
+    puts("workload                cell ms   naive ms    speedup    alpha-sum delta");
+    if (!error) error = bench_case("ellipse fill", &graphics, ellipse, NULL, &solid);
+    if (!error) error = bench_case("polygon fill", &graphics, &star, NULL, &solid);
+    if (!error) error = bench_case("bezier fill", &graphics, &bezier, NULL, &solid);
+    for (int i = 0; i < 3 && !error; ++i) {
+        const float widths[] = {1, 3, 12};
+        const char* names[] = {"round stroke 1px", "round stroke 3px", "round stroke 12px"};
+        pen.width = widths[i];
+        error = bench_case(names[i], &graphics, &bezier, &pen, &solid);
+    }
+    if (!error) error = bench_case("linear-gradient fill", &graphics, ellipse, NULL, gradient);
+#ifdef GD_TEXT_FONT
+    if (!error && !xp_font_add_file(GD_TEXT_FONT)) error = 1;
+    const uint16_t name[] = {'D', 'e', 'j', 'a', 'V', 'u', ' ', 'S', 'a', 'n', 's', 0};
+    const uint16_t string[] = {'O', 'u', 't', 'l', 'i', 'n', 'e', 0};
+    gp_rect rect = {30, 160, 900, 300};
+    uint32_t family_args[] = {GUEST(name), 0, GUEST(&family)};
+    if (!error) error = bench_api("GdipCreateFontFamilyFromName", 3, family_args);
+    args[1] = GUEST(&text);
+    if (!error) error = bench_api("GdipCreatePath", 2, args);
+    uint32_t text_args[] = {GUEST(text), GUEST(string), 7, family, 0, float_arg(180), GUEST(&rect), 0};
+    if (!error) error = bench_api("GdipAddPathString", 8, text_args);
+    if (!error) error = bench_case("text-outline fill", &graphics, text, NULL, &solid);
+#else
+    puts("text-outline fill skipped: no configure-time font");
+#endif
+    unsigned char coverage[BENCH_WIDTH];
+    for (int x = 0; x < BENCH_WIDTH; ++x)
+        coverage[x] = (x * 37) & 255;
+    gp_paint paint = {&graphics, &solid, gp_identity()};
     double t = seconds();
-    for (int i = 0; i < 20; ++i)
-        if (gp_rasterize(&r, &p, 1, 0, 0, 960, 544, bench_span, &sum)) return 1;
-    double raster = (seconds() - t) / 20;
-    t = seconds();
-    for (int y = 0; y < 544; ++y)
-        for (int x = 0; x < 960; ++x)
-            ref += reference(&p, x, y, 1);
-    printf("960x544 fill: cell %.6f s, naive 16x16 %.6f s; coverage sums %llu / %llu\n", raster, seconds() - t,
-           (unsigned long long)(sum / 20), (unsigned long long)ref);
-    gp_raster_free(&r);
-    return 0;
+    for (int i = 0; i < BENCH_FRAMES; ++i)
+        for (int y = 0; y < BENCH_HEIGHT; ++y)
+            gp_solid_span(&paint, y, 0, BENCH_WIDTH, coverage);
+    printf("PARGB span: %.3f ms/frame (%d frames), alpha sum %llu\n",
+           (seconds() - t) * 1000 / BENCH_FRAMES, BENCH_FRAMES, (unsigned long long)bench_ink(pixels));
+    if (family) {
+        args[0] = family;
+        error |= bench_api("GdipDeleteFontFamily", 1, args);
+    }
+    if (text) {
+        args[0] = GUEST(text);
+        error |= bench_api("GdipDeletePath", 1, args);
+    }
+    if (ellipse) {
+        args[0] = GUEST(ellipse);
+        error |= bench_api("GdipDeletePath", 1, args);
+    }
+    if (gradient) {
+        args[0] = GUEST(gradient);
+        error |= bench_api("GdipDeleteBrush", 1, args);
+    }
+    gp_graphics_state_free(&graphics);
+    gp_stroke_free(&graphics.stroke);
+    gp_raster_free(&graphics.raster);
+    free(graphics.flat.v);
+    free(pixels);
+    return error;
 }
 static int color_near(uint32_t a, uint32_t b, unsigned tolerance) {
     for (int k = 0; k < 4; ++k)
@@ -241,26 +469,27 @@ static int color_near(uint32_t a, uint32_t b, unsigned tolerance) {
     return 1;
 }
 static int compositor_checks(void) {
-    uint32_t pixels[16];
-    unsigned char cov[16] = {0, 1, 16, 32, 64, 96, 127, 128, 160, 192, 224, 240, 250, 254, 255, 255};
+    uint32_t pixels[25];
+    unsigned char cov[25] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 16, 32, 64, 96, 127, 128,
+                             160, 192, 224, 240, 250, 254, 255, 255, 255};
     const int formats[] = {GP_ARGB, GP_PARGB, GP_RGB};
     for (int f = 0; f < 3; ++f)
         for (int copy = 0; copy < 2; ++copy) {
             uint32_t dest = f == 0 ? 0x80604020 : f == 1 ? 0x80302010 : 0xff604020;
             uint32_t color = f == 2 ? 0xff4080c0 : 0x804080c0;
-            for (int i = 0; i < 16; ++i)
+            for (int i = 0; i < 25; ++i)
                 pixels[i] = dest;
             gp_bitmap image = {.kind = GP_BITMAP,
-                               .width = 16,
+                               .width = 25,
                                .height = 1,
-                               .stride = 64,
+                               .stride = sizeof pixels,
                                .format = formats[f],
                                .pixels = (unsigned char*)pixels};
             gp_graphics g = {.kind = GP_GRAPHICS, .image = &image, .compositing = copy};
             gp_brush brush = {.kind = GP_SOLID, .color = color, .span = gp_solid_span};
             gp_paint paint = {.graphics = &g, .brush = &brush};
-            gp_solid_span(&paint, 0, 0, 16, cov);
-            for (int i = 0; i < 16; ++i) {
+            gp_solid_span(&paint, 0, 0, 25, cov);
+            for (int i = 0; i < 25; ++i) {
                 double coverage = cov[i] / 255.0, sa = (color >> 24) / 255.0, da = (dest >> 24) / 255.0;
                 double remain = copy ? 1 - coverage : 1 - sa * coverage, alpha = sa * coverage + da * remain;
                 uint32_t expected = (unsigned)lround(alpha * 255) << 24;
@@ -380,6 +609,7 @@ int main(int argc, char** argv) {
     }
     if (raster_checks() || compositor_checks()) return 1;
     xp_init();
+    if (scope_checks()) return 1;
     xp_module module;
     if (!xp_load_file(&module, argv[1])) {
         fprintf(stderr, "load: %s\n", xp_last_failure());

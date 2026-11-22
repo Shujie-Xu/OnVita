@@ -136,7 +136,8 @@ static int face_names(gp_face* out, FT_Face face) {
             (entry.name_id != 1 && entry.name_id != 4 && entry.name_id != 16))
             continue;
         size_t n = 0;
-        if ((entry.platform_id == 0 || entry.platform_id == 3) && entry.string_len < sizeof name * 2) {
+        if (entry.platform_id == 0 ||
+            (entry.platform_id == 3 && (entry.encoding_id == 1 || entry.encoding_id == 10))) {
             for (FT_UInt j = 0; j + 1 < entry.string_len && n + 1 < sizeof name / sizeof *name; j += 2)
                 name[n++] = entry.string[j] * 256 + entry.string[j + 1];
         }

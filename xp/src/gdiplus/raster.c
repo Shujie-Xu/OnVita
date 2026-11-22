@@ -1,5 +1,4 @@
 #include "gp.h"
-#include <pthread.h>
 #ifdef __ARM_NEON
 #include <arm_neon.h>
 #endif
@@ -251,7 +250,9 @@ void gp_solid_span(void* user, int y, int x, int len, const unsigned char* cov) 
 #ifdef __ARM_NEON
     if (image->format == GP_PARGB && !g->compositing) {
         for (; len >= 8; len -= 8, dst += 8, cov += 8) {
-            uint8x8_t coverage = vld1_u8(cov), alpha = neon_mul(vdup_n_u8(a), coverage);
+            uint8x8_t coverage = vld1_u8(cov);
+            if (!vget_lane_u64(vreinterpret_u64_u8(coverage), 0)) continue;
+            uint8x8_t alpha = neon_mul(vdup_n_u8(a), coverage);
             uint8x8x4_t d = vld4_u8((const uint8_t*)dst);
             for (int k = 0; k < 4; ++k)
                 d.val[k] = vqadd_u8(neon_mul(vdup_n_u8(src[k]), coverage), neon_mul(d.val[k], vmvn_u8(alpha)));

@@ -55,6 +55,95 @@ and locale data cover a subset of Windows NLS behavior. Vita uses aligned host m
 allocations. Page protections are reported through the guest API and have limited host enforcement.
 The wait APIs support synchronous waits. APC delivery and overlapped file I/O are unavailable.
 
+## Software GDI+
+
+`gdiplus.dll` implements the 150 flat imports audited in `test/gdiplus_test.c:scope_checks`,
+without plugin-specific handling. Other imports remain absent and trap normally.
+Host-side C rendering uses the same pipeline for fills, pens, images and text:
+
+| `src/gdiplus/` | Responsibility |
+| --- | --- |
+| `gp.h` | Typed objects, statuses and shared interfaces. |
+| `geom.c` | Matrices, paths, bounds and world-space pen outlines. |
+| `raster.c` | Aliased/cell-area AA coverage and ARGB/PARGB/RGB compositing; NEON PARGB spans. |
+| `paint.c` | Incremental brush spans, gradient LUTs, textures, image drawing and bitmap graphics. |
+| `graphics.c` | Y-banded rectangle regions, clip spans and nested graphics containers. |
+| `text.c`, `font.c` | Shared layout/outline cache; optional FreeType face loading and localized names. |
+| `image.c` | Guest IStream calls, image codecs, rotate/flip and xp-mapped file saves. |
+
+Register fonts before loading a plugin; no fonts are bundled:
+
+```c
+xp_init();
+xp_font_add_file("/host/path/MyFont.ttf");       // returns faces added, or zero
+xp_font_add_file("/host/path/MyFont-Bold.ttf");  // real styles preferred over synthesis
+```
+
+Alternatively supply `xp_font_set_provider(&provider)` using `xp.h` callbacks: UTF-16 family/style
+lookup, family enumeration, font-unit metrics, glyph advances and y-up outlines. The vtable is copied;
+face handles remain host-owned while fonts use them. Installed registrations are process-lived.
+Unknown installed family names substitute the first registered font; private collections are strict
+and copy memory-font bytes. CMake finds FreeType optionally; without it, a host provider can still
+render, otherwise font lookup returns FontFamilyNotFound.
+
+Memory/callback-only stb_image 2.30 and stb_image_write 1.16 were chosen for compact portable codecs,
+not full GDI+ metadata support. Pinned sources and original MIT/public-domain licenses are in
+`third_party/stb/README.md`. Decode: PNG/JPEG/BMP/GIF first frame/TGA; encode: PNG/BMP/JPEG.
+
+Compatibility limits: 32-bit scan0 formats only, fixed 96 DPI, no ICM/ICC or image metadata,
+no metafiles (`GdipRecordMetafileStream` returns NotImplemented). Coverage/pen tessellation,
+documented hatch predicates, gradient LUTs/sigma/focus and image filtering are independent
+approximations, not Windows pixel replicas. Regions originate only from integer rectangles;
+rotated/sheared clips and scans become binary pixel-grid bands, without full-image masks.
+Text is GenericDefault-only (padding/wrap/newlines/CJK/clipping), using glyph advances without
+shaping/kerning/bidi or per-glyph font fallback; missing styles use stroke/shear and ClearType
+uses grayscale AA rather than LCD rendering. Character ranges are rectangle regions.
+
+Validation uses Microsoft GDI+ documentation and Wine gdiplus **test expectation numbers**, never
+Wine/libgdiplus implementation code. No Windows reference run or physical PSV run has been performed.
+The MinGW reference executable is available for a future Windows comparison. Current expectations
+are recorded xp output plus derived probes and an independent 16x16 supersampled raster cross-check.
+Text expectations are structural/tolerant; configure-time system fonts enable the 28 text scenes.
+
+```sh
+# After configuring from "Building"; run from xp/.
+cmake --build build-arm -j
+ctest --test-dir build-arm --output-on-failure  # 150/150 imports; 172 scenes with all test fonts
+qemu-arm -cpu cortex-a9 -L /usr/arm-linux-gnueabihf build-arm/test/gdiplus_test --bench
+qemu-arm -cpu cortex-a9 -L /usr/arm-linux-gnueabihf build-arm/test/gdiplus_test \
+    build-arm/test/gdiplus_scenes.dll test/gdiplus_expected.txt --dump /existing/directory
+# Separate no-FreeType configuration: same ARM flags plus -DCMAKE_DISABLE_FIND_PACKAGE_Freetype=TRUE.
+# It checks the host provider and 144 scenes. Build build-vita as above to verify VitaSDK linking.
+```
+
+The existing GDI+ test's `--bench` measures native ARM rendering, excluding guest ABI setup.
+`test/bench` remains the matched native/x87/SSE2 compute-kernel benchmark. The baseline here is
+test-only per-pixel 4x4 point-in-polygon supersampling with cached row-ray intersections; both paths
+include the same flattening, widening, brush/compositor and buffer clear. Cell AA is analytic rather
+than a 4x4 grid; alpha-sum differences were below 0.15%, not a claim of equal pixel coverage.
+
+960x544 PARGB, SourceOver, AA; Intel Xeon family 6/model 94 VM, 8 vCPUs; qemu-arm 6.2.0
+(Ubuntu 6.2+dfsg-2ubuntu6.31), `-cpu cortex-a9`, ARM hard-float `-O2 -g` (RelWithDebInfo).
+Milliseconds/frame below are medians of three alternating NEON/scalar trials, 20 cell frames and
+one baseline frame per trial; no fixed VM CPU frequency. Text uses DejaVu Sans, prebuilt outlines.
+**qemu timings are not Vita timings.**
+
+| Workload | Cell ms | Naive ms |
+| --- | ---: | ---: |
+| Big ellipse fill | 17.641 | 454.777 |
+| Polygon fill | 10.748 | 500.458 |
+| Bezier path fill | 11.401 | 564.873 |
+| Complex path, round joins, 1 px | 11.988 | 1057.343 |
+| Complex path, round joins, 3 px | 12.652 | 1122.317 |
+| Complex path, round joins, 12 px | 15.213 | 1382.857 |
+| Linear-gradient ellipse | 103.208 | 581.957 |
+| Text-outline fill | 7.810 | 901.345 |
+
+NEON retained: a full-frame varying-coverage PARGB span takes 17.936 ms versus 28.059 ms with
+the same ARM build using `-U__ARM_NEON` (1.56x); alpha sums agree. The NEON loop skips empty
+8-pixel coverage blocks. Ellipse rendering also improves from 24.582 to 17.641 ms; sparse strokes
+benefit less, and gradients use the common color-span path rather than this solid-span optimization.
+
 ## Measured overhead
 
 `test/bench` on a PS Vita (default clock, optimised build), guest time over native time.

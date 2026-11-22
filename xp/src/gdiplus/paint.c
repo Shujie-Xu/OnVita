@@ -1,5 +1,4 @@
 #include "gp.h"
-#include <pthread.h>
 
 static void brush_span(void* user, int y, int x, int len, const unsigned char* cov);
 int gp_brush_valid(const gp_brush* b) {
@@ -265,15 +264,6 @@ FN(GdipCreateLineBrush) {
     int status = gradient_new(GP_LINE, A(2), A(3), A(4), &brush);
     if (status) return status;
     gp_gradient* g = brush->data;
-    g->rect = (gp_rect){fminf(a->x, b->x), fminf(a->y, b->y), fabs(dx), fabs(dy)};
-    if (!dx) {
-        g->rect.w = fabs(dy);
-        g->rect.x -= g->rect.w / 2;
-    }
-    if (!dy) {
-        g->rect.h = fabs(dx);
-        g->rect.y -= g->rect.h / 2;
-    }
     g->dx = dx / length2;
     g->dy = dy / length2;
     g->origin = -(a->x * g->dx + a->y * g->dy);
@@ -289,7 +279,6 @@ static int line_rect(const gp_rect* r, uint32_t a, uint32_t b, float angle, int 
     int status = gradient_new(GP_LINE, a, b, wrap, &brush);
     if (status) return status;
     gp_gradient* g = brush->data;
-    g->rect = *r;
     double rad = fmod(angle, 360) * (3.141592653589793 / 180), c = cos(rad), s = sin(rad);
     double extent = scalable ? fabs(c) + fabs(s) : fabs(r->w * c) + fabs(r->h * s);
     g->dx = c / (extent * (scalable ? r->w : 1));

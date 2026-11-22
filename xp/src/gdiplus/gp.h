@@ -72,7 +72,6 @@ typedef struct {
 } gp_brush;
 enum { GP_LUT = 1024 };
 typedef struct {
-    gp_rect rect;
     double dx, dy, origin;
     gp_point center, focus;
     gp_point* points;

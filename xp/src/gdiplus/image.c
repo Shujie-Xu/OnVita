@@ -1,7 +1,6 @@
 #include "gp.h"
 #include <errno.h>
 #include <fcntl.h>
-#include <pthread.h>
 #include <unistd.h>
 
 #define STBI_NO_STDIO
