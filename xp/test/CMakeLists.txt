@@ -1,4 +1,4 @@
-# bench: four compute kernels, run natively and as x86 guest code, to measure the emulator's overhead.
+# bench: five compute kernels, run natively and as x87 and SSE2 x86 guest code, to measure the emulator's overhead.
 add_executable(foreign foreign.c)
 target_link_libraries(foreign xp)
 if(VITA)
@@ -9,6 +9,16 @@ if(VITA)
 else()
     add_executable(bench bench.c main_host.c)
     target_link_libraries(bench xp)
+endif()
+
+# insn: differential instruction test against a real x86 CPU (x86 hosts) or its recorded digests (ARM).
+if(NOT VITA)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "86")
+        add_executable(insn insn.c insn.S)
+    else()
+        add_executable(insn insn.c)
+    endif()
+    target_link_libraries(insn xp)
 endif()
 
 # Configure with XP_BUILD_WIN32_TESTS=OFF to build just the original benchmark.

@@ -31,6 +31,8 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm")
     endforeach()
 elseif(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
     message(FATAL_ERROR "xp needs a 32-bit target: guest addresses are host addresses (use -DCMAKE_C_FLAGS=-m32)")
+else()
+    set(XP_SSE -msse2 -mfpmath=sse)  # the interpreter emulates SSE with host doubles, which x87 would round twice
 endif()
 
 add_library(xp_box86 OBJECT ${BOX86_SOURCES})
@@ -38,7 +40,7 @@ target_sources(xp PRIVATE $<TARGET_OBJECTS:xp_box86>)
 foreach(target xp_box86 ${BOX86_OBJECTS})
     target_include_directories(${target} PRIVATE $<TARGET_PROPERTY:xp,INCLUDE_DIRECTORIES>)
     target_compile_definitions(${target} PRIVATE $<TARGET_PROPERTY:xp,COMPILE_DEFINITIONS>)
-    target_compile_options(${target} PRIVATE -w ${XP_ARM})  # upstream code, kept unmodified
+    target_compile_options(${target} PRIVATE -w ${XP_ARM} ${XP_SSE})  # upstream code, kept unmodified
     if(VITA)
         target_compile_options(${target} PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/src/vita/compat.h)
     endif()

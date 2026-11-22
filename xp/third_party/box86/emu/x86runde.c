@@ -143,6 +143,12 @@ uintptr_t RunDE(x86emu_t *emu, uintptr_t addr)
                 GET_EW;
                 ST0.d *= EW->sword[0];
                 break;
+            case 2:     /* FICOM ST0, Ew int */  // OnVita: was missing
+            case 3:     /* FICOMP ST0, Ew int */
+                GET_EW;
+                fpu_fcom(emu, EW->sword[0]);
+                if((nextop>>3)&1) fpu_do_pop(emu);
+                break;
             case 4:     /* FISUB ST0, Ew int */
                 GET_EW;
                 ST0.d -= EW->sword[0];

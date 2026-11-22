@@ -94,9 +94,10 @@ uintptr_t dynarec0F(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int ninst,
                     INST_NAME("FAKE xgetbv");
                     addr = fakeed(dyn, addr, ninst, nextop);
                     SETFLAGS(X_ALL, SF_SET_NODF);    // Hack to set flags in "don't care" state
-                    //CALL(arm_ud, -1, 0);
                     SKIPTEST(x1, x14);
-                    UDF(0);
+                    MOV32(xEIP, ip);    // OnVita: no SIGILL handler, call into the emulator instead of UDF
+                    STR_IMM9(xEIP, xEmu, offsetof(x86emu_t, ip));
+                    CALL(arm_ud, -1, 0);
                     break;
                 case 0xE0:
                 case 0xE1:
@@ -148,9 +149,10 @@ uintptr_t dynarec0F(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int ninst,
         case 0x0B:
             INST_NAME("UD2");
             SETFLAGS(X_ALL, SF_SET_NODF);    // Hack to set flags in "don't care" state
-            //CALL(arm_ud, -1, 0);
             SKIPTEST(x1, x14);
-            UDF(0);
+            MOV32(xEIP, ip);    // OnVita: no SIGILL handler, call into the emulator instead of UDF
+            STR_IMM9(xEIP, xEmu, offsetof(x86emu_t, ip));
+            CALL(arm_ud, -1, 0);
             break;
 
         case 0x0D:
@@ -2455,10 +2457,7 @@ uintptr_t dynarec0F(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int ninst,
             GETEM(d1);
             q0 = fpu_get_scratch_quad(dyn);
             VMOVD(q0, d1);
-            VMOVD(q0+1, d1);
-            VQMOVN_S64(q0, q0); // 2*d1 in 32bits now
-            VMOVD(q0+1, q0);
-            VQMOVN_S32(q0, q0); // 4*d1 in 16bits now
+            PACKED_SHIFT_COUNT(q0, q0);  // OnVita
             VNEGN_16(q0, q0);   // because we want SHR and not SHL
             VSHL_U16(d0, d0, q0);
             break;
@@ -2469,8 +2468,7 @@ uintptr_t dynarec0F(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int ninst,
             GETEM(d1);
             q0 = fpu_get_scratch_quad(dyn);
             VMOVD(q0, d1);
-            VMOVD(q0+1, d1);
-            VQMOVN_S64(q0, q0); // 2*d1 in 32bits now
+            PACKED_SHIFT_COUNT(q0, q0);  // OnVita
             VNEGN_32(q0, q0);   // because we want SHR and not SHL
             VSHL_U32(d0, d0, q0);
             break;
@@ -2481,8 +2479,7 @@ uintptr_t dynarec0F(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int ninst,
             GETEM(d1);
             q0 = fpu_get_scratch_quad(dyn);
             VMOVD(q0, d1);
-            VEOR(q0+1, q0+1, q0+1);
-            VQMOVN_S64(q0, q0); // d1 is 32bits now
+            PACKED_SHIFT_COUNT(q0, q0);  // OnVita
             VNEGN_32(q0, q0);   // because we want SHR and not SHL, and there is no neg in S64
             VSHL_U64(d0, d0, q0);
             break;
@@ -2596,10 +2593,7 @@ uintptr_t dynarec0F(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int ninst,
             GETEM(d1);
             v0 = fpu_get_scratch_quad(dyn);
             VMOVD(v0, d1);
-            VMOVD(v0+1, d1);
-            VQMOVN_S64(v0, v0); // 2*d1 in 32bits now
-            VMOVD(v0+1, v0);
-            VQMOVN_S32(v0, v0); // 4*d1 in 16bits now
+            PACKED_SHIFT_COUNT(v0, v0);  // OnVita
             VNEGN_16(v0, v0);   // because we want SHR and not SHL
             VSHL_S16(d0, d0, v0);
             break;
@@ -2610,8 +2604,7 @@ uintptr_t dynarec0F(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int ninst,
             GETEM(d1);
             v0 = fpu_get_scratch_quad(dyn);
             VMOVD(v0, d1);
-            VMOVD(v0+1, d1);
-            VQMOVN_S64(v0, v0); // 2*q1 in 32bits now
+            PACKED_SHIFT_COUNT(v0, v0);  // OnVita
             VNEGN_32(v0, v0);   // because we want SHR and not SHL
             VSHL_S32(d0, d0, v0);
             break;
@@ -2724,10 +2717,7 @@ uintptr_t dynarec0F(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int ninst,
             GETEM(d1);
             q0 = fpu_get_scratch_quad(dyn);
             VMOVD(q0, d1);
-            VMOVD(q0+1, d1);
-            VQMOVN_S64(q0, q0); // 2*d1 in 32bits now
-            VMOVD(q0+1, q0);
-            VQMOVN_S32(q0, q0); // 4*d1 in 16bits now
+            PACKED_SHIFT_COUNT(q0, q0);  // OnVita
             VSHL_U16(d0, d0, q0);
             break;
         case 0xF2:
@@ -2737,8 +2727,7 @@ uintptr_t dynarec0F(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int ninst,
             GETEM(d1);
             q0 = fpu_get_scratch_quad(dyn);
             VMOVD(q0, d1);
-            VMOVD(q0+1, d1);
-            VQMOVN_S64(q0, q0); // 2*d1 in 32bits now
+            PACKED_SHIFT_COUNT(q0, q0);  // OnVita
             VSHL_U32(d0, d0, q0);
             break;
         case 0xF3:
@@ -2746,7 +2735,10 @@ uintptr_t dynarec0F(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int ninst,
             nextop = F8;
             GETGM(d0);
             GETEM(d1);
-            VSHL_U64(d0, d0, d1);   // no need to transform here
+            q0 = fpu_get_scratch_quad(dyn);
+            VMOVD(q0, d1);
+            PACKED_SHIFT_COUNT(q0, q0);  // OnVita
+            VSHL_U64(d0, d0, q0);
             break;
         case 0xF4:
             INST_NAME("PMULUDQ Gm, Em");

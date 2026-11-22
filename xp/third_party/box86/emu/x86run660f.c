@@ -296,11 +296,11 @@ uintptr_t Run660F(x86emu_t *emu, uintptr_t addr)
     case 0x2C:                      /* CVTTPD2PI Gm, Ex */
         nextop = F8;
         GET_EX;
-        if(!isfinite(EX->d[0]) || EX->d[0]>(double)0x7fffffff || EX->d[0]<-(double)0x80000000U)
+        if(!isfinite(EX->d[0]) || EX->d[0]>=2147483648.0 || EX->d[0]<=-2147483649.0)  /* OnVita: truncated range */
             GM.ud[0] = 0x80000000;
         else
             GM.sd[0] = EX->d[0];
-        if(!isfinite(EX->d[1]) || EX->d[1]>(double)0x7fffffff || EX->d[1]<-(double)0x80000000U)
+        if(!isfinite(EX->d[1]) || EX->d[1]>=2147483648.0 || EX->d[1]<=-2147483649.0)  /* OnVita: truncated range */
             GM.ud[1] = 0x80000000;
         else
             GM.sd[1] = EX->d[1];
@@ -1290,9 +1290,9 @@ uintptr_t Run660F(x86emu_t *emu, uintptr_t addr)
     case 0x5D:                      /* MINPD Gx, Ex */
         nextop = F8;
         GET_EX;
-        if (isnan(GX.d[0]) || isnan(EX->d[0]) || isless(EX->d[0], GX.d[0]))
+        if (isnan(GX.d[0]) || isnan(EX->d[0]) || islessequal(EX->d[0], GX.d[0]))  // OnVita: equal picks the source
             GX.d[0] = EX->d[0];
-        if (isnan(GX.d[1]) || isnan(EX->d[1]) || isless(EX->d[1], GX.d[1]))
+        if (isnan(GX.d[1]) || isnan(EX->d[1]) || islessequal(EX->d[1], GX.d[1]))  // OnVita
             GX.d[1] = EX->d[1];
         break;
     case 0x5E:                      /* DIVPD Gx, Ex */
@@ -1312,9 +1312,9 @@ uintptr_t Run660F(x86emu_t *emu, uintptr_t addr)
     case 0x5F:                      /* MAXPD Gx, Ex */
         nextop = F8;
         GET_EX;
-        if (isnan(GX.d[0]) || isnan(EX->d[0]) || isgreater(EX->d[0], GX.d[0]))
+        if (isnan(GX.d[0]) || isnan(EX->d[0]) || isgreaterequal(EX->d[0], GX.d[0]))  // OnVita
             GX.d[0] = EX->d[0];
-        if (isnan(GX.d[1]) || isnan(EX->d[1]) || isgreater(EX->d[1], GX.d[1]))
+        if (isnan(GX.d[1]) || isnan(EX->d[1]) || isgreaterequal(EX->d[1], GX.d[1]))  // OnVita
             GX.d[1] = EX->d[1];
         break;
 
@@ -1480,6 +1480,7 @@ uintptr_t Run660F(x86emu_t *emu, uintptr_t addr)
                 break;
             case 4:                 /* PSRAW Ex, Ib */
                 tmp8u = F8;
+                if(tmp8u>15) tmp8u=15;  // OnVita: larger counts fill with the sign
                 for (int i=0; i<8; ++i) EX->sw[i] >>= tmp8u;
                 break;
             case 6:                 /* PSLLW Ex, Ib */
@@ -1506,6 +1507,7 @@ uintptr_t Run660F(x86emu_t *emu, uintptr_t addr)
                 break;
             case 4:                 /* PSRAD Ex, Ib */
                 tmp8u = F8;
+                if(tmp8u>31) tmp8u=31;  // OnVita: larger counts fill with the sign
                 for (int i=0; i<4; ++i) EX->sd[i] >>= tmp8u;
                 break;
             case 6:                 /* PSLLD Ex, Ib */
@@ -2106,11 +2108,11 @@ uintptr_t Run660F(x86emu_t *emu, uintptr_t addr)
     case 0xE6:  /* CVTTPD2DQ Gx, Ex */
         nextop = F8;
         GET_EX;
-        if(isnan(EX->d[0]) || isinf(EX->d[0]) || EX->d[0]>(double)0x7fffffff || EX->d[0]<-(double)0x80000000U)
+        if(isnan(EX->d[0]) || isinf(EX->d[0]) || EX->d[0]>=2147483648.0 || EX->d[0]<=-2147483649.0)  /* OnVita: truncated range */
             GX.sd[0] = 0x80000000;
         else
             GX.sd[0] = EX->d[0];
-        if(isnan(EX->d[1]) || isinf(EX->d[1]) || EX->d[1]>(double)0x7fffffff || EX->d[1]<-(double)0x80000000U)
+        if(isnan(EX->d[1]) || isinf(EX->d[1]) || EX->d[1]>=2147483648.0 || EX->d[1]<=-2147483649.0)  /* OnVita: truncated range */
             GX.sd[1] = 0x80000000;
         else
             GX.sd[1] = EX->d[1];

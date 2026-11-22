@@ -132,7 +132,8 @@ void xp_code(void* start, size_t size) {
     uintptr_t address = (uintptr_t)start;
     if (!size || size > UINTPTR_MAX - address) return;
 #ifdef DYNAREC
-    setProtection(address, size, 7); // guest pages stay writable on Vita
+    uintptr_t page = address & ~(uintptr_t)0xfff; // setProtection loses the tail of unaligned ranges
+    setProtection(page, address + size - page, 7); // guest pages stay writable on Vita
 #endif
     pthread_mutex_lock(&code_lock);
     code_range merged = {address, address + size};

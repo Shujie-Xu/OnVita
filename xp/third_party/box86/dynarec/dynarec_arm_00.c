@@ -1715,13 +1715,7 @@ uintptr_t dynarec00(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int ninst,
                     jump_to_epilog(dyn, 0, xEIP, ninst);
                 }
             } else {
-                INST_NAME("INT 3");
-                // check if TRAP signal is handled
-                LDR_IMM9(x1, xEmu, offsetof(x86emu_t, context));
-                MOV32(x2, offsetof(box86context_t, signals[SIGTRAP]));
-                LDR_REG_LSL_IMM5(x3, x1, x2, 0);
-                CMPS_IMM8(x3, 0);
-                B_NEXT(cEQ);
+                INST_NAME("INT 3");     // OnVita: always raised, there are no guest signal handlers
                 STM(xEmu, (1<<xEAX)|(1<<xEBX)|(1<<xECX)|(1<<xEDX)|(1<<xESI)|(1<<xEDI)|(1<<xESP)|(1<<xEBP)|(1<<xEIP)|(1<<xFlags));
                 MOV32(xEIP, addr);
                 STR_IMM9(xEIP, xEmu, offsetof(x86emu_t, ip));
@@ -2522,6 +2516,7 @@ uintptr_t dynarec00(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int ninst,
                         B_NEXT(cEQ);    // end of loop
                         SMREAD();
                         GETDIR(x3, 1);
+                        B_MARK(cNE);    // OnVita: the dword loop only copies upward
                         SUBS_REG_LSL_IMM5(x2, xEDI, xESI, 0);
                         SUBS_IMM8(x2, x2, 4);
                         B_MARK(cCC);

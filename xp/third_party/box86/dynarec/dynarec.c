@@ -157,6 +157,8 @@ int DynaRun(x86emu_t* emu)
             #endif
             {
                 printf_log(LOG_DEBUG, "Setjmp DynaRun\n");
+                if(emu->quit)   // OnVita: xp_fail leaves translated code through here
+                    break;
                 #ifdef DYNAREC
                 if(box86_dynarec_test) {
                     if(emu->test.clean)

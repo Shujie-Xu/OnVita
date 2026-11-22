@@ -14,7 +14,7 @@ x86 emulator, so the native engine can use them unmodified instead of needing a 
 | `src/xp_box86.c` | Settings and hooks the vendored box86 sources expect. |
 | `src/vita/` | Vita only: executable memory for translated code, and the Linux bits box86 assumes. |
 | `third_party/box86/` | Interpreter and ARM dynarec from box86 (MIT); see its README for the exact subset and patch. |
-| `test/` | Synthetic Win32 DLL fixtures/runner, foreign-call and xpk tests, MSVC plugin/mock host, and compute benchmark. |
+| `test/` | Synthetic Win32 DLL fixtures/runner, foreign-call and xpk tests, MSVC plugin/mock host; `bench`: five compute kernels timed natively and as x87 and SSE2 guest code; `insn`: differential instruction test. |
 
 ## Building
 
@@ -68,6 +68,41 @@ The kernels are synthetic stand-ins for plugin hot loops, not real plugins.
 | Windowed multiply-accumulate | 91x | 2.7x |
 
 Timings under qemu-arm or Vita3K do not predict these.
+
+The SSE2 guest build and the 16-bit PCM mix kernel have not been timed on a Vita yet. Under qemu-arm (relative
+only) the SSE2 build of the mix kernel runs about 4x faster than its x87/scalar build, and the whole SSE2 build
+1.1-1.3x faster than the x87 build across runs. `bench` checks every guest result against what a real x86 CPU computes
+from the same blob; native C is no reference for x87 code because the compiler rounds differently.
+
+## Instruction coverage
+
+`test/insn` runs about 300 snippets (`test/insn.S`) on 1000 random and edge-case states each and compares
+registers, flags, memory, x87 and SIMD state with a real x86 CPU, then checks that divide errors, invalid
+opcodes, `HLT`, `INT 3` and wild jumps end in `xp_fail`, on two guest threads at once. Snippets passing (x86 interpreter / ARM dynarec):
+
+| Group | int | cmov | x87 | mmx | sse | sse2 | sse3 | ssse3 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Snippets | 83 | 1 | 30 | 45 | 36 | 85 | 11 | 16 |
+| Interpreter (x86) | 83 | 1 | 18 | 45 | 34 | 82 | 11 | 16 |
+| Dynarec (qemu-arm) | 77 | 1 | 12 | 45 | 30 | 80 | 11 | 15 |
+
+What still differs, by design: x87 values are doubles (80-bit loads/stores, extended exponents, NaN payloads),
+non-default rounding modes, exception flags; on ARM also NEON flush-to-zero for single denormals, ARM default
+NaNs, `DIVPS` by reciprocal estimate (1-2 ulp), saturating instead of `0x80000000` out-of-range conversions,
+flags left by zero-count `CL` shifts (upstream box86 behaviour), and `PMULHRSW` saturation. `cpuid`
+reports MMX, SSE, SSE2 and SSE3, whose remaining differences are only the floating-point edge cases above (a
+judgement, not a clean pass), and not SSSE3, the one group with an integer result that differs.
+
+## Memory
+
+Measured on ARM Linux by translating every reachable block of two MinGW-built DLLs (SQLite 3.45 and the
+stb_image/stb_vorbis decoders, 894 KB of `.text`): 18,269 blocks, 4.6 MB of ARM code per MB of x86 code, 4.4 MB
+of jump tables (256 KB per 64 KB guest page with entry points) and 2.4 MB of block metadata per MB.
+The static cost is 1.4 MB, mostly the dynarec's pass state (was 7.3 MB before `MAX_INSTS` was lowered).
+On Vita translated code comes from the fixed 8 MB block in `src/vita/exec.c`, in 2 MB chunks that are never
+returned; blocks dropped by `xp_invalidate_code` or `FlushInstructionCache` are reused inside them. 8 MB holds
+about 1.7 MB of executed guest code, far more than the hot paths of a game's plugins, and all guest threads share
+it. Budget about 16 MB in total: the 8 MB block plus 8 MB of heap for tables and metadata.
 
 ## Engine integration
 
