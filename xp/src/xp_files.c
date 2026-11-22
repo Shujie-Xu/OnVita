@@ -18,7 +18,7 @@ enum { INVALID = UINT32_MAX, FILE_DIR = 0x10, FILE_NORMAL = 0x80 };
 static pthread_mutex_t files_lock = PTHREAD_MUTEX_INITIALIZER;
 static char* current_dir;
 
-static char* xp_path(const char* name, uint32_t cp) {
+char* xp_path(const char* name, uint32_t cp) {
     if (!name || !*name) { xp_set_error(WIN_INVALID_PARAMETER); return NULL; }
     uint16_t* wide = xp_widen(cp, name, -1, NULL);
     char* text = wide ? xp_utf8(wide) : NULL;
