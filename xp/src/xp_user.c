@@ -40,6 +40,11 @@ typedef struct property {
     uint32_t atom, value;
     uint16_t name[];
 } property;
+typedef struct proc_token {
+    struct proc_token* next;
+    uint32_t proc;
+    int wide;
+} proc_token;
 typedef struct scroll_info {
     uint32_t size, mask;
     int32_t min, max;
@@ -86,6 +91,7 @@ static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
 static win_class* classes;
 static window* windows;
 static queue* queues;
+static proc_token* proc_tokens;
 static uint32_t next_atom = 0xc000, foreground, next_timer = 1;
 static point cursor;
 static const rect screen = {0, 0, SCREEN_W, SCREEN_H};
@@ -485,7 +491,37 @@ FN(CreateWindowExW) { return create_window(args, 1); }
 FN(DestroyWindow) { return destroy_window(A(0), 1); }
 FN(DefWindowProcA) { return default_proc(A(0), A(1), A(2), A(3), 0); }
 FN(DefWindowProcW) { return default_proc(A(0), A(1), A(2), A(3), 1); }
-FN(CallWindowProcW) { return A(0) ? invoke_proc(A(0), args + 1, 1, 1) : 0; }
+static void decode_proc(uint32_t* proc, int* wide) {
+    for (proc_token* token = proc_tokens; token; token = token->next) {
+        if (GUEST(token) != *proc) continue;
+        *proc = token->proc;
+        *wide = token->wide;
+        return;
+    }
+}
+
+static uint32_t encode_proc(uint32_t proc, int wide) {
+    for (proc_token* token = proc_tokens; token; token = token->next)
+        if (token->proc == proc && token->wide == wide) return GUEST(token);
+    proc_token* token = malloc(sizeof *token);
+    if (!token) return xp_error(WIN_NOT_ENOUGH_MEMORY, 0);
+    *token = (proc_token){proc_tokens, proc, wide};
+    proc_tokens = token;
+    return GUEST(token);
+}
+
+static uint32_t call_window_proc(const uint32_t* args, int wide) {
+    uint32_t proc = A(0);
+    int target_wide = wide;
+    if (!proc) return 0;
+    pthread_mutex_lock(&lock);
+    decode_proc(&proc, &target_wide);
+    pthread_mutex_unlock(&lock);
+    return invoke_proc(proc, args + 1, wide, target_wide);
+}
+
+FN(CallWindowProcA) { return call_window_proc(args, 0); }
+FN(CallWindowProcW) { return call_window_proc(args, 1); }
 FN(SendMessageA) { return send_message(A(0), A(1), A(2), A(3), 0); }
 FN(SendMessageW) { return send_message(A(0), A(1), A(2), A(3), 1); }
 FN(GetDesktopWindow) { return DESKTOP; }
@@ -520,7 +556,18 @@ static uint32_t window_long(uint32_t id, int32_t index, uint32_t value, int set,
     if (w) {
         uint32_t* slot = NULL;
         switch (index) {
-        case -4: slot = &w->proc; break;
+        case -4:
+            if (set && !value) {
+                xp_set_error(WIN_INVALID_PARAMETER);
+                break;
+            }
+            result = w->wide == wide ? w->proc : encode_proc(w->proc, w->wide);
+            if (set && result) {
+                decode_proc(&value, &wide);
+                w->proc = value;
+                w->wide = wide;
+            }
+            break;
         case -6: slot = &w->instance; break;
         case -8: slot = &w->owner; break;
         case -12: slot = &w->control; break;
@@ -534,18 +581,15 @@ static uint32_t window_long(uint32_t id, int32_t index, uint32_t value, int set,
             if (set) {
                 if (index == -8 && ((w->style & WS_CHILD) || (value && !find_window(value)) || value == id)) {
                     result = xp_error(WIN_INVALID_PARAMETER, 0);
-                } else if (index == -4 && !value) {
-                    result = xp_error(WIN_INVALID_PARAMETER, 0);
                 } else {
                     *slot = value;
-                    if (index == -4) w->wide = wide;
                 }
             }
         } else if (index >= 0 && index <= w->cls->info.window_extra - 4) {
             unsigned char* p = (unsigned char*)w->extra + index;
             memcpy(&result, p, 4);
             if (set) memcpy(p, &value, 4);
-        } else xp_set_error(1413);
+        } else if (index != -4) xp_set_error(1413);
     }
     pthread_mutex_unlock(&lock);
     return result;
@@ -1351,7 +1395,8 @@ FN(MsgWaitForMultipleObjects) {
 xp_win_api xp_user_api[] = {
     API(RegisterClassExA, 1), API(RegisterClassExW, 1), API(UnregisterClassA, 2), API(UnregisterClassW, 2),
     API(CreateWindowExA, 12), API(CreateWindowExW, 12), API(DestroyWindow, 1),
-    API(DefWindowProcA, 4), API(DefWindowProcW, 4), API(CallWindowProcW, 5), API(GetClassInfoExW, 3), API(GetClassNameW, 3),
+    API(DefWindowProcA, 4), API(DefWindowProcW, 4), API(CallWindowProcA, 5), API(CallWindowProcW, 5),
+    API(GetClassInfoExW, 3), API(GetClassNameW, 3),
     API(GetDesktopWindow, 0), API(GetWindowLongA, 2), API(GetWindowLongW, 2), API(SetWindowLongA, 3), API(SetWindowLongW, 3),
     API(GetWindowTextW, 3), API(GetWindowTextLengthW, 1), API(SetWindowTextW, 2),
     API(IsChild, 2), API(GetParent, 1), API(SetParent, 2), API(FindWindowExW, 4), API(GetWindow, 2),
