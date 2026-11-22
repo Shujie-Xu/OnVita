@@ -3,9 +3,11 @@
 
 static void brush_span(void* user, int y, int x, int len, const unsigned char* cov);
 int gp_brush_valid(const gp_brush* b) {
-    return b && (b->kind == GP_SOLID || b->kind == GP_HATCH || b->kind == GP_LINE || b->kind == GP_PATH_GRADIENT);
+    return b && (b->kind == GP_SOLID || b->kind == GP_HATCH || b->kind == GP_LINE || b->kind == GP_PATH_GRADIENT ||
+                 b->kind == GP_TEXTURE);
 }
 void gp_brush_release(gp_brush* b) {
+    if (b->kind == GP_TEXTURE && b->data) gp_bitmap_free(((gp_texture*)b->data)->image);
     if (b->data && (b->kind == GP_LINE || b->kind == GP_PATH_GRADIENT)) {
         gp_gradient* g = b->data;
         free(g->points);
@@ -26,6 +28,17 @@ static void* duplicate(const void* p, size_t n) {
 int gp_brush_clone(gp_brush* out, const gp_brush* b) {
     *out = *b;
     if (b->kind == GP_SOLID) return GP_OK;
+    if (b->kind == GP_TEXTURE) {
+        gp_texture* texture = duplicate(b->data, sizeof *texture);
+        out->data = texture;
+        if (!texture) return GP_OOM;
+        texture->image = gp_bitmap_copy(texture->image);
+        if (!texture->image) {
+            gp_brush_release(out);
+            return GP_OOM;
+        }
+        return GP_OK;
+    }
     size_t size = b->kind == GP_HATCH ? 64 * sizeof(uint32_t) : sizeof(gp_gradient);
     out->data = duplicate(b->data, size);
     if (!out->data) return GP_OOM;
@@ -528,7 +541,7 @@ static void brush_span(void* user, int y, int x, int len, const unsigned char* c
     gp_paint* p = user;
     const gp_brush* b = p->brush;
     gp_gradient* g = b->data;
-    if (b->kind != GP_HATCH) prepare_gradient(b);
+    if (b->kind == GP_LINE || b->kind == GP_PATH_GRADIENT) prepare_gradient(b);
     gp_point world = gp_transform(&p->inverse, (gp_point){x, y});
     double wx = world.x, wy = world.y;
     double t = b->kind == GP_LINE ? wx * g->dx + wy * g->dy + g->origin : 0;
@@ -541,6 +554,8 @@ static void brush_span(void* user, int y, int x, int len, const unsigned char* c
             coverage[i] = cov[i];
             if (b->kind == GP_HATCH)
                 colors[i] = ((uint32_t*)b->data)[(y & 7) * 8 + ((x + i) & 7)];
+            else if (b->kind == GP_TEXTURE)
+                colors[i] = gp_sample(b->data, wx, wy, p->graphics->smoothing == 1 || p->graphics->smoothing == 3);
             else if (b->kind == GP_LINE) {
                 double period = floor(t), u = t - period;
                 if (u > 1 - 1e-7) {
@@ -607,6 +622,31 @@ FN(GdipDeleteBrush) {
     free(P(0));
     return GP_OK;
 }
+static int texture_new(gp_bitmap* image, unsigned wrap, gp_rect rect, gp_brush** out) {
+    if (!gp_is(image, GP_BITMAP) || !out || wrap > 4 || !isfinite(rect.x) || !isfinite(rect.y) || !isfinite(rect.w) ||
+        !isfinite(rect.h) || rect.x < 0 || rect.y < 0 || rect.w <= 0 || rect.h <= 0 ||
+        (double)rect.x + rect.w > image->width || (double)rect.y + rect.h > image->height)
+        return GP_INVALID;
+    gp_texture texture = {image, rect, wrap};
+    gp_brush brush = {.kind = GP_TEXTURE, .span = brush_span, .data = &texture};
+    gp_brush* b = malloc(sizeof *b);
+    if (!b) return GP_OOM;
+    int status = gp_brush_clone(b, &brush);
+    if (status) {
+        free(b);
+        return status;
+    }
+    *out = b;
+    return GP_OK;
+}
+FN(GdipCreateTexture) {
+    gp_bitmap* b = P(0);
+    if (!gp_is(b, GP_BITMAP)) return GP_INVALID;
+    return texture_new(b, A(1), (gp_rect){0, 0, b->width, b->height}, P(2));
+}
+FN(GdipCreateTexture2) {
+    return texture_new(P(0), A(1), (gp_rect){F(2), F(3), F(4), F(5)}, P(6));
+}
 FN(GdipCreateBitmapFromScan0) {
     int w = A(0), h = A(1), stride = A(2), format = A(3);
     if (!P(5) || w <= 0 || h <= 0 || w > INT_MAX / 4 || (format != GP_RGB && format != GP_ARGB && format != GP_PARGB))
@@ -615,7 +655,15 @@ FN(GdipCreateBitmapFromScan0) {
     if ((size_t)w > SIZE_MAX / 4 / (size_t)h) return GP_OOM;
     gp_bitmap* b = calloc(1, sizeof *b);
     if (!b) return GP_OOM;
-    *b = (gp_bitmap){GP_BITMAP, w, h, P(4) ? stride : w * 4, format, !P(4), P(4)};
+    *b = (gp_bitmap){
+        .kind = GP_BITMAP,
+        .width = w,
+        .height = h,
+        .stride = P(4) ? stride : w * 4,
+        .format = format,
+        .owned = !P(4),
+        .pixels = P(4),
+        .raw_format = {0xaa, 0x3c, 0x6b, 0xb9, 0x28, 0x07, 0xd3, 0x11, 0x9d, 0x7b, 0, 0, 0xf8, 0x1e, 0xf3, 0x2e}};
     if (b->owned) {
         b->pixels = calloc((size_t)w * h, 4);
         if (!b->pixels) {
@@ -628,9 +676,7 @@ FN(GdipCreateBitmapFromScan0) {
 }
 FN(GdipDisposeImage) {
     if (!gp_is(P(0), GP_BITMAP)) return GP_INVALID;
-    gp_bitmap* b = P(0);
-    if (b->owned) free(b->pixels);
-    free(b);
+    gp_bitmap_free(P(0));
     return GP_OK;
 }
 FN(GdipGetImageGraphicsContext) {
@@ -679,7 +725,7 @@ FN(GdipSetCompositingMode) {
 }
 static int render_path(gp_graphics* g, const gp_brush* b) {
     gp_paint paint = {.graphics = g, .brush = b, .inverse = g->world};
-    if (b->kind == GP_LINE || b->kind == GP_PATH_GRADIENT) {
+    if (b->kind == GP_LINE || b->kind == GP_PATH_GRADIENT || b->kind == GP_TEXTURE) {
         int status = gp_inverse(&paint.inverse);
         if (status) return status;
     }
@@ -718,23 +764,10 @@ FN(GdipGraphicsClear) {
     g->compositing = old;
     return GP_OK;
 }
-static unsigned straight(unsigned v, unsigned a) {
-    if (!a) return 0;
-    v = (v * 255 + a / 2) / a;
-    return v > 255 ? 255 : v;
-}
 FN(GdipBitmapGetPixel) {
     gp_bitmap* b = P(0);
     if (!gp_is(b, GP_BITMAP) || !P(3) || A(1) >= (unsigned)b->width || A(2) >= (unsigned)b->height) return GP_INVALID;
-    uint32_t v;
-    memcpy(&v, b->pixels + (ptrdiff_t)(int)A(2) * b->stride + A(1) * 4, 4);
-    if (b->format == GP_RGB) v |= 0xff000000;
-    if (b->format == GP_PARGB) {
-        unsigned a = v >> 24;
-        v = (a << 24) | (straight((v >> 16) & 255, a) << 16) | (straight((v >> 8) & 255, a) << 8) |
-            straight(v & 255, a);
-    }
-    *(uint32_t*)P(3) = v;
+    *(uint32_t*)P(3) = gp_bitmap_pixel(b, A(1), A(2));
     return GP_OK;
 }
 static int image_info(uint32_t* args, int field) {
@@ -794,6 +827,54 @@ FN(GdipGetImageBounds) {
     *(int*)P(2) = 2;
     return GP_OK;
 }
+static int draw_image(gp_graphics* g, gp_bitmap* image, const gp_point* points, gp_rect src) {
+    if (!gp_is(g, GP_GRAPHICS) || !gp_is(image, GP_BITMAP) || !points || !gp_finite(points[0]) ||
+        !gp_finite(points[1]) || !gp_finite(points[2]) || !isfinite(src.x) || !isfinite(src.y) || !isfinite(src.w) ||
+        !isfinite(src.h) || !src.w || !src.h)
+        return GP_INVALID;
+    gp_matrix map = {GP_MATRIX,
+                     {(points[1].x - points[0].x) / src.w, (points[1].y - points[0].y) / src.w,
+                      (points[2].x - points[0].x) / src.h, (points[2].y - points[0].y) / src.h, 0, 0}};
+    map.m[4] = points[0].x - src.x * map.m[0] - src.y * map.m[2];
+    map.m[5] = points[0].y - src.x * map.m[1] - src.y * map.m[3];
+    gp_multiply(&map, &g->world, 1);
+    int status = gp_inverse(&map);
+    if (status) return status;
+    gp_vertex vertices[] = {{points[0], 0},
+                            {points[1], 1},
+                            {{points[1].x + points[2].x - points[0].x, points[1].y + points[2].y - points[0].y}, 1},
+                            {points[2], 0x81}};
+    gp_path path = {.kind = GP_PATH, .v = vertices, .n = 4, .fill = 1};
+    status = gp_flatten(&path, &g->world, &g->flat);
+    if (status) return status;
+    gp_bitmap* copy = NULL;
+    if (image == g->image || image->pixels == g->image->pixels) {
+        copy = gp_bitmap_copy(image);
+        if (!copy) return GP_OOM;
+        image = copy;
+    }
+    gp_texture texture = {image, {0, 0, image->width, image->height}, 4};
+    gp_brush brush = {.kind = GP_TEXTURE, .span = brush_span, .data = &texture};
+    gp_paint paint = {.graphics = g, .brush = &brush, .inverse = map};
+    status = gp_rasterize(&g->raster, &g->flat, g->smoothing == 2 || g->smoothing >= 4, 0, 0, g->image->width,
+                          g->image->height, brush_span, &paint);
+    gp_bitmap_free(copy);
+    return status;
+}
+FN(GdipDrawImageRect) {
+    gp_bitmap* image = P(1);
+    if (!gp_is(P(0), GP_GRAPHICS) || !gp_is(image, GP_BITMAP)) return GP_INVALID;
+    if (!isfinite(F(2)) || !isfinite(F(3)) || !isfinite(F(4)) || !isfinite(F(5))) return GP_INVALID;
+    if (!F(4) || !F(5)) return GP_OK;
+    gp_point points[] = {{F(2), F(3)}, {F(2) + F(4), F(3)}, {F(2), F(3) + F(5)}};
+    return draw_image(P(0), image, points, (gp_rect){0, 0, image->width, image->height});
+}
+FN(GdipDrawImagePointsRect) {
+    if (!gp_is(P(0), GP_GRAPHICS) || !gp_is(P(1), GP_BITMAP) || !P(2) || A(3) != 3 || !A(8) || A(8) > 6)
+        return GP_INVALID;
+    if (A(8) != 2 || P(9)) return GP_NOT_IMPLEMENTED;
+    return draw_image(P(0), P(1), P(2), (gp_rect){F(4), F(5), F(6), F(7)});
+}
 
 xp_win_api gp_paint_api[] = {API(GdiplusStartup, 3),
                              API(GdiplusShutdown, 1),
@@ -823,6 +904,8 @@ xp_win_api gp_paint_api[] = {API(GdiplusStartup, 3),
                              API(GdipSetPathGradientSurroundColorsWithCount, 3),
                              API(GdipCloneBrush, 2),
                              API(GdipDeleteBrush, 1),
+                             API(GdipCreateTexture, 3),
+                             API(GdipCreateTexture2, 7),
                              API(GdipCreateBitmapFromScan0, 6),
                              API(GdipDisposeImage, 1),
                              API(GdipGetImageGraphicsContext, 2),
@@ -834,6 +917,8 @@ xp_win_api gp_paint_api[] = {API(GdiplusStartup, 3),
                              API(GdipSetCompositingMode, 2),
                              API(GdipFillPath, 3),
                              API(GdipDrawPath, 3),
+                             API(GdipDrawImageRect, 6),
+                             API(GdipDrawImagePointsRect, 12),
                              API(GdipGraphicsClear, 2),
                              API(GdipBitmapGetPixel, 4),
                              API(GdipGetImageWidth, 2),

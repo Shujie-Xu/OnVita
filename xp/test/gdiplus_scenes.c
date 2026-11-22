@@ -12,6 +12,53 @@
     do {                                                                                                               \
         if (!(test)) return __LINE__;                                                                                  \
     } while (0)
+static const BYTE image_png[] = {
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00,
+    0x03, 0x00, 0x00, 0x00, 0x02, 0x04, 0x03, 0x00, 0x00, 0x00, 0x6f, 0x5a, 0x7b, 0x29, 0x00, 0x00, 0x00, 0x12, 0x50,
+    0x4c, 0x54, 0x45, 0xff, 0x00, 0xff, 0xff, 0x00, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x00, 0x00,
+    0xff, 0xff, 0x78, 0xfe, 0xb8, 0x7b, 0x00, 0x00, 0x00, 0x01, 0x74, 0x52, 0x4e, 0x53, 0x80, 0xad, 0x5e, 0x5b, 0x46,
+    0x00, 0x00, 0x00, 0x0e, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0x10, 0x32, 0x60, 0x70, 0x08, 0x00, 0x00, 0x01,
+    0xf0, 0x00, 0xd3, 0x24, 0xa0, 0xe8, 0x77, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82};
+static const BYTE image_jpeg[] = {
+    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00,
+    0x00, 0xff, 0xdb, 0x00, 0x43, 0x00, 0x02, 0x01, 0x01, 0x01, 0x01, 0x01, 0x02, 0x01, 0x01, 0x01, 0x02, 0x02, 0x02,
+    0x02, 0x02, 0x04, 0x03, 0x02, 0x02, 0x02, 0x02, 0x05, 0x04, 0x04, 0x03, 0x04, 0x06, 0x05, 0x06, 0x06, 0x06, 0x05,
+    0x06, 0x06, 0x06, 0x07, 0x09, 0x08, 0x06, 0x07, 0x09, 0x07, 0x06, 0x06, 0x08, 0x0b, 0x08, 0x09, 0x0a, 0x0a, 0x0a,
+    0x0a, 0x0a, 0x06, 0x08, 0x0b, 0x0c, 0x0b, 0x0a, 0x0c, 0x09, 0x0a, 0x0a, 0x0a, 0xff, 0xdb, 0x00, 0x43, 0x01, 0x02,
+    0x02, 0x02, 0x02, 0x02, 0x02, 0x05, 0x03, 0x03, 0x05, 0x0a, 0x07, 0x06, 0x07, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a,
+    0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a,
+    0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a,
+    0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0x0a, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x02, 0x00, 0x03, 0x03, 0x01, 0x11, 0x00,
+    0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xff, 0xc4, 0x00, 0x14, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0xff, 0xc4, 0x00, 0x1b, 0x10, 0x00, 0x02, 0x03, 0x01, 0x01,
+    0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x03, 0x01, 0x04, 0x06, 0x05, 0x08, 0x31,
+    0xff, 0xc4, 0x00, 0x15, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x08, 0x09, 0xff, 0xc4, 0x00, 0x1d, 0x11, 0x00, 0x03, 0x00, 0x03, 0x00, 0x03, 0x01, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x12, 0x32, 0xff, 0xda, 0x00,
+    0x0c, 0x03, 0x01, 0x00, 0x02, 0x11, 0x03, 0x11, 0x00, 0x3f, 0x00, 0x40, 0x3f, 0xca, 0x3e, 0x5b, 0xd4, 0x68, 0xf4,
+    0x7d, 0x2d, 0x37, 0x9a, 0xf0, 0x1d, 0x1b, 0x2a, 0xd8, 0x76, 0xaa, 0x2e, 0xc5, 0xec, 0x75, 0x17, 0x18, 0x57, 0xaf,
+    0xd2, 0xb2, 0x84, 0x26, 0x08, 0xd5, 0x33, 0x00, 0xb4, 0xad, 0x6a, 0x01, 0xf8, 0x00, 0xb1, 0x11, 0x88, 0x81, 0x88,
+    0x84, 0x2f, 0x83, 0xba, 0x5e, 0x8b, 0x4b, 0xe1, 0x2e, 0x5b, 0x1f, 0x5f, 0x99, 0x58, 0xcd, 0xb5, 0xb8, 0x14, 0x2b,
+    0x3a, 0x3a, 0x29, 0xa5, 0xb1, 0x65, 0x6b, 0x50, 0x85, 0x20, 0x17, 0xad, 0x5d, 0xeb, 0x46, 0xfd, 0x3d, 0x1d, 0x9d,
+    0x89, 0x66, 0x24, 0xce, 0x0f, 0x76, 0xba, 0xee, 0xb3, 0x9e, 0xf6, 0x5b, 0x71, 0x8b, 0xaa, 0xd8, 0x5f, 0x1e, 0x4d,
+    0x2c, 0x0b, 0x14, 0x95, 0x69, 0x35, 0x35, 0xc8, 0xd7, 0x62, 0x5e, 0xf5, 0x2a, 0x8c, 0x01, 0xa5, 0xef, 0x4a, 0x5a,
+    0xce, 0x47, 0xd5, 0x2b, 0x47, 0xa3, 0x96, 0x76, 0x62, 0x7f, 0xff, 0xd9};
+static const BYTE image_bmp[] = {0x42, 0x4d, 0x4e, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x36, 0x00, 0x00,
+                                 0x00, 0x28, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00,
+                                 0x01, 0x00, 0x18, 0x00, 0x00, 0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00, 0x00,
+                                 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00,
+                                 0x00, 0x00, 0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00};
+static const BYTE image_tga[] = {0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0x00,
+                                 0x02, 0x00, 0x20, 0x28, 0x00, 0x00, 0xff, 0xff, 0x00, 0xff, 0x00, 0xff, 0xff, 0x00,
+                                 0x00, 0xff, 0x00, 0xff, 0xff, 0xff, 0xff, 0x00, 0xff, 0x80, 0xff, 0xff, 0x00, 0xff};
+static const BYTE image_gif[] = {
+    0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0xf0, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x21, 0xf9, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x21, 0xff, 0x0b, 0x4e, 0x45, 0x54, 0x53, 0x43, 0x41, 0x50, 0x45,
+    0x32, 0x2e, 0x30, 0x03, 0x01, 0x00, 0x00, 0x00, 0x2c, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x02,
+    0x02, 0x44, 0x01, 0x00, 0x21, 0xf9, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2c, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
+    0x01, 0x00, 0x80, 0x00, 0x00, 0xff, 0x00, 0x00, 0x00, 0x02, 0x02, 0x44, 0x01, 0x00, 0x3b};
+
 static const char* names[] = {"rect-aa",
                               "rect-aliased",
                               "ellipse-aa",
@@ -105,7 +152,35 @@ static const char* names[] = {"rect-aa",
                               "hatch-pen",
                               "path-gradient-linear",
                               "path-gradient-sigma",
-                              "path-gradient-pen"};
+                              "path-gradient-pen",
+                              "image-png",
+                              "image-jpeg",
+                              "image-bmp",
+                              "image-clone",
+                              "image-rotate0",
+                              "image-rotate90",
+                              "image-rotate180",
+                              "image-rotate270",
+                              "image-flipx",
+                              "image-rotate90-flipx",
+                              "image-flipy",
+                              "image-rotate270-flipx",
+                              "image-downscale",
+                              "image-parallelogram",
+                              "image-nearest",
+                              "image-bilinear",
+                              "texture-tile",
+                              "texture-flipx",
+                              "texture-flipy",
+                              "texture-flipxy",
+                              "texture-clamp",
+                              "texture-subrect",
+                              "texture-pen",
+                              "image-save-reload",
+                              "image-gif-first",
+                              "image-tga",
+                              "image-cropped",
+                              "image-world-transform"};
 __declspec(dllexport) unsigned WINAPI scene_count(void) {
     return sizeof names / sizeof *names;
 }
@@ -113,6 +188,185 @@ __declspec(dllexport) const char* WINAPI scene_name(unsigned i) {
     return i < scene_count() ? names[i] : NULL;
 }
 
+typedef struct {
+    const IStreamVtbl* vtable;
+    const BYTE* bytes;
+    ULONG size, position, chunk;
+    int no_stat, fail_read;
+} image_stream;
+static HRESULT WINAPI image_read(IStream* self, void* out, ULONG count, ULONG* read) {
+    image_stream* s = (image_stream*)self;
+    if (s->fail_read) return E_FAIL;
+    ULONG n = s->size - s->position;
+    if (n > count) n = count;
+    if (s->chunk && n > s->chunk) n = s->chunk;
+    memcpy(out, s->bytes + s->position, n);
+    s->position += n;
+    if (read) *read = n;
+    return n == count ? S_OK : S_FALSE;
+}
+static HRESULT WINAPI image_seek(IStream* self, LARGE_INTEGER offset, DWORD origin, ULARGE_INTEGER* position) {
+    image_stream* s = (image_stream*)self;
+    LONGLONG p = offset.QuadPart + (origin == STREAM_SEEK_END ? s->size : origin == STREAM_SEEK_CUR ? s->position : 0);
+    if (origin > STREAM_SEEK_END || p < 0 || (ULONGLONG)p > s->size) return E_INVALIDARG;
+    s->position = p;
+    if (position) position->QuadPart = p;
+    return S_OK;
+}
+static HRESULT WINAPI image_stat(IStream* self, STATSTG* stat, DWORD flags) {
+    image_stream* s = (image_stream*)self;
+    (void)flags;
+    if (s->no_stat) return E_NOTIMPL;
+    memset(stat, 0, sizeof *stat);
+    stat->type = STGTY_STREAM;
+    stat->cbSize.QuadPart = s->size;
+    return S_OK;
+}
+static const IStreamVtbl image_vtable = {.Read = image_read, .Seek = image_seek, .Stat = image_stat};
+static image_stream image_memory(const BYTE* bytes, ULONG size) {
+    return (image_stream){&image_vtable, bytes, size, 0, 7, 0, 0};
+}
+static int image_load(unsigned format, GpImage** image) {
+    static const BYTE* data[] = {image_png, image_jpeg, image_bmp, image_gif, image_tga};
+    static const ULONG sizes[] = {sizeof image_png, sizeof image_jpeg, sizeof image_bmp, sizeof image_gif,
+                                  sizeof image_tga};
+    image_stream stream = image_memory(data[format], sizes[format]);
+    stream.no_stat = format == 1;
+    CHECK(GdipLoadImageFromStream((IStream*)&stream, image));
+    return 0;
+}
+static int image_roundtrip(GpImage* image, unsigned codec, GpImage** result) {
+    UINT count, size;
+    CHECK(GdipGetImageEncodersSize(&count, &size));
+    EXPECT(count == 3 && size > count * sizeof(ImageCodecInfo));
+    ImageCodecInfo* info = GdipAlloc(size);
+    EXPECT(info != NULL);
+    CHECK(GdipGetImageEncoders(count, size, info));
+    static const DWORD ids[] = {0x557cf400, 0x557cf401, 0x557cf406};
+    for (unsigned i = 0; i < count; ++i) {
+        EXPECT(sizeof(ImageCodecInfo) == 76 && info[i].Clsid.Data1 == ids[i]);
+        EXPECT((BYTE*)info[i].MimeType >= (BYTE*)(info + count) && (BYTE*)info[i].MimeType < (BYTE*)info + size);
+        EXPECT(info[i].FilenameExtension && info[i].CodecName && info[i].FormatDescription && info[i].SigCount == 1);
+        EXPECT(info[i].SigSize && info[i].SigPattern[0] && info[i].SigMask[0] == 255);
+    }
+    WCHAR path[MAX_PATH];
+    DWORD n = GetEnvironmentVariableW(L"TEMP", path, MAX_PATH);
+    if (!n) {
+        path[0] = '/';
+        path[1] = 't';
+        path[2] = 'm';
+        path[3] = 'p';
+        n = 4;
+    }
+    static const WCHAR name[] = L"\\xp-gdiplus-\x56fe.tmp";
+    EXPECT(n + sizeof name / sizeof *name < MAX_PATH);
+    memcpy(path + n, name, sizeof name);
+    ULONG quality = 93;
+    EncoderParameters parameters;
+    parameters.Count = 1;
+    parameters.Parameter[0].Guid = (GUID){0x1d5be4b5, 0xfa4a, 0x452d, {0x9c, 0xdd, 0x5d, 0xb3, 0x51, 0x05, 0xe7, 0xeb}};
+    parameters.Parameter[0].NumberOfValues = 1;
+    parameters.Parameter[0].Type = EncoderParameterValueTypeLong;
+    parameters.Parameter[0].Value = &quality;
+    CHECK(GdipSaveImageToFile(image, path, &info[codec].Clsid, &parameters));
+    GdipFree(info);
+    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    EXPECT(file != INVALID_HANDLE_VALUE);
+    BYTE bytes[4096];
+    DWORD read;
+    EXPECT(ReadFile(file, bytes, sizeof bytes, &read, NULL) && read > 0 && read < sizeof bytes);
+    EXPECT(CloseHandle(file));
+    EXPECT(DeleteFileW(path));
+    image_stream stream = image_memory(bytes, read);
+    CHECK(GdipLoadImageFromStreamICM((IStream*)&stream, result));
+    return 0;
+}
+static int image_scene(unsigned index, uint32_t* pixels, int w, int h, int stride) {
+    GdiplusStartupInput input = {1, NULL, FALSE, FALSE};
+    ULONG_PTR token;
+    CHECK(GdiplusStartup(&token, &input, NULL));
+    GpBitmap* bitmap;
+    GpGraphics* g;
+    GpImage* image;
+    CHECK(GdipCreateBitmapFromScan0(w, h, stride, PixelFormat32bppARGB, (BYTE*)pixels, &bitmap));
+    CHECK(GdipGetImageGraphicsContext((GpImage*)bitmap, &g));
+    CHECK(GdipGraphicsClear(g, 0));
+    CHECK(GdipSetSmoothingMode(g, SmoothingModeAntiAlias));
+    unsigned format = index == 95 ? 1 : index == 96 ? 2 : index == 118 ? 3 : index == 119 ? 4 : 0;
+    int error = image_load(format, &image);
+    if (error) return error;
+    if (index == 97 || index == 117) {
+        GpImage* copy;
+        if (index == 97)
+            CHECK(GdipCloneImage(image, &copy));
+        else {
+            error = image_roundtrip(image, 2, &copy);
+            if (error) return error;
+        }
+        CHECK(GdipDisposeImage(image));
+        image = copy;
+    }
+    if (index >= 98 && index <= 105) CHECK(GdipImageRotateFlip(image, (RotateFlipType)(index - 98)));
+    if (index >= 110 && index <= 116) {
+        GpTexture* texture;
+        GpBrush* clone;
+        GpPath* path;
+        GpMatrix* matrix;
+        if (index == 115)
+            CHECK(GdipCreateTexture2(image, WrapModeTile, 1, 0, 2, 2, &texture));
+        else
+            CHECK(GdipCreateTexture(image, index <= 114 ? (GpWrapMode)(index - 110) : WrapModeTile, &texture));
+        CHECK(GdipCloneBrush((GpBrush*)texture, &clone));
+        CHECK(GdipDeleteBrush((GpBrush*)texture));
+        CHECK(GdipCreatePath(FillModeWinding, &path));
+        CHECK(GdipCreateMatrix2(6, 0, 0, 6, 8, 8, &matrix));
+        CHECK(GdipSetWorldTransform(g, matrix));
+        CHECK(GdipDeleteMatrix(matrix));
+        if (index == 116) {
+            GpPen* pen;
+            CHECK(GdipCreatePen2(clone, 2, UnitWorld, &pen));
+            CHECK(GdipDeleteBrush(clone));
+            CHECK(GdipAddPathLine(path, 0, 1, 7, 6));
+            CHECK(GdipDrawPath(g, pen, path));
+            CHECK(GdipDeletePen(pen));
+        } else {
+            CHECK(GdipAddPathRectangle(path, -1, -1, 9, 8));
+            CHECK(GdipFillPath(g, clone, path));
+            CHECK(GdipDeleteBrush(clone));
+        }
+        CHECK(GdipDeletePath(path));
+    } else if (index == 107 || index == 120) {
+        GpPointF points[] = {{15, 7}, {58, 24}, {5, 43}};
+        CHECK(GdipDrawImagePointsRect(g, image, points, 3, index == 120 ? 1 : 0, 0, index == 120 ? 2 : 3, 2, UnitPixel,
+                                      NULL, NULL, NULL));
+    } else if (index == 121) {
+        GpMatrix* matrix;
+        CHECK(GdipCreateMatrix2(0.8f, 0.3f, -0.2f, 0.8f, 13, 0, &matrix));
+        CHECK(GdipSetWorldTransform(g, matrix));
+        CHECK(GdipDeleteMatrix(matrix));
+        CHECK(GdipDrawImageRect(g, image, 4, 8, 52, 40));
+    } else if (index == 106) {
+        uint32_t pattern[24 * 16];
+        for (unsigned i = 0; i < sizeof pattern / sizeof *pattern; ++i)
+            pattern[i] = 0xff000000 | ((i % 24) * 11 << 16) | ((i / 24) * 17 << 8) | (i & 1 ? 255 : 0);
+        GpBitmap* large;
+        CHECK(GdipCreateBitmapFromScan0(24, 16, 96, PixelFormat32bppARGB, (BYTE*)pattern, &large));
+        CHECK(GdipDrawImageRect(g, (GpImage*)large, 5, 5, 12, 8));
+        CHECK(GdipDrawImageRect(g, (GpImage*)large, 24, 15, 32, 32));
+        CHECK(GdipDisposeImage((GpImage*)large));
+    } else {
+        if (index == 108) CHECK(GdipSetSmoothingMode(g, SmoothingModeNone));
+        UINT iw, ih;
+        CHECK(GdipGetImageWidth(image, &iw));
+        CHECK(GdipGetImageHeight(image, &ih));
+        CHECK(GdipDrawImageRect(g, image, 8, 10, iw * 16, ih * 16));
+    }
+    CHECK(GdipDisposeImage(image));
+    CHECK(GdipDeleteGraphics(g));
+    CHECK(GdipDisposeImage((GpImage*)bitmap));
+    GdiplusShutdown(token);
+    return 0;
+}
 static int stroke_scene(unsigned index, uint32_t* pixels, int w, int h, int stride) {
     GdiplusStartupInput input = {1, NULL, FALSE, FALSE};
     ULONG_PTR token;
@@ -479,6 +733,7 @@ static int brush_scene(unsigned index, uint32_t* pixels, int w, int h, int strid
 
 __declspec(dllexport) int WINAPI scene(unsigned index, uint32_t* pixels, int w, int h, int stride) {
     if (index >= scene_count()) return __LINE__;
+    if (index >= 94) return image_scene(index, pixels, w, h, stride);
     if (index >= 61) return brush_scene(index, pixels, w, h, stride);
     if (index >= 29) return stroke_scene(index, pixels, w, h, stride);
     unsigned shape = index >= 19 && index <= 24 ? index - 17 : index >= 25 ? 0 : index;
@@ -585,6 +840,167 @@ __declspec(dllexport) int WINAPI scene(unsigned index, uint32_t* pixels, int w, 
     return 0;
 }
 
+static int image_checks(void) {
+    static const uint32_t colors[] = {0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffff00, 0x80ff00ff, 0xff00ffff};
+    GpImage* image;
+    for (unsigned format = 0; format < 5; ++format) {
+        int error = image_load(format, &image);
+        if (error) return error;
+        UINT w, h;
+        CHECK(GdipGetImageWidth(image, &w));
+        CHECK(GdipGetImageHeight(image, &h));
+        EXPECT(w == (format == 3 ? 1u : 3u) && h == (format == 3 ? 1u : 2u));
+        for (unsigned y = 0; y < h; ++y) {
+            for (unsigned x = 0; x < w; ++x) {
+                ARGB c;
+                CHECK(GdipBitmapGetPixel((GpBitmap*)image, x, y, &c));
+                if (format == 1) {
+                    uint32_t want = colors[y * 3 + x] | 0xff000000;
+                    for (int k = 0; k < 3; ++k) {
+                        int delta = ((c >> (k * 8)) & 255) - ((want >> (k * 8)) & 255);
+                        EXPECT(delta >= -35 && delta <= 35);
+                    }
+                } else {
+                    uint32_t want = format == 2 ? colors[y * 3 + x] | 0xff000000 : colors[y * 3 + x];
+                    EXPECT(c == want);
+                }
+            }
+        }
+        CHECK(GdipDisposeImage(image));
+    }
+    static const BYTE order[8][6] = {{0, 1, 2, 3, 4, 5}, {3, 0, 4, 1, 5, 2}, {5, 4, 3, 2, 1, 0}, {2, 5, 1, 4, 0, 3},
+                                     {2, 1, 0, 5, 4, 3}, {0, 3, 1, 4, 2, 5}, {3, 4, 5, 0, 1, 2}, {5, 2, 4, 1, 3, 0}};
+    for (unsigned type = 0; type < 8; ++type) {
+        uint32_t borrowed[] = {colors[3], colors[4], colors[5], 0x12345678,
+                               colors[0], colors[1], colors[2], 0x12345678};
+        uint32_t original[8];
+        memcpy(original, borrowed, sizeof original);
+        GpBitmap* bitmap;
+        GpImage* clone;
+        ARGB c;
+        CHECK(GdipCreateBitmapFromScan0(3, 2, -16, PixelFormat32bppARGB, (BYTE*)(borrowed + 4), &bitmap));
+        CHECK(GdipCloneImage((GpImage*)bitmap, &clone));
+        borrowed[4] = 0;
+        CHECK(GdipBitmapGetPixel((GpBitmap*)clone, 0, 0, &c));
+        EXPECT(c == colors[0]);
+        borrowed[4] = colors[0];
+        CHECK(GdipDisposeImage(clone));
+        CHECK(GdipImageRotateFlip((GpImage*)bitmap, (RotateFlipType)type));
+        UINT w, h;
+        CHECK(GdipGetImageWidth((GpImage*)bitmap, &w));
+        CHECK(GdipGetImageHeight((GpImage*)bitmap, &h));
+        EXPECT(w == (type & 1 ? 2u : 3u) && h == (type & 1 ? 3u : 2u));
+        for (unsigned i = 0; i < 6; ++i) {
+            CHECK(GdipBitmapGetPixel(bitmap, i % w, i / w, &c));
+            EXPECT(c == colors[order[type][i]]);
+        }
+        EXPECT(!memcmp(borrowed, original, sizeof borrowed));
+        CHECK(GdipDisposeImage((GpImage*)bitmap));
+    }
+    image_stream stream = image_memory(image_png, 0);
+    image = (GpImage*)(uintptr_t)1;
+    EXPECT(GdipLoadImageFromStream((IStream*)&stream, &image) == UnknownImageFormat && image == NULL);
+    stream = image_memory((const BYTE*)"not an image", 12);
+    EXPECT(GdipLoadImageFromStream((IStream*)&stream, &image) == UnknownImageFormat);
+    stream = image_memory(image_png, sizeof image_png);
+    stream.fail_read = 1;
+    EXPECT(GdipLoadImageFromStream((IStream*)&stream, &image) == GenericError);
+    EXPECT(GdipLoadImageFromStream(NULL, &image) == InvalidParameter);
+    EXPECT(GdipLoadImageFromStream((IStream*)&stream, NULL) == InvalidParameter);
+    EXPECT(GdipCloneImage(NULL, &image) == InvalidParameter);
+    EXPECT(GdipImageRotateFlip(NULL, RotateNoneFlipX) == InvalidParameter);
+    int error = image_load(0, &image);
+    if (error) return error;
+    EXPECT(GdipImageRotateFlip(image, (RotateFlipType)8) == InvalidParameter);
+    for (unsigned codec = 0; codec < 3; ++codec) {
+        GpImage* copy;
+        error = image_roundtrip(image, codec, &copy);
+        if (error) return error;
+        if (codec != 1) {
+            for (unsigned i = 0; i < 6; ++i) {
+                ARGB c;
+                CHECK(GdipBitmapGetPixel((GpBitmap*)copy, i % 3, i / 3, &c));
+                EXPECT(c == colors[i]);
+            }
+        }
+        CHECK(GdipDisposeImage(copy));
+    }
+    UINT count, size;
+    EXPECT(GdipGetImageEncodersSize(NULL, &size) == InvalidParameter);
+    CHECK(GdipGetImageEncodersSize(&count, &size));
+    ImageCodecInfo* info = GdipAlloc(size);
+    EXPECT(info != NULL);
+    EXPECT(GdipGetImageEncoders(count - 1, size, info) == InvalidParameter);
+    EXPECT(GdipGetImageEncoders(count, size - 1, info) == InvalidParameter);
+    EXPECT(GdipGetImageEncoders(count, size, NULL) == InvalidParameter);
+    CHECK(GdipGetImageEncoders(count, size, info));
+    GUID unknown = {0};
+    EXPECT(GdipSaveImageToFile(image, L"unused", &unknown, NULL) == UnknownImageFormat);
+    EXPECT(GdipSaveImageToFile(image, NULL, &info[2].Clsid, NULL) == InvalidParameter);
+    EXPECT(GdipSaveImageToFile(image, L"C:\\no-gdiplus-test-directory\\file.png", &info[2].Clsid, NULL) == Win32Error);
+    GdipFree(info);
+    uint32_t pixels[64] = {0};
+    GpBitmap* bitmap;
+    GpGraphics* g;
+    CHECK(GdipCreateBitmapFromScan0(8, 8, 32, PixelFormat32bppARGB, (BYTE*)pixels, &bitmap));
+    CHECK(GdipGetImageGraphicsContext((GpImage*)bitmap, &g));
+    CHECK(GdipSetSmoothingMode(g, SmoothingModeNone));
+    CHECK(GdipDrawImageRect(g, image, 0, 0, 6, 4));
+    EXPECT(pixels[9] == 0x80ff00ff);
+    CHECK(GdipGraphicsClear(g, 0));
+    CHECK(GdipSetSmoothingMode(g, SmoothingModeAntiAlias));
+    CHECK(GdipDrawImageRect(g, image, 0, 0, 6, 4));
+    EXPECT((pixels[9] >> 24) == 223 && ((pixels[9] >> 16) & 255) == 183 && ((pixels[9] >> 8) & 255) == 146 &&
+           (pixels[9] & 255) == 37);
+    uint32_t before[64];
+    memcpy(before, pixels, sizeof pixels);
+    CHECK(GdipDrawImageRect(g, image, 0, 0, 0, 4));
+    EXPECT(!memcmp(before, pixels, sizeof pixels));
+    EXPECT(GdipDrawImageRect(NULL, image, 0, 0, 6, 4) == InvalidParameter);
+    GpPointF points[] = {{0, 0}, {3, 0}, {0, 2}};
+    EXPECT(GdipDrawImagePointsRect(g, image, points, 2, 0, 0, 3, 2, UnitPixel, NULL, NULL, NULL) == InvalidParameter);
+    EXPECT(GdipDrawImagePointsRect(g, image, points, 3, 0, 0, 3, 2, UnitWorld, NULL, NULL, NULL) == InvalidParameter);
+    EXPECT(GdipDrawImagePointsRect(g, image, points, 3, 0, 0, 3, 2, UnitPoint, NULL, NULL, NULL) == NotImplemented);
+    EXPECT(GdipDrawImagePointsRect(g, image, points, 3, 0, 0, 3, 2, UnitPixel, (GpImageAttributes*)points, NULL,
+                                   NULL) == NotImplemented);
+    EXPECT(GdipDrawImagePointsRect(g, image, points, 3, 0, 0, 0, 2, UnitPixel, NULL, NULL, NULL) == InvalidParameter);
+    CHECK(
+        GdipDrawImagePointsRect(g, image, points, 3, 0, 0, 3, 2, UnitPixel, NULL, (DrawImageAbort)(uintptr_t)1, NULL));
+    CHECK(GdipSetSmoothingMode(g, SmoothingModeNone));
+    GpPath* path;
+    CHECK(GdipCreatePath(FillModeWinding, &path));
+    CHECK(GdipAddPathRectangle(path, -1, -1, 10, 10));
+    for (int wrap = 0; wrap <= 4; ++wrap) {
+        GpTexture* texture;
+        CHECK(GdipCreateTexture(image, (GpWrapMode)wrap, &texture));
+        CHECK(GdipGraphicsClear(g, 0));
+        CHECK(GdipFillPath(g, (GpBrush*)texture, path));
+        EXPECT(pixels[3] == (wrap == 1 || wrap == 3 || wrap == 4 ? colors[2] : colors[0]));
+        EXPECT(pixels[2 * 8] == (wrap == 2 || wrap == 3 || wrap == 4 ? colors[3] : colors[0]));
+        CHECK(GdipDeleteBrush((GpBrush*)texture));
+    }
+    GpTexture* texture;
+    EXPECT(GdipCreateTexture(image, (GpWrapMode)5, &texture) == InvalidParameter);
+    EXPECT(GdipCreateTexture2(image, WrapModeTile, 1, 0, 3, 2, &texture) == InvalidParameter);
+    EXPECT(GdipCreateTexture2(image, WrapModeTile, 0, 0, 0, 2, &texture) == InvalidParameter);
+    CHECK(GdipCreateTexture2(image, WrapModeTile, 1, 0, 2, 2, &texture));
+    CHECK(GdipDisposeImage(image));
+    GpBrush* clone;
+    CHECK(GdipCloneBrush((GpBrush*)texture, &clone));
+    CHECK(GdipDeleteBrush((GpBrush*)texture));
+    CHECK(GdipGraphicsClear(g, 0));
+    CHECK(GdipFillPath(g, clone, path));
+    EXPECT(pixels[0] == colors[1] && pixels[9] == colors[5]);
+    CHECK(GdipDeleteBrush(clone));
+    CHECK(GdipDeletePath(path));
+    CHECK(GdipDeleteGraphics(g));
+    CHECK(GdipDisposeImage((GpImage*)bitmap));
+    GpMetafile* metafile = (GpMetafile*)(uintptr_t)1;
+    EXPECT(GdipRecordMetafileStream((IStream*)&stream, NULL, EmfTypeEmfOnly, NULL, MetafileFrameUnitPixel, NULL,
+                                    &metafile) == NotImplemented &&
+           metafile == NULL);
+    return 0;
+}
 __declspec(dllexport) int WINAPI checks(void) {
     GdiplusStartupInput input = {1, NULL, FALSE, FALSE};
     GdiplusStartupOutput output;
@@ -783,6 +1199,8 @@ __declspec(dllexport) int WINAPI checks(void) {
     CHECK(GdipDeleteMatrix(a));
     CHECK(GdipDeleteMatrix(b));
     CHECK(GdipDeleteMatrix(c));
+    int image_error = image_checks();
+    if (image_error) return image_error;
     GdiplusShutdown(token);
     return 0;
 }

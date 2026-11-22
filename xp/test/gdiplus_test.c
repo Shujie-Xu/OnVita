@@ -138,7 +138,12 @@ static int compositor_checks(void) {
             uint32_t color = f == 2 ? 0xff4080c0 : 0x804080c0;
             for (int i = 0; i < 16; ++i)
                 pixels[i] = dest;
-            gp_bitmap image = {GP_BITMAP, 16, 1, 64, formats[f], 0, (unsigned char*)pixels};
+            gp_bitmap image = {.kind = GP_BITMAP,
+                               .width = 16,
+                               .height = 1,
+                               .stride = 64,
+                               .format = formats[f],
+                               .pixels = (unsigned char*)pixels};
             gp_graphics g = {.kind = GP_GRAPHICS, .image = &image, .compositing = copy};
             gp_brush brush = {.kind = GP_SOLID, .color = color, .span = gp_solid_span};
             gp_paint paint = {.graphics = &g, .brush = &brush};

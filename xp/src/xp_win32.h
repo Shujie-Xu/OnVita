@@ -21,7 +21,7 @@ typedef struct {
 
 extern xp_win_api xp_memory_api[], xp_sync_api[], xp_files_api[], xp_text_api[], xp_crt_api[], xp_module_api[];
 extern xp_win_api xp_com_api[], xp_automation_api[], xp_registry_api[], xp_user_api[];
-extern xp_win_api gp_geom_api[], gp_paint_api[];
+extern xp_win_api gp_geom_api[], gp_paint_api[], gp_image_api[];
 enum {
     WIN_FILE_NOT_FOUND = 2, WIN_PATH_NOT_FOUND = 3, WIN_ACCESS_DENIED = 5, WIN_INVALID_HANDLE = 6,
     WIN_NOT_ENOUGH_MEMORY = 8, WIN_NO_MORE_FILES = 18, WIN_SHARING_VIOLATION = 32,

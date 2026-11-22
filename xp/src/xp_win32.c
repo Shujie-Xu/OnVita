@@ -261,7 +261,7 @@ uint32_t xp_system_proc(uint32_t module, const char* name) {
     unsigned i = module - 0x100;
     if (i >= sizeof systems / sizeof *systems || GUEST(name) <= UINT16_MAX) return 0;
     xp_win_api* kernel[] = {process_api, xp_memory_api, xp_sync_api, xp_files_api, xp_text_api, xp_module_api, NULL};
-    xp_win_api* gdiplus[] = {gp_geom_api, gp_paint_api, NULL};
+    xp_win_api* gdiplus[] = {gp_geom_api, gp_paint_api, gp_image_api, NULL};
     xp_win_api* other[] = {NULL, NULL};
     switch (systems[i].group) {
     case CRT_DLL: other[0] = xp_crt_api; break;

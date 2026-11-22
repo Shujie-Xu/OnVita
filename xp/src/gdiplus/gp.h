@@ -33,7 +33,8 @@ enum {
     GP_ARROW,
     GP_HATCH,
     GP_LINE,
-    GP_PATH_GRADIENT
+    GP_PATH_GRADIENT,
+    GP_TEXTURE
 };
 enum { GP_RGB = 0x22009, GP_ARGB = 0x26200a, GP_PARGB = 0xe200b };
 typedef struct {
@@ -97,7 +98,13 @@ typedef struct {
     uint32_t kind;
     int width, height, stride, format, owned;
     unsigned char* pixels;
+    unsigned char raw_format[16];
 } gp_bitmap;
+typedef struct {
+    gp_bitmap* image;
+    gp_rect rect;
+    int wrap;
+} gp_texture;
 typedef struct {
     int x, y;
     int64_t cover, area;
@@ -148,6 +155,10 @@ void gp_color_span(gp_graphics* g, int y, int x, int len, const unsigned char* c
 int gp_brush_valid(const gp_brush* brush);
 int gp_brush_clone(gp_brush* dest, const gp_brush* source);
 void gp_brush_release(gp_brush* brush);
+gp_bitmap* gp_bitmap_copy(const gp_bitmap* image);
+void gp_bitmap_free(gp_bitmap* image);
+uint32_t gp_bitmap_pixel(const gp_bitmap* image, int x, int y);
+uint32_t gp_sample(const gp_texture* texture, double x, double y, int nearest);
 typedef struct {
     gp_graphics* graphics;
     const gp_brush* brush;
