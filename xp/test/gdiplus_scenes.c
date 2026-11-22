@@ -180,7 +180,29 @@ static const char* names[] = {"rect-aa",
                               "image-gif-first",
                               "image-tga",
                               "image-cropped",
-                              "image-world-transform"};
+                              "image-world-transform",
+                              "region-replace",
+                              "region-intersect",
+                              "region-union",
+                              "region-xor",
+                              "region-exclude",
+                              "region-complement",
+                              "clip-replace",
+                              "clip-intersect",
+                              "clip-union",
+                              "clip-xor",
+                              "clip-exclude",
+                              "clip-complement",
+                              "clip-fill",
+                              "clip-stroke",
+                              "clip-image",
+                              "clip-clear",
+                              "clip-rotated",
+                              "clip-rotated-xor",
+                              "container-transform",
+                              "container-clips",
+                              "container-end-outer",
+                              "region-scans"};
 __declspec(dllexport) unsigned WINAPI scene_count(void) {
     return sizeof names / sizeof *names;
 }
@@ -731,8 +753,136 @@ static int brush_scene(unsigned index, uint32_t* pixels, int w, int h, int strid
     return 0;
 }
 
+static int region_scene(unsigned index, uint32_t* pixels, int w, int h, int stride) {
+    GdiplusStartupInput input = {1, NULL, FALSE, FALSE};
+    ULONG_PTR token;
+    CHECK(GdiplusStartup(&token, &input, NULL));
+    GpBitmap* bitmap;
+    GpGraphics* g;
+    GpPath* path;
+    GpMatrix* matrix;
+    GpRegion *a, *b, *infinite;
+    GpBrush* brush;
+    GpRect ra = {8, 12, 38, 31}, rb = {27, 24, 29, 30};
+    CHECK(GdipCreateBitmapFromScan0(w, h, stride, PixelFormat32bppARGB, (BYTE*)pixels, &bitmap));
+    CHECK(GdipGetImageGraphicsContext((GpImage*)bitmap, &g));
+    CHECK(GdipCreatePath(FillModeWinding, &path));
+    CHECK(GdipCreateMatrix(&matrix));
+    CHECK(GdipCreateRegionRectI(&ra, &a));
+    CHECK(GdipCreateRegionRectI(&rb, &b));
+    CHECK(GdipCreateRegion(&infinite));
+    CHECK(GdipGraphicsClear(g, 0xff253142));
+    GpPointF start = {0, 0}, end = {w, h};
+    CHECK(GdipCreateLineBrush(&start, &end, 0xffffba45, 0xff447bff, WrapModeTileFlipXY, (GpLineGradient**)&brush));
+    CHECK(GdipSetSmoothingMode(g, SmoothingModeAntiAlias));
+    if (index < 134) {
+        if (index < 128) {
+            CHECK(GdipCombineRegionRectI(a, &rb, (CombineMode)(index - 122)));
+            CHECK(GdipSetClipRegion(g, a, CombineModeReplace));
+        } else {
+            CHECK(GdipSetClipRegion(g, a, CombineModeReplace));
+            CHECK(GdipSetClipRegion(g, b, (CombineMode)(index - 128)));
+        }
+        CHECK(GdipAddPathRectangle(path, 0, 0, w, h));
+        CHECK(GdipFillPath(g, brush, path));
+    } else if (index <= 137) {
+        CHECK(GdipCombineRegionRectI(a, &rb, CombineModeXor));
+        CHECK(GdipSetClipRegion(g, a, CombineModeReplace));
+        if (index == 134) {
+            CHECK(GdipAddPathEllipse(path, 1.5f, 2.5f, 60, 57.5f));
+            CHECK(GdipFillPath(g, brush, path));
+        } else if (index == 135) {
+            GpPen* pen;
+            GpPointF points[] = {{0, 10}, {57.5f, 50}, {2.5f, 47.5f}, {60, 5}};
+            CHECK(GdipCreatePen2(brush, 7.5f, UnitWorld, &pen));
+            CHECK(GdipSetPenLineJoin(pen, LineJoinRound));
+            CHECK(GdipAddPathLine2(path, points, 4));
+            CHECK(GdipDrawPath(g, pen, path));
+            CHECK(GdipDeletePen(pen));
+        } else if (index == 136) {
+            GpImage* image;
+            int error = image_load(0, &image);
+            if (error) return error;
+            GpPointF points[] = {{2.5f, 0}, {63, 7.5f}, {-2.5f, 60}};
+            CHECK(GdipDrawImagePointsRect(g, image, points, 3, 0, 0, 3, 2, UnitPixel, NULL, NULL, NULL));
+            CHECK(GdipDisposeImage(image));
+        } else
+            CHECK(GdipGraphicsClear(g, 0x6055dd99));
+    } else if (index <= 139) {
+        GpRect rect = {-20, -14, 40, 28};
+        CHECK(GdipCombineRegionRectI(a, &rect, CombineModeReplace));
+        CHECK(GdipRotateMatrix(matrix, 32, MatrixOrderAppend));
+        CHECK(GdipTranslateMatrix(matrix, 32, 32, MatrixOrderAppend));
+        CHECK(GdipSetWorldTransform(g, matrix));
+        CHECK(GdipSetClipRegion(g, a, CombineModeReplace));
+        if (index == 139) {
+            GpRect crossing = {12, 18, 40, 28};
+            CHECK(GdipCombineRegionRectI(b, &crossing, CombineModeReplace));
+            CHECK(GdipResetWorldTransform(g));
+            CHECK(GdipSetClipRegion(g, b, CombineModeXor));
+        }
+        CHECK(GdipResetWorldTransform(g));
+        CHECK(GdipAddPathRectangle(path, 0, 0, w, h));
+        CHECK(GdipFillPath(g, brush, path));
+    } else if (index <= 142) {
+        GraphicsContainer outer, inner;
+        CHECK(GdipTranslateMatrix(matrix, 9, 6, MatrixOrderAppend));
+        CHECK(GdipSetWorldTransform(g, matrix));
+        CHECK(GdipSetClipRegion(g, a, CombineModeReplace));
+        CHECK(GdipAddPathRectangle(path, 0, 0, 49, 49));
+        CHECK(GdipBeginContainer2(g, &outer));
+        if (index == 140) {
+            CHECK(GdipSetMatrixElements(matrix, 1, 0, 0, 1, 0, 0));
+            CHECK(GdipRotateMatrix(matrix, 25, MatrixOrderAppend));
+            CHECK(GdipSetWorldTransform(g, matrix));
+            CHECK(GdipFillPath(g, brush, path));
+        } else {
+            CHECK(GdipSetClipRegion(g, b, CombineModeReplace));
+            CHECK(GdipGraphicsClear(g, 0xff3673ab));
+        }
+        CHECK(GdipBeginContainer2(g, &inner));
+        CHECK(GdipSetClipRegion(g, infinite, CombineModeReplace));
+        if (index == 142) {
+            CHECK(GdipEndContainer(g, outer));
+            CHECK(GdipEndContainer(g, inner));
+            CHECK(GdipGraphicsClear(g, 0xffefab48));
+        } else {
+            CHECK(GdipFillPath(g, brush, path));
+            CHECK(GdipEndContainer(g, inner));
+            CHECK(GdipEndContainer(g, outer));
+        }
+    } else {
+        CHECK(GdipCombineRegionRectI(a, &rb, CombineModeXor));
+        CHECK(GdipScaleMatrix(matrix, 0.9f, 0.9f, MatrixOrderAppend));
+        UINT count;
+        CHECK(GdipGetRegionScansCount(a, &count, matrix));
+        GpRectF* scans = malloc(count * sizeof *scans);
+        EXPECT(scans != NULL);
+        INT actual = 0;
+        CHECK(GdipGetRegionScans(a, scans, &actual, matrix));
+        for (INT i = 0; i < actual; ++i) {
+            GpPath* rect;
+            CHECK(GdipCreatePath(FillModeWinding, &rect));
+            CHECK(GdipAddPathRectangle(rect, scans[i].X, scans[i].Y, scans[i].Width - 2, scans[i].Height - 2));
+            CHECK(GdipFillPath(g, brush, rect));
+            CHECK(GdipDeletePath(rect));
+        }
+        free(scans);
+    }
+    CHECK(GdipDeleteBrush(brush));
+    CHECK(GdipDeleteRegion(a));
+    CHECK(GdipDeleteRegion(b));
+    CHECK(GdipDeleteRegion(infinite));
+    CHECK(GdipDeleteMatrix(matrix));
+    CHECK(GdipDeletePath(path));
+    CHECK(GdipDeleteGraphics(g));
+    CHECK(GdipDisposeImage((GpImage*)bitmap));
+    GdiplusShutdown(token);
+    return 0;
+}
 __declspec(dllexport) int WINAPI scene(unsigned index, uint32_t* pixels, int w, int h, int stride) {
     if (index >= scene_count()) return __LINE__;
+    if (index >= 122) return region_scene(index, pixels, w, h, stride);
     if (index >= 94) return image_scene(index, pixels, w, h, stride);
     if (index >= 61) return brush_scene(index, pixels, w, h, stride);
     if (index >= 29) return stroke_scene(index, pixels, w, h, stride);
@@ -1001,6 +1151,216 @@ static int image_checks(void) {
            metafile == NULL);
     return 0;
 }
+static int region_checks(void) {
+    GpMatrix* matrix;
+    GpRegion *region, *other, *infinite;
+    GpBitmap* bitmap;
+    GpGraphics* g;
+    GpRect ra = {2, 2, 6, 6}, rb = {5, 5, 6, 6}, zero = {0, 0, 0, 5};
+    GpRectF scans[64], bounds;
+    UINT count;
+    INT actual;
+    ARGB pixels[16 * 16], color;
+    CHECK(GdipCreateMatrix(&matrix));
+    CHECK(GdipCreateRegion(&infinite));
+    CHECK(GdipCreateBitmapFromScan0(16, 16, 64, PixelFormat32bppARGB, (BYTE*)pixels, &bitmap));
+    CHECK(GdipGetImageGraphicsContext((GpImage*)bitmap, &g));
+    EXPECT(GdipCreateRegion(NULL) == InvalidParameter);
+    EXPECT(GdipCreateRegionRectI(NULL, &region) == InvalidParameter);
+    EXPECT(GdipCreateRegionRectI(&ra, NULL) == InvalidParameter);
+    EXPECT(GdipDeleteRegion(NULL) == InvalidParameter);
+    EXPECT(GdipGetRegionBounds(NULL, g, &bounds) == InvalidParameter);
+    EXPECT(GdipGetRegionBounds(infinite, g, NULL) == InvalidParameter);
+    EXPECT(GdipGetRegionScansCount(NULL, &count, matrix) == InvalidParameter);
+    EXPECT(GdipGetRegionScansCount(infinite, NULL, matrix) == InvalidParameter);
+    EXPECT(GdipGetRegionScansCount(infinite, &count, NULL) == InvalidParameter);
+    EXPECT(GdipGetRegionScans(NULL, scans, &actual, matrix) == InvalidParameter);
+    EXPECT(GdipGetRegionScans(infinite, scans, NULL, matrix) == InvalidParameter);
+    EXPECT(GdipGetRegionScans(infinite, scans, &actual, NULL) == InvalidParameter);
+    EXPECT(GdipCombineRegionRectI(infinite, NULL, CombineModeUnion) == InvalidParameter);
+    EXPECT(GdipCombineRegionRectI(infinite, &ra, (CombineMode)6) == InvalidParameter);
+    EXPECT(GdipSetClipRegion(NULL, infinite, CombineModeReplace) == InvalidParameter);
+    EXPECT(GdipSetClipRegion(g, NULL, CombineModeReplace) == InvalidParameter);
+    EXPECT(GdipSetClipRegion(g, infinite, (CombineMode)6) == InvalidParameter);
+    EXPECT(GdipBeginContainer2(NULL, NULL) == InvalidParameter);
+    EXPECT(GdipBeginContainer2(g, NULL) == InvalidParameter);
+    EXPECT(GdipEndContainer(NULL, 0) == InvalidParameter);
+    CHECK(GdipEndContainer(g, 12345));
+    CHECK(GdipGetRegionScansCount(infinite, &count, matrix));
+    EXPECT(count == 1);
+    CHECK(GdipGetRegionScans(infinite, NULL, &actual, matrix));
+    EXPECT(actual == 1);
+    CHECK(GdipGetRegionScans(infinite, scans, &actual, matrix));
+    EXPECT(scans[0].X == -4194304 && scans[0].Y == -4194304 && scans[0].Width == 8388608 && scans[0].Height == 8388608);
+    CHECK(GdipGetRegionBounds(infinite, g, &bounds));
+    EXPECT(!memcmp(&bounds, &scans[0], sizeof bounds));
+    CHECK(GdipCreateRegionRectI(&zero, &region));
+    CHECK(GdipGetRegionScansCount(region, &count, matrix));
+    EXPECT(count == 0);
+    CHECK(GdipGetRegionBounds(region, g, &bounds));
+    EXPECT(bounds.X == 0 && bounds.Y == 0 && bounds.Width == 0 && bounds.Height == 0);
+    memset(pixels, 0, sizeof pixels);
+    CHECK(GdipSetClipRegion(g, region, CombineModeReplace));
+    CHECK(GdipGraphicsClear(g, 0xffffffff));
+    EXPECT(pixels[0] == 0 && pixels[255] == 0);
+    CHECK(GdipDeleteRegion(region));
+    CHECK(GdipCreateRegionRectI(&rb, &other));
+    // Integer membership checks independently cover all six operations, including infinite complements.
+    for (int baseline = 0; baseline < 2; ++baseline) {
+        for (int mode = 0; mode < 6; ++mode) {
+            CHECK(GdipCreateRegionRectI(&ra, &region));
+            if (baseline) {
+                CHECK(GdipDeleteRegion(region));
+                CHECK(GdipCreateRegion(&region));
+            }
+            CHECK(GdipSetClipRegion(g, infinite, CombineModeReplace));
+            CHECK(GdipGraphicsClear(g, 0));
+            CHECK(GdipSetClipRegion(g, region, CombineModeReplace));
+            CHECK(GdipSetClipRegion(g, other, (CombineMode)mode));
+            CHECK(GdipGraphicsClear(g, 0xffffffff));
+            CHECK(GdipCombineRegionRectI(region, &rb, (CombineMode)mode));
+            CHECK(GdipGetRegionScansCount(region, &count, matrix));
+            EXPECT(count <= 64);
+            actual = 0;
+            CHECK(GdipGetRegionScans(region, scans, &actual, matrix));
+            EXPECT(actual == (INT)count);
+            for (int y = 0; y < 16; ++y) {
+                for (int x = 0; x < 16; ++x) {
+                    int a = baseline || (x >= 2 && x < 8 && y >= 2 && y < 8);
+                    int b = x >= 5 && x < 11 && y >= 5 && y < 11;
+                    int expected[] = {b, a && b, a || b, a != b, a && !b, b && !a};
+                    int inside = 0;
+                    for (INT i = 0; i < actual; ++i) {
+                        GpRectF r = scans[i];
+                        inside |= x >= r.X && x < r.X + r.Width && y >= r.Y && y < r.Y + r.Height;
+                        EXPECT(r.Width > 0 && r.Height > 0);
+                        if (i)
+                            EXPECT(r.Y > scans[i - 1].Y ||
+                                   (r.Y == scans[i - 1].Y && r.X >= scans[i - 1].X + scans[i - 1].Width));
+                    }
+                    EXPECT(inside == expected[mode]);
+                    EXPECT(pixels[y * 16 + x] == (expected[mode] ? 0xffffffff : 0));
+                }
+            }
+            CHECK(GdipDeleteRegion(region));
+        }
+    }
+    CHECK(GdipSetClipRegion(g, infinite, CombineModeReplace));
+    // Wine's diagonal five-pixel rectangles stay separate; edge-adjacent full bands merge.
+    GpRect first = {0, 0, 5, 5}, second = {5, 5, 5, 5}, bridge = {5, 0, 5, 5};
+    CHECK(GdipCreateRegionRectI(&first, &region));
+    CHECK(GdipCombineRegionRectI(region, &second, CombineModeUnion));
+    actual = 1;
+    CHECK(GdipGetRegionScans(region, scans, &actual, matrix));
+    EXPECT(actual == 2 && scans[0].X == 0 && scans[0].Y == 0 && scans[0].Width == 5 && scans[0].Height == 5);
+    EXPECT(scans[1].X == 5 && scans[1].Y == 5 && scans[1].Width == 5 && scans[1].Height == 5);
+    CHECK(GdipCombineRegionRectI(region, &bridge, CombineModeUnion));
+    CHECK(GdipGetRegionScans(region, scans, &actual, matrix));
+    EXPECT(actual == 2 && scans[0].Width == 10 && scans[0].Height == 5);
+    GpRect bottom = {0, 5, 5, 5};
+    CHECK(GdipCombineRegionRectI(region, &bottom, CombineModeUnion));
+    CHECK(GdipGetRegionScans(region, scans, &actual, matrix));
+    EXPECT(actual == 1 && scans[0].X == 0 && scans[0].Y == 0 && scans[0].Width == 10 && scans[0].Height == 10);
+    CHECK(GdipCombineRegionRectI(region, &first, CombineModeReplace));
+    CHECK(GdipScaleMatrix(matrix, 2, 3, MatrixOrderAppend));
+    CHECK(GdipTranslateMatrix(matrix, 10, -4, MatrixOrderAppend));
+    CHECK(GdipGetRegionScans(region, scans, &actual, matrix));
+    EXPECT(actual == 1 && scans[0].X == 10 && scans[0].Y == -4 && scans[0].Width == 10 && scans[0].Height == 15);
+    CHECK(GdipSetWorldTransform(g, matrix));
+    CHECK(GdipGetRegionBounds(region, g, &bounds));
+    EXPECT(bounds.X == 0 && bounds.Y == 0 && bounds.Width == 5 && bounds.Height == 5);
+    CHECK(GdipSetMatrixElements(matrix, -1, 0, 0, -1, 10, 10));
+    CHECK(GdipGetRegionScans(region, scans, &actual, matrix));
+    EXPECT(actual == 1 && scans[0].X == 5 && scans[0].Y == 5 && scans[0].Width == 5 && scans[0].Height == 5);
+    GpRect unit = {0, 0, 1, 1};
+    CHECK(GdipCombineRegionRectI(region, &unit, CombineModeReplace));
+    static const REAL rounding[][8] = {
+        {1.1f, 2.1f, 3.85f, 4.85f, 2, 3, 3, 4},
+        {1, 1, 1.5f, 1.5f, 1, 1, 2, 2},
+        {1.01f, 1.01f, 1.5f, 1.5f, 1, 1, 2, 2},
+        {1.5f, 1.5f, 1.5f, 1.5f, 2, 2, 1, 1}};
+    for (unsigned i = 0; i < sizeof rounding / sizeof *rounding; ++i) {
+        const REAL* r = rounding[i];
+        CHECK(GdipSetMatrixElements(matrix, r[2], 0, 0, r[3], r[0], r[1]));
+        CHECK(GdipGetRegionScans(region, scans, &actual, matrix));
+        EXPECT(actual == 1 && scans[0].X == r[4] && scans[0].Y == r[5] && scans[0].Width == r[6] && scans[0].Height == r[7]);
+    }
+    // Rotated clip is fixed in device coordinates, independent of later transforms and smoothing.
+    CHECK(GdipResetWorldTransform(g));
+    CHECK(GdipGraphicsClear(g, 0));
+    GpRect rotated = {-4, -4, 8, 8};
+    CHECK(GdipCombineRegionRectI(region, &rotated, CombineModeReplace));
+    CHECK(GdipSetMatrixElements(matrix, 1, 0, 0, 1, 0, 0));
+    CHECK(GdipRotateMatrix(matrix, 45, MatrixOrderAppend));
+    CHECK(GdipTranslateMatrix(matrix, 8, 8, MatrixOrderAppend));
+    CHECK(GdipSetWorldTransform(g, matrix));
+    CHECK(GdipSetClipRegion(g, region, CombineModeReplace));
+    CHECK(GdipResetWorldTransform(g));
+    CHECK(GdipSetSmoothingMode(g, SmoothingModeAntiAlias));
+    CHECK(GdipGraphicsClear(g, 0x80402010));
+    EXPECT(pixels[8 * 16 + 8] == 0x80402010 && pixels[5 * 16 + 8] == 0x80402010);
+    EXPECT(pixels[0] == 0 && pixels[1 * 16 + 8] == 0 && pixels[4 * 16 + 4] == 0);
+    CHECK(GdipGetRegionScansCount(region, &count, matrix));
+    EXPECT(count > 1 && count < 16);
+    CHECK(GdipGetRegionScans(region, scans, &actual, matrix));
+    EXPECT(actual == (INT)count);
+    CHECK(GdipDeleteRegion(region));
+    CHECK(GdipDeleteRegion(other));
+    CHECK(GdipSetClipRegion(g, infinite, CombineModeReplace));
+    CHECK(GdipGraphicsClear(g, 0xffffffff));
+    GpPath* path;
+    GpBrush* brush;
+    CHECK(GdipCreatePath(FillModeWinding, &path));
+    CHECK(GdipAddPathRectangle(path, 0, 0, 4, 4));
+    CHECK(GdipCreateSolidFill(0x80ff0000, (GpSolidFill**)&brush));
+    CHECK(GdipSetCompositingMode(g, CompositingModeSourceCopy));
+    CHECK(GdipSetTextRenderingHint(g, TextRenderingHintAntiAlias));
+    CHECK(GdipSetMatrixElements(matrix, 1, 0, 0, 1, 4, 3));
+    CHECK(GdipSetWorldTransform(g, matrix));
+    GraphicsContainer outer, inner;
+    CHECK(GdipBeginContainer2(g, &outer));
+    CHECK(GdipFillPath(g, brush, path));
+    EXPECT(pixels[3 * 16 + 4] == 0xffff7f7f && pixels[2 * 16 + 4] == 0xffffffff);
+    CHECK(GdipSetMatrixElements(matrix, 1, 0, 0, 1, 2, 1));
+    CHECK(GdipSetWorldTransform(g, matrix));
+    CHECK(GdipBeginContainer2(g, &inner));
+    CHECK(GdipEndContainer(g, outer));
+    CHECK(GdipEndContainer(g, inner));
+    CHECK(GdipEndContainer(g, outer));
+    CHECK(GdipGraphicsClear(g, 0xffffffff));
+    CHECK(GdipFillPath(g, brush, path));
+    EXPECT(pixels[4 * 16 + 5] == 0x80ff0000 && pixels[2 * 16 + 4] == 0xffffffff);
+    color = pixels[3 * 16 + 4];
+    EXPECT((color >> 24) > 128 && (color >> 24) < 255);
+    CHECK(GdipResetWorldTransform(g));
+    CHECK(GdipCreateRegionRectI(&ra, &region));
+    CHECK(GdipSetClipRegion(g, region, CombineModeReplace));
+    CHECK(GdipGraphicsClear(g, 0));
+    CHECK(GdipBeginContainer2(g, &outer));
+    CHECK(GdipSetClipRegion(g, infinite, CombineModeReplace));
+    CHECK(GdipGraphicsClear(g, 0xff00ff00));
+    EXPECT(pixels[3 * 16 + 3] == 0xff00ff00 && pixels[0] == 0xffffffff);
+    CHECK(GdipCreateRegionRectI(&rb, &other));
+    CHECK(GdipSetClipRegion(g, other, CombineModeReplace));
+    CHECK(GdipBeginContainer2(g, &inner));
+    CHECK(GdipSetClipRegion(g, infinite, CombineModeUnion));
+    CHECK(GdipGraphicsClear(g, 0xff0000ff));
+    EXPECT(pixels[6 * 16 + 6] == 0xff0000ff && pixels[3 * 16 + 3] == 0xff00ff00);
+    CHECK(GdipEndContainer(g, outer));
+    CHECK(GdipGraphicsClear(g, 0xffaa5500));
+    EXPECT(pixels[3 * 16 + 3] == 0xffaa5500 && pixels[9 * 16 + 9] == 0xffffffff);
+    CHECK(GdipDeleteRegion(region));
+    CHECK(GdipDeleteRegion(other));
+    CHECK(GdipDeleteRegion(infinite));
+    CHECK(GdipDeleteBrush(brush));
+    CHECK(GdipDeletePath(path));
+    CHECK(GdipDeleteMatrix(matrix));
+    CHECK(GdipBeginContainer2(g, &outer));
+    CHECK(GdipBeginContainer2(g, &inner));
+    CHECK(GdipDeleteGraphics(g));
+    CHECK(GdipDisposeImage((GpImage*)bitmap));
+    return 0;
+}
 __declspec(dllexport) int WINAPI checks(void) {
     GdiplusStartupInput input = {1, NULL, FALSE, FALSE};
     GdiplusStartupOutput output;
@@ -1201,6 +1561,8 @@ __declspec(dllexport) int WINAPI checks(void) {
     CHECK(GdipDeleteMatrix(c));
     int image_error = image_checks();
     if (image_error) return image_error;
+    int region_error = region_checks();
+    if (region_error) return region_error;
     GdiplusShutdown(token);
     return 0;
 }

@@ -686,12 +686,14 @@ FN(GdipGetImageGraphicsContext) {
     g->kind = GP_GRAPHICS;
     g->image = P(0);
     g->world = gp_identity();
+    g->base = gp_identity();
     *(gp_graphics**)P(1) = g;
     return GP_OK;
 }
 FN(GdipDeleteGraphics) {
     if (!gp_is(P(0), GP_GRAPHICS)) return GP_INVALID;
     gp_graphics* g = P(0);
+    gp_graphics_state_free(g);
     gp_raster_free(&g->raster);
     gp_stroke_free(&g->stroke);
     free(g->flat.v);
@@ -724,20 +726,21 @@ FN(GdipSetCompositingMode) {
     return GP_OK;
 }
 static int render_path(gp_graphics* g, const gp_brush* b) {
-    gp_paint paint = {.graphics = g, .brush = b, .inverse = g->world};
+    gp_paint paint = {.graphics = g, .brush = b, .inverse = gp_graphics_matrix(g)};
     if (b->kind == GP_LINE || b->kind == GP_PATH_GRADIENT || b->kind == GP_TEXTURE) {
         int status = gp_inverse(&paint.inverse);
         if (status) return status;
     }
     return gp_rasterize(&g->raster, &g->flat, g->smoothing == 2 || g->smoothing >= 4, 0, 0, g->image->width,
-                        g->image->height, b->span, &paint);
+                        g->image->height, gp_clip_span, &paint);
 }
 FN(GdipDrawPath) {
     gp_graphics* g = P(0);
     gp_pen* pen = P(1);
     gp_path* p = P(2);
     if (!gp_is(g, GP_GRAPHICS) || !gp_is(pen, GP_PEN) || !gp_is(p, GP_PATH)) return GP_INVALID;
-    int status = gp_widen(p, pen, &g->world, &g->flat, &g->stroke);
+    gp_matrix matrix = gp_graphics_matrix(g);
+    int status = gp_widen(p, pen, &matrix, &g->flat, &g->stroke);
     return status ? status : render_path(g, &pen->brush);
 }
 FN(GdipFillPath) {
@@ -745,7 +748,8 @@ FN(GdipFillPath) {
     gp_brush* b = P(1);
     gp_path* p = P(2);
     if (!gp_is(g, GP_GRAPHICS) || !gp_brush_valid(b) || !gp_is(p, GP_PATH)) return GP_INVALID;
-    int status = gp_flatten(p, &g->world, &g->flat);
+    gp_matrix matrix = gp_graphics_matrix(g);
+    int status = gp_flatten(p, &matrix, &g->flat);
     if (status) return status;
     return render_path(g, b);
 }
@@ -760,7 +764,7 @@ FN(GdipGraphicsClear) {
     gp_brush brush = {.kind = GP_SOLID, .color = A(1), .span = gp_solid_span};
     gp_paint paint = {.graphics = g, .brush = &brush};
     for (int y = 0; y < g->image->height; ++y)
-        gp_solid_span(&paint, y, 0, g->image->width, g->raster.coverage);
+        gp_clip_span(&paint, y, 0, g->image->width, g->raster.coverage);
     g->compositing = old;
     return GP_OK;
 }
@@ -837,7 +841,8 @@ static int draw_image(gp_graphics* g, gp_bitmap* image, const gp_point* points, 
                       (points[2].x - points[0].x) / src.h, (points[2].y - points[0].y) / src.h, 0, 0}};
     map.m[4] = points[0].x - src.x * map.m[0] - src.y * map.m[2];
     map.m[5] = points[0].y - src.x * map.m[1] - src.y * map.m[3];
-    gp_multiply(&map, &g->world, 1);
+    gp_matrix matrix = gp_graphics_matrix(g);
+    gp_multiply(&map, &matrix, 1);
     int status = gp_inverse(&map);
     if (status) return status;
     gp_vertex vertices[] = {{points[0], 0},
@@ -845,7 +850,7 @@ static int draw_image(gp_graphics* g, gp_bitmap* image, const gp_point* points, 
                             {{points[1].x + points[2].x - points[0].x, points[1].y + points[2].y - points[0].y}, 1},
                             {points[2], 0x81}};
     gp_path path = {.kind = GP_PATH, .v = vertices, .n = 4, .fill = 1};
-    status = gp_flatten(&path, &g->world, &g->flat);
+    status = gp_flatten(&path, &matrix, &g->flat);
     if (status) return status;
     gp_bitmap* copy = NULL;
     if (image == g->image || image->pixels == g->image->pixels) {
@@ -857,7 +862,7 @@ static int draw_image(gp_graphics* g, gp_bitmap* image, const gp_point* points, 
     gp_brush brush = {.kind = GP_TEXTURE, .span = brush_span, .data = &texture};
     gp_paint paint = {.graphics = g, .brush = &brush, .inverse = map};
     status = gp_rasterize(&g->raster, &g->flat, g->smoothing == 2 || g->smoothing >= 4, 0, 0, g->image->width,
-                          g->image->height, brush_span, &paint);
+                          g->image->height, gp_clip_span, &paint);
     gp_bitmap_free(copy);
     return status;
 }

@@ -34,7 +34,8 @@ enum {
     GP_HATCH,
     GP_LINE,
     GP_PATH_GRADIENT,
-    GP_TEXTURE
+    GP_TEXTURE,
+    GP_REGION
 };
 enum { GP_RGB = 0x22009, GP_ARGB = 0x26200a, GP_PARGB = 0xe200b };
 typedef struct {
@@ -117,9 +118,18 @@ typedef struct {
 } gp_raster;
 typedef struct {
     uint32_t kind;
+    gp_rect* rects;
+    size_t n, cap;
+    int infinite;
+} gp_region;
+typedef struct gp_container gp_container;
+typedef struct {
+    uint32_t kind;
     gp_bitmap* image;
-    gp_matrix world;
-    int smoothing, compositing;
+    gp_matrix world, base;
+    int smoothing, compositing, text_hint;
+    gp_region *clip, *outer_clip;
+    gp_container* containers;
     gp_path flat;
     gp_raster raster;
     gp_stroke stroke;
@@ -159,6 +169,9 @@ gp_bitmap* gp_bitmap_copy(const gp_bitmap* image);
 void gp_bitmap_free(gp_bitmap* image);
 uint32_t gp_bitmap_pixel(const gp_bitmap* image, int x, int y);
 uint32_t gp_sample(const gp_texture* texture, double x, double y, int nearest);
+gp_matrix gp_graphics_matrix(const gp_graphics* graphics);
+void gp_graphics_state_free(gp_graphics* graphics);
+void gp_clip_span(void* user, int y, int x, int len, const unsigned char* coverage);
 typedef struct {
     gp_graphics* graphics;
     const gp_brush* brush;
