@@ -171,7 +171,7 @@ public:
     HRESULT __stdcall Revert() override { return E_NOTIMPL; }
     HRESULT __stdcall LockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) override { return E_NOTIMPL; }
     HRESULT __stdcall UnlockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) override { return E_NOTIMPL; }
-    HRESULT __stdcall Stat(STATSTG* stat, DWORD) override { stat->cbSize.QuadPart = 4; return S_OK; }
+    HRESULT __stdcall Stat(STATSTG* stat, DWORD) override { memset(stat, 0, sizeof *stat); stat->cbSize.QuadPart = 4; return S_OK; }
     HRESULT __stdcall Clone(IStream**) override { return E_NOTIMPL; }
 };
 static tjs_error TJS_INTF_METHOD read_com(tTJSVariant* result, tjs_int, tTJSVariant**, iTJSDispatch2*) {

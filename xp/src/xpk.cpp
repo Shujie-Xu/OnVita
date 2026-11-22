@@ -378,6 +378,53 @@ template<class R, class... A> struct callback_bridge<R(*)(A...)> {
     }
 };
 
+#pragma pack(push, 4)
+struct guest_statstg {
+    LPOLESTR pwcsName;
+    DWORD type;
+    ULARGE_INTEGER cbSize;
+    FILETIME mtime, ctime, atime;
+    DWORD grfMode, grfLocksSupported;
+    uint8_t clsid[16];
+    DWORD grfStateBits, reserved;
+};
+#pragma pack(pop)
+static_assert(sizeof(guest_statstg) == 72 && alignof(guest_statstg) == 4);
+static_assert(offsetof(guest_statstg, pwcsName) == 0 && offsetof(guest_statstg, type) == 4);
+static_assert(offsetof(guest_statstg, cbSize) == 8 && offsetof(guest_statstg, mtime) == 16);
+static_assert(offsetof(guest_statstg, ctime) == 24 && offsetof(guest_statstg, atime) == 32);
+static_assert(offsetof(guest_statstg, grfMode) == 40 && offsetof(guest_statstg, grfLocksSupported) == 44);
+static_assert(offsetof(guest_statstg, clsid) == 48 && offsetof(guest_statstg, grfStateBits) == 64);
+static_assert(offsetof(guest_statstg, reserved) == 68);
+template<class To, class From> void copy_stat(To& to, const From& from) {
+    to.pwcsName = from.pwcsName;
+    to.type = from.type;
+    to.cbSize = from.cbSize;
+    to.mtime = from.mtime;
+    to.ctime = from.ctime;
+    to.atime = from.atime;
+    to.grfMode = from.grfMode;
+    to.grfLocksSupported = from.grfLocksSupported;
+    to.grfStateBits = from.grfStateBits;
+    to.reserved = from.reserved;
+}
+HRESULT proxy_stat(proxy_state* state, size_t slot, STATSTG* output, DWORD flags) {
+    guest_statstg value{};
+    auto result = proxy_call<HRESULT, guest_statstg*, DWORD>(state, slot, false, output ? &value : nullptr, flags);
+    if (SUCCEEDED(result) && output) copy_stat(*output, value);
+    return result;
+}
+HRESULT native_stat(IStream* stream, STATSTG* output, DWORD flags) {
+    STATSTG value{};
+    auto result = stream->Stat(output ? &value : nullptr, flags);
+    if (SUCCEEDED(result) && output) {
+        guest_statstg converted{};
+        copy_stat(converted, value);
+        std::memcpy(output, &converted, sizeof converted);
+    }
+    return result;
+}
+
 #define XPK_INTERFACE_PROXIES
 #include "xpk_interfaces.inc"
 #undef XPK_INTERFACE_PROXIES

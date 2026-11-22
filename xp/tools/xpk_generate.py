@@ -227,6 +227,8 @@ def generate_interfaces(rows):
                 template_args = method["result"] + (", " + types if types else "")
                 suffix = ", " + arguments if arguments else ""
                 call = f'proxy_call<{template_args}>(this, {slot}, {str(method["convention"] == "thiscall").lower()}{suffix})'
+                if name == "IStream" and method["name"] == "Stat":
+                    call = f'proxy_stat(this, {slot}{suffix})'
                 if method["name"] in ("Release", "Destruct", "AddRef"):
                     if method["result"] == "void":
                         lines.append(call + ";")
@@ -257,6 +259,8 @@ def generate_interfaces(rows):
                 lines.append(f'throw std::runtime_error("xpk: engine API divergence: {row["name"]}::{method["name"]}");')
             elif method["destructor"]:
                 lines.append("if (flags & 1) delete self; else self->~" + name + "(); return self;")
+            elif name == "IStream" and method["name"] == "Stat":
+                lines.append(f'return native_stat(self, {arguments});')
             else:
                 lines.append(f'return self->{method["name"]}({arguments});')
             lines.append("}")

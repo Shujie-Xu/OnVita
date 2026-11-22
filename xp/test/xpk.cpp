@@ -93,6 +93,12 @@ tTJSVariant& closure_argument(tTJSVariant* value, tTJSVariantClosure closure) {
     return *value;
 }
 double real_result(tTJSVariant*) { return 1.25; }
+uint64_t guest_stat(uint32_t* args, void*) {
+    if (!args[1]) return static_cast<uint32_t>(E_INVALIDARG);
+    auto words = reinterpret_cast<uint32_t*>(args[1]);
+    for (uint32_t i = 0; i < 18; ++i) words[i] = 0x1000 + i;
+    return static_cast<uint32_t>(args[2] ? E_FAIL : S_OK);
+}
 class NativeCom : public IStream {
 public:
     HRESULT QueryInterface(REFIID, void**) override { return E_NOINTERFACE; }
@@ -111,7 +117,13 @@ public:
     HRESULT Revert() override { return E_NOTIMPL; }
     HRESULT LockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) override { return E_NOTIMPL; }
     HRESULT UnlockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) override { return E_NOTIMPL; }
-    HRESULT Stat(STATSTG*, DWORD) override { return E_NOTIMPL; }
+    HRESULT Stat(STATSTG* output, DWORD flags) override {
+        if (!output) return E_INVALIDARG;
+        std::memset(output, 0xab, sizeof *output);
+        output->cbSize.QuadPart = UINT64_C(0x123456789abcdef0);
+        output->grfStateBits = 0x87654321;
+        return flags ? E_FAIL : S_OK;
+    }
     HRESULT Clone(IStream**) override { return E_NOTIMPL; }
 };
 class NativeDispatch : public tTJSDispatch {
@@ -362,6 +374,32 @@ int main() {
         require(xp_call(read_target, &result, 4, address(&native_com), address(&byte), 1, address(&read_count)) && result == S_OK && byte == 'x' && read_count == 1, "native COM stdcall");
         require(xp_call(read_target, &result, 4, address(&native_com), 0, 0, address(&read_count)) && read_count == 0, "native COM empty Read and cached target");
         std::puts("PASS guest calls native IStream stdcall, empty Read and cached dispatch");
+
+        guest_object com(14);
+        com.slot(12) = xp_host("Stat", guest_stat, nullptr, 3, XP_STDCALL);
+        auto com_proxy = static_cast<IStream*>(xpk_to_host("IStream *", address(&com)));
+        struct { uint32_t before[2]; STATSTG value; uint32_t after[2]; } guarded;
+        std::memset(&guarded, 0xcd, sizeof guarded);
+        require(com_proxy->Stat(&guarded.value, 0) == S_OK, "guest Stat success");
+        require(guarded.before[0] == 0xcdcdcdcd && guarded.after[0] == 0xcdcdcdcd && guarded.after[1] == 0xcdcdcdcd, "guest Stat bounds");
+        require(address(guarded.value.pwcsName) == 0x1000 && guarded.value.type == 0x1001 &&
+                guarded.value.cbSize.QuadPart == UINT64_C(0x100300001002) &&
+                guarded.value.grfStateBits == 0x1010 && guarded.value.reserved == 0x1011, "guest Stat fields and shifted tail");
+        uint32_t native_fields[14]; std::memcpy(native_fields, &guarded.value, sizeof native_fields);
+        for (uint32_t i = 0; i < 12; ++i) require(native_fields[i] == 0x1000 + i, "guest Stat common fields");
+        auto saved_stat = guarded.value;
+        require(com_proxy->Stat(&guarded.value, 1) == E_FAIL && !std::memcmp(&saved_stat, &guarded.value, sizeof saved_stat), "failed guest Stat output unchanged");
+        require(com_proxy->Stat(nullptr, 0) == E_INVALIDARG, "null guest Stat output");
+        uint32_t windows_stat[19]; std::fill(std::begin(windows_stat), std::end(windows_stat), 0xcdcdcdcd);
+        auto stat_target = (*reinterpret_cast<uint32_t**>(&native_com))[12];
+        require(xp_call(stat_target, &result, 3, address(&native_com), address(windows_stat), 0) && result == S_OK, "native Stat success");
+        require(windows_stat[2] == 0x9abcdef0 && windows_stat[3] == 0x12345678 && windows_stat[16] == 0x87654321 && windows_stat[18] == 0xcdcdcdcd, "native Stat Windows fields and bounds");
+        for (size_t i = 12; i < 16; ++i) require(!windows_stat[i], "native Stat absent CLSID is zero");
+        std::fill(std::begin(windows_stat), std::end(windows_stat), 0xcdcdcdcd);
+        require(xp_call(stat_target, &result, 3, address(&native_com), address(windows_stat), 1) && static_cast<HRESULT>(result) == E_FAIL, "native Stat failure");
+        for (auto word : windows_stat) require(word == 0xcdcdcdcd, "failed native Stat output unchanged");
+        require(xp_call(stat_target, &result, 3, address(&native_com), 0, 0) && static_cast<HRESULT>(result) == E_INVALIDARG, "null native Stat output");
+        std::puts("PASS IStream Stat Windows/native layouts, all fields, canaries, null and failed outputs in both directions");
 
         dispatch.refs = 100;
         expected_dispatch = static_cast<iTJSDispatch2*>(xpk_to_host("iTJSDispatch2 *", address(&dispatch)));

@@ -153,6 +153,9 @@ class GenerateTests(unittest.TestCase):
         com = next(row for row in rows if row["name"] == "IStream")
         self.assertEqual(len(com["slots"]), 14)
         self.assertEqual({m["convention"] for m in com["slots"]}, {"stdcall"})
+        generated = generator.generate_interfaces(rows)
+        self.assertIn("proxy_stat(this, 12, pstatstg, grfStatFlag)", generated)
+        self.assertIn("native_stat(self, pstatstg, grfStatFlag)", generated)
         self.assertIn("tTVPContinuousEventCallbackIntf", {r["name"] for r in rows})
         self.assertTrue({"iTVPDivisibleTransHandler", "iTVPGiveUpdateTransHandler"}
                         <= {r["name"] for r in rows})
