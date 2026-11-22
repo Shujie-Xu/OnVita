@@ -1098,12 +1098,34 @@ FN(GetSystemMenu) {
     return result;
 }
 
+static void validate_rect(window* w, const rect* area) {
+    if (!w->dirty) return;
+    rect* pending = &w->invalid;
+    if (!area) {
+        w->dirty = w->erase = 0;
+        return;
+    }
+    if (area->right <= area->left || area->bottom <= area->top ||
+        area->right <= pending->left || area->left >= pending->right ||
+        area->bottom <= pending->top || area->top >= pending->bottom) return;
+    // Keep the bounding rectangle of the remaining paint work.
+    if (area->left <= pending->left && area->right >= pending->right) {
+        if (area->top <= pending->top) pending->top = area->bottom;
+        else if (area->bottom >= pending->bottom) pending->bottom = area->top;
+    } else if (area->top <= pending->top && area->bottom >= pending->bottom) {
+        if (area->left <= pending->left) pending->left = area->right;
+        else if (area->right >= pending->right) pending->right = area->left;
+    }
+    if (pending->right <= pending->left || pending->bottom <= pending->top)
+        w->dirty = w->erase = 0;
+}
+
 static uint32_t invalidate(uint32_t id, const rect* invalid, int erase, int validate) {
     pthread_mutex_lock(&lock);
     window* w = id ? window_arg(id) : windows;
     int ok = !id || w;
     for (; w; w = id ? NULL : w->next) {
-        if (validate) { w->dirty = w->erase = 0; continue; }
+        if (validate) { validate_rect(w, invalid); continue; }
         rect r = client_rect(w);
         if (invalid) {
             if (invalid->left > r.left) r.left = invalid->left;
