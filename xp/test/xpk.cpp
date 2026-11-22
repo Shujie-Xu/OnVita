@@ -12,9 +12,11 @@
 #include "transhandler.h"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
+#include <thread>
 #include <vector>
 #include "tjsObject.h"
 
@@ -135,6 +137,113 @@ public:
     }
     HRESULT Clone(IStream**) override { return E_NOTIMPL; }
 };
+class ThreadedCom : public NativeCom {
+public:
+    NativeCom exposed;
+    HRESULT Read(void* data, ULONG count, ULONG* read) override {
+        xpk_to_guest("IStream *", &exposed);
+        return NativeCom::Read(data, count, read);
+    }
+};
+void threaded_bridge(bool callbacks_only = false) {
+    constexpr int iterations = 12000;
+    auto baseline = xpk_proxy_count();
+    guest_object stream(14), transient(14), media(9);
+    auto release = blob({0x31,0xc0,0xc2,4,0});
+    stream.slot(3) = blob({0x8b,0x44,0x24,8,0xc6,0,0x61,0x8b,0x44,0x24,16,
+                           0xc7,0,1,0,0,0,0x31,0xc0,0xc2,16,0});
+    stream.slot(5) = blob({0x8b,0x44,0x24,20,0x8b,0x54,0x24,8,0x89,0x10,
+                           0x8b,0x54,0x24,12,0x89,0x50,4,0x31,0xc0,0xc2,20,0});
+    stream.slot(2) = transient.slot(2) = release;
+    std::atomic<uint32_t> media_refs{1};
+    media.slot(0) = xp_host("threaded.AddRef", +[](uint32_t*, void* value) -> uint64_t {
+        return ++*static_cast<std::atomic<uint32_t>*>(value);
+    }, &media_refs, 1, XP_CDECL);
+    media.slot(1) = xp_host("threaded.Release", +[](uint32_t*, void* value) -> uint64_t {
+        return --*static_cast<std::atomic<uint32_t>*>(value);
+    }, &media_refs, 1, XP_CDECL);
+    auto proxy = static_cast<IStream*>(xpk_to_host("IStream *", address(&stream)));
+    auto owner = static_cast<iTVPStorageMedia*>(xpk_to_host("iTVPStorageMedia *", address(&media)));
+    owner->AddRef();
+    ThreadedCom native[2];
+    tTJSNativeClassMethodCallback callbacks[2];
+    for (int i = 0; i < 2; ++i) {
+        xpk_to_guest("IStream *", &native[i]);
+        callbacks[i] = reinterpret_cast<tTJSNativeClassMethodCallback>(xpk_to_host(
+            "tTJSNativeClassMethodCallback", blob({0x8b,0x44,0x24,8,0x83,0xc0,static_cast<uint8_t>(17 + i),0xc3})));
+    }
+    std::array<uint32_t, 128> callback_code;
+    for (auto& code : callback_code) code = blob({0x31,0xc0,0xc3});
+    auto type = +[](tTJSVariant* value) { return value->Type(); };
+    const char* signature = "tTJSVariantType tTJSVariant::Type()";
+    xpk_add_export(signature, reinterpret_cast<void*>(type));
+    std::atomic<int> ready{0};
+    std::atomic<bool> start{false};
+    std::exception_ptr errors[3];
+    auto run = [&](int index) {
+        try {
+            xp_init();
+            ++ready;
+            while (!start.load()) std::this_thread::yield();
+            tTJSVariant value(123);
+            tTJSVariant* arguments[] = {&value};
+            for (int i = 0; i < (callbacks_only ? 2000000 : iterations); ++i) {
+                require(callbacks[index](&value, 1, arguments, nullptr) == 18 + index, "concurrent callback selected another context");
+                if (callbacks_only) continue;
+                char data = 0;
+                ULONG read = 0;
+                uint32_t result;
+                auto table = *reinterpret_cast<uint32_t**>(&native[index]);
+                require(xp_call(table[3], &result, 4, address(&native[index]), address(&data), 1, address(&read)) &&
+                        result == S_OK && data == 'x' && read == 1, "concurrent native IStream Read");
+                require(proxy->Read(&data, 1, &read) == S_OK && data == 'a' && read == 1, "concurrent guest IStream Read");
+                LARGE_INTEGER offset; offset.QuadPart = UINT64_C(0x1234567887654321) + index;
+                ULARGE_INTEGER position;
+                require(proxy->Seek(offset, 0, &position) == S_OK && position.QuadPart == static_cast<uint64_t>(offset.QuadPart),
+                        "concurrent guest IStream Seek");
+                owner->AddRef(); owner->Release();
+                require(xpk_to_host("IStream *", address(&stream)) == proxy &&
+                        xpk_to_guest("IStream *", proxy) == address(&stream), "concurrent proxy identity");
+                if (!(i % 32)) require(xp_call(export_address(signature), &result, 1, address(&value)) &&
+                                      result == tvtInteger, "concurrent export query");
+            }
+        } catch (...) { errors[index] = std::current_exception(); }
+    };
+    std::thread first(run, 0), second(run, 1), writer;
+    if (!callbacks_only) writer = std::thread([&] {
+        try {
+            xp_init(); ++ready;
+            while (!start.load()) std::this_thread::yield();
+            for (int i = 0; i < 1000; ++i) {
+                NativeCom object;
+                xpk_to_guest("IStream *", &object);
+                uint32_t result;
+                require(xp_call((*reinterpret_cast<uint32_t**>(&object))[2], &result, 1, address(&object)) && !result,
+                        "concurrent native retirement");
+                auto temporary = static_cast<IStream*>(xpk_to_host("IStream *", address(&transient)));
+                require(temporary == xpk_to_host("IStream *", address(&transient)), "borrowed cache hit");
+                temporary->Release();
+                xpk_to_host("tTJSNativeClassMethodCallback", callback_code[i % callback_code.size()]);
+                if (!(i % 8)) xpk_add_export(signature, reinterpret_cast<void*>(type));
+            }
+        } catch (...) { errors[2] = std::current_exception(); }
+    });
+    while (ready.load() != (callbacks_only ? 2 : 3)) std::this_thread::yield();
+    start = true;
+    first.join(); second.join(); if (writer.joinable()) writer.join();
+    for (auto error : errors) if (error) std::rethrow_exception(error);
+    owner->Release();
+    require(media_refs == 1, "concurrent explicit AddRef/Release balance");
+    proxy->Release();
+    for (auto& object : native) for (IStream* item : {static_cast<IStream*>(&object), static_cast<IStream*>(&object.exposed)}) {
+        if (callbacks_only && item == &object.exposed) continue;
+        uint32_t result;
+        require(xp_call((*reinterpret_cast<uint32_t**>(item))[2], &result, 1, address(item)) && !result, "native stress cleanup");
+    }
+    require(xpk_proxy_count() == baseline, "concurrent proxy retirement leaves no registrations");
+    std::puts(callbacks_only ? "PASS concurrent distinct callbacks of the same type" :
+        "PASS concurrent foreign/proxy Read/Seek, same-type callbacks, AddRef/Release, registry mutation and retirement");
+}
 class NativeDispatch : public tTJSDispatch {
 public:
     bool failed = false;
@@ -298,9 +407,11 @@ int reject(uint32_t, uint32_t*, uint64_t*) { xp_fail("test abort"); return -1; }
 ttstr TVPGetMessageByLocale(const std::string&) { return u"test error"; }
 namespace TJS { void TVPConsoleLog(const tjs_char*) {} }
 
-int main() {
+int main(int argc, char** argv) {
     try {
         xp_init(); xpk_init();
+        if (argc == 2 && !std::strcmp(argv[1], "--callbacks-only")) { threaded_bridge(true); return 0; }
+        threaded_bridge();
         nested_exceptions();
         guest_object dispatch(29);
         dispatch.slot(0) = xp_host("AddRef", ref_call, &dispatch, 0, XP_CDECL);
