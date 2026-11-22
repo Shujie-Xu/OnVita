@@ -13,3 +13,5 @@ Local changes are in `onvita.patch` (five files, all marked `OnVita` in the sour
 - `include/dynarec_arm.h`: `CancelBlock` prototype matches its definition.
 - `custommem.c`: translated code is allocated from the Vita VM block; the mutexes are initialised before
   the first allocation; no `dlsym` on Vita.
+- `dynarec/dynarec.c`, `dynarec/dynablock.c`: an address outside declared guest code is a call into the
+  host (`xp_left_guest_code`), never translated or interpreted.

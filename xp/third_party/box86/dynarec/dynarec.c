@@ -183,6 +183,8 @@ int DynaRun(x86emu_t* emu)
                 dynarec_log(LOG_DEBUG, "%04d|Running Interpreter @%p, emu=%p\n", GetTID(), (void*)R_EIP, emu);
                 if(box86_dynarec_test)
                     emu->test.clean = 0;
+                extern int xp_left_guest_code(void);  // OnVita: a call into host code
+                if(!xp_left_guest_code())
                 Run(emu, 1);
             } else {
                 dynarec_log(LOG_DEBUG, "%04d|Running DynaRec Block @%p (%p) of %d x86 insts (hash=0x%x) emu=%p\n", GetTID(), (void*)R_EIP, block->block, block->isize, block->hash, emu);

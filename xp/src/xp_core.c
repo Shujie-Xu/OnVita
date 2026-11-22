@@ -11,6 +11,10 @@
 #include "x86emu.h"
 #include "x86run.h"
 #include "emu/x86emu_private.h"
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-variable"  // upstream header, kept unmodified
+#include "emu/x87emu_private.h"
+#pragma GCC diagnostic pop
 
 extern FILE* ftrace;
 uint8_t xp_teb[0x1000];
@@ -23,6 +27,7 @@ static trap traps[MAX_TRAPS];
 static int trap_count;
 static x86emu_t* emu;
 static int failed, depth;
+static xp_foreign_fn foreign;
 
 void xp_failf(const char* format, ...) {
     va_list va;
@@ -35,12 +40,33 @@ void xp_failf(const char* format, ...) {
 void xp_fail(const char* reason) { xp_failf("%s", reason); }
 const char* xp_last_failure(void) { return failure; }
 
+// Guest code is what xp_code was told about. Any other address the guest jumps to is the host's.
+enum { MAX_CODE_RANGES = 64 };
+static struct { uintptr_t start, end; } code_ranges[MAX_CODE_RANGES];
+static int code_range_count;
+
 void xp_code(void* start, size_t size) {
+    if (code_range_count >= MAX_CODE_RANGES) abort();
+    code_ranges[code_range_count].start = (uintptr_t)start;
+    code_ranges[code_range_count++].end = (uintptr_t)start + size;
 #ifdef DYNAREC
     setProtection((uintptr_t)start, size, 7);  // readable, writable, executable: may be translated
-#else
-    (void)start; (void)size;
 #endif
+}
+
+int xp_is_guest_code(uintptr_t address) {
+    for (int i = 0; i < code_range_count; ++i)
+        if (address >= code_ranges[i].start && address < code_ranges[i].end) return 1;
+    return 0;
+}
+
+// Returns from a host function the way the guest function it stands for would have.
+static void leave_host(uint32_t* stack, uint64_t result, int popped_args) {
+    if (failed) { R_EIP = (uintptr_t)trap_code; return; }
+    R_EAX = (uint32_t)result;
+    R_EDX = (uint32_t)(result >> 32);
+    R_EIP = stack[0];
+    R_ESP = (uintptr_t)(stack + 1 + popped_args);
 }
 
 // A trap is box86's bridge sequence: CC 'S' 'C', then the wrapper and its argument. Trap 0 has both
@@ -49,13 +75,22 @@ static void run_trap(x86emu_t* e, uintptr_t index) {
     (void)e;  // box86 passes its emulator; there is only the one
     const trap* t = &traps[index];
     uint32_t* stack = (uint32_t*)R_ESP;
-    uint32_t return_address = stack[0];
-    uint64_t result = t->fn(stack + 1, t->user);
-    if (failed) { R_EIP = (uintptr_t)trap_code; return; }
-    R_EAX = (uint32_t)result;
-    R_EDX = (uint32_t)(result >> 32);
-    R_ESP = (uintptr_t)stack + 4 + (t->convention == XP_STDCALL ? 4 * t->nargs : 0);
-    R_EIP = return_address;
+    leave_host(stack, t->fn(stack + 1, t->user), t->convention == XP_STDCALL ? t->nargs : 0);
+}
+
+void xp_return_real(double value) { fpu_do_push(emu); ST0.d = value; }
+
+void xp_foreign(xp_foreign_fn handler) { foreign = handler; }
+
+// box86 asks this before interpreting an address it has no translation for.
+int xp_left_guest_code(void) {
+    if (xp_is_guest_code(R_EIP)) return 0;
+    uint32_t* stack = (uint32_t*)R_ESP;
+    uint64_t result = 0;
+    int popped = foreign ? foreign(R_EIP, stack + 1, &result) : -1;
+    if (popped < 0) xp_failf("guest jumped to %p, which is not guest code", (void*)R_EIP);
+    leave_host(stack, result, popped);
+    return 1;
 }
 
 void x86Int3(x86emu_t* e) {
