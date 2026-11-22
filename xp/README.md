@@ -120,9 +120,8 @@ stream proxy cannot throw from its noexcept destructor; call `xpk_rethrow` after
 
 ## Reproducing the bridge tests
 
-For an existing engine checkout, configure `XPK_ENGINE_SOURCE` to `src/core`, `XPK_SDK_HEADER` to
-the SDK's `plugins/win32/tp_stub.h`, and optionally `XPK_SDK_CORE_HEADER` to its companion
-`core/tjs2/tjs.h`. No engine sources are vendored.
+For an existing engine checkout, configure `XPK_ENGINE_SOURCE` to `src/core`. The plugin SDK headers
+are fetched at a pinned krkr2 commit by `tools/xpk_sdk.cmake`. No engine sources are vendored.
 
 The standalone integration test fetches Kirikiroid2Yuri
 `6e61ce3b81416ceb2be3427a5f0471edefab7151` and krkr2

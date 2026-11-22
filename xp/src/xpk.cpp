@@ -353,6 +353,20 @@ template<class T> uint32_t callback_guest(void* value) {
 void xpk_set_rethrow_hook(void (*hook)()) { rethrow_hook = hook; }
 void xpk_rethrow() { if (auto error = std::exchange(pending, {})) std::rethrow_exception(error); }
 size_t xpk_proxy_count() { return proxies.size(); }
+bool xpk_converts(const char* type) {
+    auto key = type_key(type);
+#define XPK_INTERFACE_REGISTRY
+#define XPK_INTERFACE_ENTRY(name, I) if (key == name "*" || key == "const" name "*") return true;
+#include "xpk_interfaces.inc"
+#undef XPK_INTERFACE_ENTRY
+#undef XPK_INTERFACE_REGISTRY
+#define XPK_CALLBACK(name, T, words) if (key == name) return true;
+#define XPK_CALLBACK_MISSING(name, reason) if (key == name) return true;
+#include "xpk_callbacks.inc"
+#undef XPK_CALLBACK
+#undef XPK_CALLBACK_MISSING
+    return false;
+}
 void* xpk_to_host(const char* type, uint32_t value) {
     if (!value) return nullptr;
     auto key = type_key(type);

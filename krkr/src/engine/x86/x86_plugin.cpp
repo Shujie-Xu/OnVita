@@ -6,7 +6,8 @@
 //                              move the guest's stack arguments into a native call
 //   guest -> engine object     the guest jumps to a native method address taken from the object's
 //                              vtable; the object's type says how many arguments that method takes
-//   engine -> guest object     the object is wrapped in a native one when it is handed to the engine
+//   engine -> guest object     xpk gives the engine a native object or function that calls the guest's;
+//                              the types in the signature say which arguments may be one
 #include "tjsCommHead.h"
 #include "MsgIntf.h"
 #include "PluginImpl.h"
@@ -17,8 +18,11 @@
 #include "WaveImpl.h"
 #include "WindowImpl.h"
 #include "xp.h"
+#include "xpk.h"
 
 #include <cxxabi.h>
+#include <cctype>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <map>
@@ -122,6 +126,7 @@ uint32_t guest(uint32_t address, A... args) {
 }
 
 uint32_t address_of(const void* p) { return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(p)); }
+void* pointer_of(uint32_t address) { return reinterpret_cast<void*>(static_cast<uintptr_t>(address)); }
 
 template <class... A>
 uint32_t guest_method(void* object, int slot, A... args) {
@@ -144,55 +149,168 @@ R call_placed(void* function, const double* d, const uint32_t* c) {
         c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9], c[10], c[11], c[12], c[13], c[14], c[15]);
 }
 
-// How a call takes its arguments, one letter each: 'w' a word, 'l' a 64-bit integer, 'd' a double,
-// 'm' a storage media object implemented by the guest.
-int words_of(const std::string& arguments) {
-    int n = 0;
-    for (char kind : arguments) n += kind == 'l' || kind == 'd' ? 2 : 1;
-    return n;
-}
+// ---- arguments -------------------------------------------------------------------------------------
+// A type as xpk names it: no spaces, const or namespace. Whether a const was dropped is kept.
+struct Spelling {
+    std::string name;
+    bool constant = false;
 
-uint32_t wrap_storage_media(uint32_t guest_object);
+    explicit Spelling(const std::string& type) {
+        for (size_t at = 0; at < type.size();) {
+            size_t end = at;
+            while (end < type.size() && (std::isalnum(static_cast<unsigned char>(type[end])) || type[end] == '_' || type[end] == ':')) ++end;
+            if (end == at) {
+                if (type[at] != ' ') name += type[at];
+                ++at;
+                continue;
+            }
+            std::string word = type.substr(at, end - at);
+            if (word == "const") constant = true;
+            else name += word.rfind("TJS::", 0) == 0 ? word.substr(5) : word;
+            at = end;
+        }
+    }
+};
 
-// A guest's stack arguments, moved to where a native callee expects them.
-struct Placement {
-    uint32_t core[CORE_WORDS] = {};
-    double real[8] = {};
+// An argument that means something different on each side: an object or callback the guest may
+// have implemented, or a variant that may hold one.
+struct Crossing {
+    enum Kind : char {
+        None,
+        Value,           // an object or a callback
+        ValueOut,        // where the callee stores an object
+        Instance,        // NativeInstanceSupport's instance: read when registering, stored otherwise
+        Variant,         // a variant the callee reads
+        VariantOut,      // a variant the callee stores
+        Variants,        // an array of variants, counted by the argument before it
+        Closure,         // a closure passed by value
+        ClosureAt,       // a closure the callee reads
+        ClosureOut,      // a closure the callee stores
+    };
+    Kind kind;
+    int word;          // its place among the call's stack words
+    std::string type;  // for the two Value kinds, the type xpk knows the value by
 
-    Placement(const std::string& arguments, const uint32_t* argument) {
+    static Kind of(const Spelling& type) {
+        const std::string& name = type.name;
+        if (name == "tTJSVariant&" || name == "tTJSVariant*") return type.constant || name.back() == '&' ? Variant : VariantOut;
+        if (name == "tTJSVariant**") return Variants;
+        if (name == "tTJSVariantClosure") return Closure;
+        if (name == "tTJSVariantClosure&" || name == "tTJSVariantClosure*")
+            return type.constant || name.back() == '&' ? ClosureAt : ClosureOut;
+        if (name == "iTJSNativeInstance**") return Instance;
+        if (xpk_converts(name.c_str())) return Value;
+        if (name.size() > 2 && name.back() == '*' && xpk_converts(name.substr(0, name.size() - 1).c_str())) return ValueOut;
+        return None;
+    }
+
+    void enter(uint32_t* words) const {
+        uint32_t& word = words[this->word];
+        void* target = pointer_of(word);
+        switch (kind) {
+        case Value: word = address_of(xpk_to_host(type.c_str(), word)); break;
+        case Closure: xpk_closure(&word, true); break;
+        case Variant: xpk_variant(target, true); break;
+        case ClosureAt: xpk_closure(target, true); break;
+        case Variants: if (target) xpk_variant_array(static_cast<void**>(target), words[this->word - 1], true); break;
+        case Instance: if (target && registers(words)) store(target, xpk_to_host(type.c_str(), load(target))); break;
+        default: break;
+        }
+    }
+
+    // Leaves the guest's memory as the guest expects it; what the callee stored only if it completed.
+    void leave(const uint32_t* words, bool completed) const {
+        void* target = pointer_of(words[word]);
+        switch (kind) {
+        case Variant: xpk_variant(target, false); break;
+        case ClosureAt: xpk_closure(target, false); break;
+        case Variants: if (target) xpk_variant_array(static_cast<void**>(target), words[word - 1], false); break;
+        case VariantOut: if (completed) xpk_variant(target, false); break;
+        case ClosureOut: if (completed) xpk_closure(target, false); break;
+        case ValueOut: if (target && completed) store(target, pointer_of(xpk_to_guest(type.c_str(), pointer_of(load(target))))); break;
+        case Instance: if (target && (completed || registers(words))) store(target, pointer_of(xpk_to_guest(type.c_str(), pointer_of(load(target))))); break;
+        default: break;
+        }
+    }
+
+private:
+    static uint32_t load(void* target) { return *static_cast<uint32_t*>(target); }
+    static void store(void* target, void* value) { *static_cast<uint32_t*>(target) = address_of(value); }
+    bool registers(const uint32_t* words) const { return words[word - 2] == TJS_NIS_REGISTER; }
+};
+
+// How a call takes its arguments: the width of each ('w' a word, 'l' a 64-bit integer, 'd' a
+// double), and which of them cross.
+struct Arguments {
+    std::string widths;
+    std::vector<Crossing> crossings;
+
+    int words() const {
+        int n = 0;
+        for (char width : widths) n += width == 'w' ? 1 : 2;
+        return n;
+    }
+    void add(const std::string& type, const std::string& width) {
+        Spelling spelling(type);
+        Crossing::Kind kind = Crossing::of(spelling);
+        bool indirect = kind == Crossing::ValueOut || kind == Crossing::Instance;
+        if (kind) crossings.push_back({kind, words(), indirect ? spelling.name.substr(0, spelling.name.size() - 1) : spelling.name});
+        widths += width;
+    }
+
+    // Calls a native function with a guest's stack arguments moved to where it expects them.
+    template <class R>
+    R call(void* function, const uint32_t* stack) const {
+        uint32_t word[CORE_WORDS] = {};
+        std::memcpy(word, stack, 4 * words());
+        struct Scope {
+            const Arguments& arguments;
+            uint32_t* word;
+            bool completed = false;
+            ~Scope() { for (const Crossing& crossing : arguments.crossings) crossing.leave(word, completed); }
+        } scope{*this, word};
+        for (const Crossing& crossing : crossings) crossing.enter(word);
+
+        uint32_t core[CORE_WORDS] = {};
+        double real[8] = {};
         int used = 0, reals = 0;
-        for (char kind : arguments) {
-            if (kind == 'd') {
+        const uint32_t* argument = word;
+        for (char width : widths) {
+            if (width == 'd') {
                 std::memcpy(&real[reals++], argument, 8);
                 argument += 2;
-            } else if (kind == 'l') {
+            } else if (width == 'l') {
                 used = (used + 1) & ~1;
                 core[used++] = *argument++;
                 core[used++] = *argument++;
             } else {
-                core[used++] = kind == 'm' ? wrap_storage_media(*argument++) : *argument++;
+                core[used++] = *argument++;
             }
         }
+        R result = call_placed<R>(function, real, core);
+        scope.completed = true;
+        return result;
     }
-    template <class R> R call(void* function) const { return call_placed<R>(function, real, core); }
 };
 
 struct Signature {
     void* function;
-    std::string arguments;
+    Arguments arguments;
+    std::string result;  // a returned object's or callback's type
     bool returns_real = false, returns_object = false;
 };
 
 uint64_t call_engine(uint32_t* stack, void* user) {
     const Signature& signature = *static_cast<const Signature*>(user);
     return shielded([&]() -> uint64_t {
-        Placement placed(signature.arguments, stack);
         if (signature.returns_real) {
-            xp_return_real(placed.call<double>(signature.function));
+            xp_return_real(signature.arguments.call<double>(signature.function, stack));
             return 0;
         }
-        uint64_t result = placed.call<uint64_t>(signature.function);
-        return signature.returns_object ? stack[0] : result;  // the caller's buffer comes back in EAX
+        uint64_t result = signature.arguments.call<uint64_t>(signature.function, stack);
+        if (signature.returns_object) return stack[0];  // the caller's buffer comes back in EAX
+        if (signature.result.empty()) return result;
+        return xpk_to_guest(signature.result.c_str(), pointer_of(static_cast<uint32_t>(result)));
     });
 }
 
@@ -207,7 +325,7 @@ std::string trimmed(const std::string& text) {
 // Signatures read "result Class::name(type,type) const", with the class empty for free functions and
 // the result absent for constructors, destructors and conversion operators.
 Signature parse_signature(const std::string& text, void* function) {
-    Signature signature{function, ""};
+    Signature signature{function};
     size_t open = text.rfind('('), close = text.rfind(')'), scope = text.find("::");
     if (open == std::string::npos || close == std::string::npos || scope == std::string::npos)
         TVPThrowExceptionMessage(TJS_W("x86 plugin: unreadable signature %1"), ttstr(text.c_str()));
@@ -221,21 +339,25 @@ Signature parse_signature(const std::string& text, void* function) {
     bool is_real = has_word(result, "tjs_real") || has_word(result, "tTVReal");
     signature.returns_real = is_value(result) && is_real;
     signature.returns_object = result == "tTJSVariant" || result == "tTJSString" || result == "ttstr";
-    if (signature.returns_object) signature.arguments += 'w';
-    if (scope > class_start) signature.arguments += 'w';  // this
+    if (signature.returns_object) signature.arguments.add(result + "*", "w");
+    else if (xpk_converts(Spelling(result).name.c_str())) signature.result = Spelling(result).name;
+    if (scope > class_start) {
+        // A constructor's object holds nothing yet; any other method reads it.
+        std::string owner = text.substr(class_start, scope - class_start);
+        bool constructs = text.compare(scope + 2, open - scope - 2, owner) == 0;
+        signature.arguments.add(owner + (constructs ? "*" : "&"), "w");
+    }
     for (size_t at = open + 1; at < close;) {
         size_t comma = std::min(text.find(',', at), close);
         std::string type = trimmed(text.substr(at, comma - at));
         at = comma + 1;
         if (type.empty() || type == "void") continue;
-        if (has_word(type, "iTVPStorageMedia")) signature.arguments += 'm';
-        else if (!is_value(type)) signature.arguments += 'w';
-        else if (has_word(type, "tjs_real") || has_word(type, "tTVReal")) signature.arguments += 'd';
-        else if (has_word(type, "int64") || has_word(type, "tTVInteger")) signature.arguments += 'l';
-        else if (has_word(type, "tTJSVariantClosure")) signature.arguments += "ww";
-        else signature.arguments += 'w';
+        signature.arguments.add(type, !is_value(type) ? "w"
+            : has_word(type, "tjs_real") || has_word(type, "tTVReal") ? "d"
+            : has_word(type, "int64") || has_word(type, "tTVInteger") ? "l"
+            : has_word(type, "tTJSVariantClosure") ? "ww" : "w");
     }
-    if (words_of(signature.arguments) + 1 > CORE_WORDS)
+    if (signature.arguments.words() + 1 > CORE_WORDS)
         TVPThrowExceptionMessage(TJS_W("x86 plugin: too many arguments in %1"), ttstr(text.c_str()));
     return signature;
 }
@@ -249,7 +371,7 @@ uint32_t engine_function(const std::string& text) {
     auto exported = exports().find(text);
     if (exported != exports().end()) {
         auto* signature = new Signature(parse_signature(text, exported->second));  // lives as long as the trap
-        address = xp_host(exported->first.c_str(), call_engine, signature, words_of(signature->arguments), XP_STDCALL);
+        address = xp_host(exported->first.c_str(), call_engine, signature, signature->arguments.words(), XP_STDCALL);
     }
     return known[text] = address;
 }
@@ -270,7 +392,16 @@ uint64_t query_functions(uint32_t* a, void* narrow) {
 
 // ---- engine objects called by the guest --------------------------------------------------------------
 template <class T>
-std::string argument_kind() {
+std::string spelling() {
+    using V = std::remove_reference_t<T>;
+    std::unique_ptr<char, void (*)(void*)> name(abi::__cxa_demangle(typeid(V).name(), nullptr, nullptr, nullptr), std::free);
+    std::string type = name.get();
+    if (std::is_reference_v<T>) type += std::is_const_v<V> ? " const&" : "&";
+    return type;
+}
+
+template <class T>
+std::string width() {
     if (std::is_reference_v<T>) return "w";
     if (std::is_floating_point_v<T>) return "d";
     if (alignof(T) == 8) return "l";
@@ -278,14 +409,17 @@ std::string argument_kind() {
 }
 
 template <class R, class C, class... A>
-std::string method_arguments(R (C::*)(A...)) {
-    return ("w" + ... + argument_kind<A>());  // this first
+Arguments method_arguments(R (C::*)(A...)) {
+    Arguments arguments;
+    arguments.widths = "w";  // this
+    (arguments.add(spelling<A>(), width<A>()), ...);
+    return arguments;
 }
 
 struct Interface {
     const std::type_info* type;
     bool callee_pops;                  // COM methods are __stdcall, the engine's own are __cdecl
-    std::vector<std::string> methods;  // in vtable order
+    std::vector<Arguments> methods;  // in vtable order
 };
 
 const std::vector<Interface>& interfaces() {
@@ -309,7 +443,7 @@ const std::vector<Interface>& interfaces() {
 }
 
 struct Method {
-    const std::string* arguments;
+    const Arguments* arguments;
     int popped;
 };
 
@@ -327,8 +461,8 @@ const Method* method_at(uint32_t target, void** vtable) {
             continue;
         for (size_t slot = 0; slot < interface.methods.size(); ++slot) {
             if (address_of(vtable[slot]) != target) continue;
-            const std::string& arguments = interface.methods[slot];
-            return &(known[target] = {&arguments, interface.callee_pops ? words_of(arguments) : 0});
+            const Arguments& arguments = interface.methods[slot];
+            return &(known[target] = {&arguments, interface.callee_pops ? arguments.words() : 0});
         }
     }
     return nullptr;
@@ -338,43 +472,9 @@ int call_engine_method(uint32_t target, uint32_t* stack, uint64_t* result) {
     const Method* method = method_at(target, *reinterpret_cast<void***>(static_cast<uintptr_t>(stack[0])));
     if (!method) return -1;
     *result = shielded([&] {
-        return Placement(*method->arguments, stack).call<uint64_t>(reinterpret_cast<void*>(static_cast<uintptr_t>(target)));
+        return method->arguments->call<uint64_t>(pointer_of(target), stack);
     });
     return method->popped;
-}
-
-// ---- guest objects called by the engine --------------------------------------------------------------
-class GuestStorageMedia : public iTVPStorageMedia {
-    void* object;
-    tjs_int references = 1;
-    template <class... A> uint32_t call(int slot, A... args) { return guest_method(object, slot, address_of(args)...); }
-
-public:
-    explicit GuestStorageMedia(uint32_t guest_object) : object(reinterpret_cast<void*>(static_cast<uintptr_t>(guest_object))) {
-        guest_method(object, 0);
-    }
-    void TJS_INTF_METHOD AddRef() override { ++references; }
-    void TJS_INTF_METHOD Release() override {
-        if (--references) return;
-        guest_method(object, 1);
-        delete this;
-    }
-    void TJS_INTF_METHOD GetName(ttstr& name) override { call(2, &name); }
-    void TJS_INTF_METHOD NormalizeDomainName(ttstr& name) override { call(3, &name); }
-    void TJS_INTF_METHOD NormalizePathName(ttstr& name) override { call(4, &name); }
-    bool TJS_INTF_METHOD CheckExistentStorage(const ttstr& name) override { return call(5, &name) & 0xff; }
-    tTJSBinaryStream* TJS_INTF_METHOD Open(const ttstr& name, tjs_uint32 flags) override {
-        return reinterpret_cast<tTJSBinaryStream*>(static_cast<uintptr_t>(guest_method(object, 6, address_of(&name), flags)));
-    }
-    void TJS_INTF_METHOD GetListAt(const ttstr& name, iTVPStorageLister* lister) override { call(7, &name, lister); }
-    void TJS_INTF_METHOD GetLocallyAccessibleName(ttstr& name) override { call(8, &name); }
-};
-
-uint32_t wrap_storage_media(uint32_t guest_object) {
-    static std::map<uint32_t, GuestStorageMedia*> wrappers;  // registration and removal name the same object
-    GuestStorageMedia*& wrapper = wrappers[guest_object];
-    if (!wrapper) wrapper = new GuestStorageMedia(guest_object);
-    return address_of(wrapper);
 }
 
 // ---- loading ---------------------------------------------------------------------------------------
@@ -415,6 +515,7 @@ bool load_x86_plugin(const ttstr& name) {
     if (!std::exchange(started, true)) {
         xp_init();
         xp_foreign(call_engine_method);
+        xpk_set_rethrow_hook([] { if (parked) std::rethrow_exception(std::exchange(parked, nullptr)); });
     }
     xp_module module;
     if (!xp_load(&module, file.data(), file.size(), 0, xp_win32)) return false;
