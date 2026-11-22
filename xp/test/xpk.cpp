@@ -220,13 +220,29 @@ int main() {
         callback_output.Object = {reinterpret_cast<iTJSDispatch2*>(1), reinterpret_cast<iTJSDispatch2*>(1)};
         require(TJS_FAILED(failed_callback(reinterpret_cast<tTJSVariant*>(&callback_output),0,nullptr,nullptr)) &&
                 callback_output.Object.Object == reinterpret_cast<iTJSDispatch2*>(1), "failed callback output");
-        auto pool_code = static_cast<uint8_t*>(xp_alloc(33));
-        std::fill(pool_code, pool_code + 33, 0xc3); xp_code(pool_code, 33);
-        for (size_t i = 0; i < 32; ++i) xpk_to_host("tTJSCreateNativeInstance", address(pool_code + i));
-        bool exhausted = false;
-        try { xpk_to_host("tTJSCreateNativeInstance", address(pool_code + 32)); }
-        catch (const std::runtime_error&) { exhausted = true; }
-        require(exhausted, "bounded callback pool");
+        constexpr uint32_t callback_count = 10000;
+        auto callback_code = static_cast<uint8_t*>(xp_alloc(callback_count * 6));
+        for (uint32_t i = 0; i < callback_count; ++i) {
+            callback_code[i * 6] = 0xb8;
+            std::memcpy(callback_code + i * 6 + 1, &i, 4);
+            callback_code[i * 6 + 5] = 0xc3;
+        }
+        xp_code(callback_code, callback_count * 6);
+        std::vector<tTJSNativeClassMethodCallback> callbacks;
+        for (uint32_t i = 0; i < callback_count; ++i) {
+            auto guest = address(callback_code + i * 6);
+            auto host = xpk_to_host("tTJSNativeClassMethodCallback", guest);
+            callbacks.push_back(reinterpret_cast<tTJSNativeClassMethodCallback>(host));
+            require(xpk_to_host("tTJSNativeClassMethodCallback", guest) == host, "callback identity");
+            require(xpk_to_guest("tTJSNativeClassMethodCallback", host) == guest, "callback reverse map");
+        }
+        for (uint32_t i = callback_count; i-- > 0;)
+            require(callbacks[i](nullptr,0,nullptr,nullptr) == static_cast<tjs_error>(i), "runtime callback invocation");
+        auto property = xpk_to_host("tTJSNativeClassPropertyGetCallback", address(callback_code));
+        require(property != reinterpret_cast<void*>(callbacks[0]), "callback type identity");
+        require(reinterpret_cast<tTJSNativeClassPropertyGetCallback>(property)(nullptr,nullptr) == 0 &&
+                xpk_to_guest("tTJSNativeClassPropertyGetCallback", property) == address(callback_code), "property callback invocation/reverse");
+        std::puts("PASS 10000 distinct runtime callbacks, invocation, identity and reverse maps");
         bool unsupported = false;
         try { xpk_to_host("tTVPGraphicLoadingHandlerForPlugin", function); }
         catch (const std::runtime_error&) { unsupported = true; }
@@ -242,7 +258,7 @@ int main() {
         require(marker == 17, "SDK stdcall filter with engine-only trailing context");
         std::puts("PASS typed callback trampoline identity/reverse and invocation");
         std::puts("PASS MSVC AL bool return and SDK stdcall XP3 callback with engine context omitted");
-        std::puts("PASS failed callback output, null callback, pool exhaustion and unsupported SDK callback");
+        std::puts("PASS failed callback output, null callback and unsupported SDK callback");
 
         alignas(tTJSVariant) uint8_t destination[sizeof(tTJSVariant)];
         auto poison = reinterpret_cast<tTJSVariant_S*>(destination);

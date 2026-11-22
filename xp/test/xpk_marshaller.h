@@ -152,7 +152,6 @@ template<class T> uint32_t interface_result(T value) {
     return reinterpret_cast<uint32_t>(value);
 }
 template<class F, bool Stdcall> struct thunk;
-template<class F> struct pool;
 
 template<class F, bool Stdcall> void bind(F function) {
     uint32_t address = reinterpret_cast<uint32_t>(function);

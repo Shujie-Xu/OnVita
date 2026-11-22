@@ -101,9 +101,9 @@ template<class I> I* create_proxy(uint32_t guest) {
     return native;
 }
 
-template<class T> struct pool;
+template<class T> struct callback_bridge;
 template<class T> T from_pointer(uint32_t address) {
-    if constexpr (callback<T>) return xp_is_guest_code(address) ? pool<T>::wrap(address) : reinterpret_cast<T>(address);
+    if constexpr (callback<T>) return xp_is_guest_code(address) ? callback_bridge<T>::wrap(address) : reinterpret_cast<T>(address);
     else {
         using I = std::remove_cv_t<std::remove_pointer_t<T>>;
         if constexpr (interface_type<I>::id >= 0) {
@@ -115,7 +115,7 @@ template<class T> T from_pointer(uint32_t address) {
 }
 template<class T> uint32_t to_pointer(T value) {
     if constexpr (callback<T>) {
-        if (auto guest = pool<T>::unwrap(value)) return guest;
+        if (auto guest = callback_bridge<T>::unwrap(value)) return guest;
     } else {
         auto found = reverse_proxies.find(const_cast<void*>(static_cast<const void*>(value)));
         if (found != reverse_proxies.end()) return found->second->guest;
@@ -275,12 +275,15 @@ void proxy_destruct(proxy_state* state, int destructor) noexcept {
     } catch (...) { pending = std::current_exception(); xp_fail("xpk: guest deleting destructor failed"); }
 }
 
-template<class R, class... A> struct pool<R(*)(A...)> {
+template<class R, class... A> struct callback_bridge<R(*)(A...)> {
     using F = R(*)(A...);
-    static constexpr size_t capacity = 32;
-    inline static std::array<uint32_t, capacity> guests{};
-    inline static std::array<size_t, capacity> guest_words{};
-    template<size_t I> static R call(A... args) {
+    struct context { uint32_t guest; size_t words; F function; };
+    inline static std::unordered_map<uint32_t, context> guests;
+    inline static std::unordered_map<F, uint32_t> reverse;
+    // Trampolines share current: xpk assumes single-threaded use, including reentrant callbacks.
+    inline static context* volatile current;
+    static R call(A... args) {
+        context* selected = current;
         auto values = std::tie(args...);
         crossing converted(false);
         converted.arguments(values, std::index_sequence_for<A...>{});
@@ -288,7 +291,7 @@ template<class R, class... A> struct pool<R(*)(A...)> {
         std::array<uint32_t, count> words{};
         uint32_t* frame = words.data();
         (write<A>(frame, args), ...);
-        uint64_t result = guest_frame(guests[I], 0, words.data(), guest_words[I]);
+        uint64_t result = guest_frame(selected->guest, 0, words.data(), selected->words);
         bool success = true;
         if constexpr (std::is_same_v<R, tjs_error>) success = !TJS_FAILED(static_cast<tjs_error>(result));
         converted.finish(success);
@@ -296,17 +299,43 @@ template<class R, class... A> struct pool<R(*)(A...)> {
         else if constexpr (std::is_same_v<R, bool>) return static_cast<uint8_t>(result) != 0;
         else if constexpr (!std::is_void_v<R>) return static_cast<R>(result);
     }
-    template<size_t... I> static constexpr auto make(std::index_sequence<I...>) { return std::array<F, capacity>{&call<I>...}; }
-    inline static constexpr auto functions = make(std::make_index_sequence<capacity>{});
+    inline static const F entry = &call;
+    static F emit(context* value) {
+#if defined(__arm__)
+        const uint32_t code[] = {
+            0xe52d0004, 0xe59f000c, 0xe59fc00c, 0xe580c000, 0xe49d0004, 0xe59ff004,
+            reinterpret_cast<uint32_t>(&current), reinterpret_cast<uint32_t>(value),
+            reinterpret_cast<uint32_t>(entry)
+        };
+#elif defined(__i386__)
+        uint8_t code[] = {0xc7,0x05,0,0,0,0,0,0,0,0,0xff,0x25,0,0,0,0};
+        uint32_t destination = reinterpret_cast<uint32_t>(&current);
+        uint32_t source = reinterpret_cast<uint32_t>(value);
+        uint32_t target = reinterpret_cast<uint32_t>(&entry);
+        std::memcpy(code + 2, &destination, 4);
+        std::memcpy(code + 6, &source, 4);
+        std::memcpy(code + 12, &target, 4);
+#else
+#error Unsupported host callback architecture
+#endif
+        auto function = reinterpret_cast<F>(xp_host_code(code, sizeof code));
+        if (!function) throw std::bad_alloc();
+        return function;
+    }
     static F wrap(uint32_t address, size_t words = (slots<A> + ... + 0)) {
         if (!address) return nullptr;
-        for (size_t i = 0; i < capacity; ++i) if (guests[i] == address) return functions[i];
-        for (size_t i = 0; i < capacity; ++i) if (!guests[i]) { guests[i] = address; guest_words[i] = words; return functions[i]; }
-        throw std::runtime_error("xpk: callback trampoline pool exhausted");
+        auto [it, inserted] = guests.try_emplace(address, context{address, words, nullptr});
+        if (inserted) {
+            try {
+                it->second.function = emit(&it->second);
+                reverse.emplace(it->second.function, address);
+            } catch (...) { guests.erase(it); throw; }
+        }
+        return it->second.function;
     }
     static uint32_t unwrap(F function) {
-        for (size_t i = 0; i < capacity; ++i) if (functions[i] == function) return guests[i];
-        return 0;
+        auto it = reverse.find(function);
+        return it == reverse.end() ? 0 : it->second;
     }
 };
 
@@ -341,7 +370,7 @@ std::string type_key(const char* type) {
     return key;
 }
 template<class T> void* callback_host(uint32_t value, size_t words) {
-    if constexpr (callback<T>) return reinterpret_cast<void*>(pool<T>::wrap(value, words));
+    if constexpr (callback<T>) return reinterpret_cast<void*>(callback_bridge<T>::wrap(value, words));
     else throw std::runtime_error("xpk: type is not a callback");
 }
 template<class T> uint32_t callback_guest(void* value) {
