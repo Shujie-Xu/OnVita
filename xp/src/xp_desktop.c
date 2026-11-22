@@ -621,13 +621,14 @@ static uint64_t mm_now(void) { return xp_ticks() / 1000000; }
 
 static void* run_mm_timers(void* unused) {
     (void)unused;
+    int attached = xp_dll_thread_notify(2);
     pthread_mutex_lock(&mm_lock);
     for (;;) {
         mm_timer* next = NULL;
         mm_timer** link = &mm_timers;
         while (*link) {
             mm_timer* t = *link;
-            if (t->cancelled) {
+            if (!attached || t->cancelled) {
                 *link = t->next;
                 free(t);
                 continue;
@@ -665,6 +666,8 @@ static void* run_mm_timers(void* unused) {
     }
     mm_running = 0;
     pthread_mutex_unlock(&mm_lock);
+    xp_fls_cleanup();
+    xp_dll_thread_notify(3);
     return NULL;
 }
 
