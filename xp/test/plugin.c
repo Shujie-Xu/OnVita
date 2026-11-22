@@ -145,6 +145,17 @@ static int files(void) {
     f = FindFirstFileW(L"xp-fixture-?.txt", &found);
     CHECK(f != INVALID_HANDLE_VALUE && found.nFileSizeLow == 6 && found.cFileName[11] == 0x65e5 && FindClose(f));
     CHECK(DeleteFileW(path));
+
+    wchar_t cwd[1024];
+    CHECK(GetCurrentDirectoryW(1024, cwd) < 1024 && *cwd);
+    CHECK(CreateDirectoryW(L"xp-fixture-dir", NULL) && SetCurrentDirectoryW(L"xp-fixture-dir"));
+    FILE* out = fopen("relative.txt", "w");
+    CHECK(out && fputs("guest", out) >= 0 && !fclose(out));
+    FILE* in = _wfopen(L"relative.txt", L"r");
+    CHECK(in && fgetc(in) == 'g' && !fclose(in));
+    CHECK(SetCurrentDirectoryW(cwd));
+    CHECK(GetFileAttributesW(L"relative.txt") == INVALID_FILE_ATTRIBUTES);
+    CHECK(DeleteFileW(L"xp-fixture-dir/relative.txt") && RemoveDirectoryW(L"xp-fixture-dir"));
     return 0;
 }
 

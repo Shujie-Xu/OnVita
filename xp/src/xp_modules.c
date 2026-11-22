@@ -382,9 +382,7 @@ FN(GetProcAddress) { return xp_get_proc(A(0), P(1)); }
 
 static uint32_t load_path(const void* input, int wide, uint32_t flags) {
     if (!input || flags) return xp_error(flags ? WIN_NOT_SUPPORTED : WIN_INVALID_PARAMETER, 0);
-    char* utf8 = wide ? xp_utf8(input) : NULL;
-    char* path = wide && !utf8 ? NULL : xp_path(wide ? utf8 : input, wide ? 65001 : 0);
-    free(utf8);
+    char* path = xp_file_path(input, wide);
     if (!path) return 0;
     lock_modules();
     uint32_t result = load_library(path, 0);

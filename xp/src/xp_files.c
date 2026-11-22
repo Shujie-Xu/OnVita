@@ -18,7 +18,7 @@ enum { INVALID = UINT32_MAX, FILE_DIR = 0x10, FILE_NORMAL = 0x80 };
 static pthread_mutex_t files_lock = PTHREAD_MUTEX_INITIALIZER;
 static char* current_dir;
 
-char* xp_path(const char* name, uint32_t cp) {
+static char* xp_path(const char* name, uint32_t cp) {
     if (!name || !*name) { xp_set_error(WIN_INVALID_PARAMETER); return NULL; }
     uint16_t* wide = xp_widen(cp, name, -1, NULL);
     char* text = wide ? xp_utf8(wide) : NULL;
@@ -31,7 +31,7 @@ char* xp_path(const char* name, uint32_t cp) {
     return text;
 }
 
-static char* file_path(const void* name, int wide) {
+char* xp_file_path(const void* name, int wide) {
     char* in = wide && name ? xp_utf8(name) : NULL;
     char* path = wide && !in ? NULL : xp_path(wide ? in : name, wide ? 65001 : 0);
     free(in);
@@ -88,7 +88,7 @@ static uint32_t create_file(uint32_t* args, int wide) {
     uint32_t access = ((desired & 0xa0000000) ? 1 : 0) | ((desired & 0x40000000) ? 2 : 0) |
                       ((desired & 0x10000 || attrs & 0x04000000) ? 4 : 0);
     if (!(access & 2) && creation == 5) return xp_error(WIN_ACCESS_DENIED, INVALID);
-    char* path = file_path(P(0), wide);
+    char* path = xp_file_path(P(0), wide);
     if (!path) return INVALID;
     int mode = (access & 2) ? (access & 1) ? O_RDWR : O_WRONLY : O_RDONLY;
     uint32_t error = 0;
@@ -247,7 +247,7 @@ static void stat_data(void* p, const struct stat* st) {
 }
 static uint32_t file_attrs(uint32_t* args, int wide, int extended) {
     if (extended && (A(1) || !P(2))) return xp_error(WIN_INVALID_PARAMETER, 0);
-    char* path = file_path(P(0), wide);
+    char* path = xp_file_path(P(0), wide);
     uint32_t result = extended ? 0 : INVALID;
     if (!path) return result;
     struct stat st;
@@ -329,7 +329,7 @@ static int find_next(find_file* f, void* out, int wide) {
 
 static uint32_t find_first(const void* name, void* out, int wide) {
     if (!out) return xp_error(WIN_INVALID_PARAMETER, INVALID);
-    char* path = file_path(name, wide);
+    char* path = xp_file_path(name, wide);
     if (!path) return INVALID;
     char* slash = strrchr(path, '/'), *pattern = strdup(slash ? slash + 1 : path);
     if (slash) slash[1] = 0;
@@ -381,7 +381,7 @@ static uint32_t delete_file(const char* path) {
 }
 
 static uint32_t path_op(const void* input, int wide, unsigned op) {
-    char* path = file_path(input, wide);
+    char* path = xp_file_path(input, wide);
     if (!path) return 0;
     int status = 0;
     if (op == DELETE) {

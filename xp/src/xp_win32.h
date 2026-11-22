@@ -42,7 +42,7 @@ int xp_from_wide(uint32_t cp, uint32_t flags, const uint16_t* src, int len, char
 char* xp_utf8(const uint16_t* name);
 uint16_t* xp_widen(uint32_t cp, const char* name, int len, int* nout);
 uint16_t xp_case(uint16_t ch, int upper);
-char* xp_path(const char* name, uint32_t cp);
+char* xp_file_path(const void* name, int wide);
 
 enum { XP_FILE = 1, XP_FIND, XP_EVENT, XP_MUTEX, XP_THREAD, XP_SEMAPHORE, XP_REGKEY };
 typedef struct xp_handle {

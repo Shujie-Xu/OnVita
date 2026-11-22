@@ -139,16 +139,15 @@ static FILE* stream(void* ptr) {
 FN(c_iob_func) { return GUEST(iob); }
 FN(c_acrt_iob_func) { return A(0) < 3 ? GUEST(iob[A(0)]) : 0; }
 FN(c_fopen) {
-    char* path = xp_path(S(0), 0);
+    char* path = xp_file_path(P(0), 0);
     FILE* f = path ? fopen(path, S(1)) : NULL;
     free(path);
     return GUEST(f);
 }
 FN(c_wfopen) {
-    char *path = xp_utf8(W(0)), *mode = xp_utf8(W(1));
-    char* translated = path ? xp_path(path, 65001) : NULL;
-    FILE* f = translated && mode ? fopen(translated, mode) : NULL;
-    free(path); free(mode); free(translated);
+    char *path = xp_file_path(P(0), 1), *mode = xp_utf8(W(1));
+    FILE* f = path && mode ? fopen(path, mode) : NULL;
+    free(path); free(mode);
     return GUEST(f);
 }
 FN(c_fclose) { return RET(fclose(stream(P(0)))); }
