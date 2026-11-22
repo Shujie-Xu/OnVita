@@ -18,7 +18,21 @@ files on the game's loose files and XP3 entries, before Yuri's ordinary storage
 search. Packages override embedded files; for duplicates at the same level, the
 container with the latest EVB build timestamp wins, with filename as a tie-breaker.
 The containers are opened read-only. Other virtual roots, package masks, registry
-entries, and executable or loader behaviour are not emulated.
+entries, and executable code are not emulated.
+
+When the mounted files include both a top-level `krkrpatch.dll` and files
+under `Project/`, OnVita also looks in that patch root without loading the DLL.
+Ordinary requests use only the filename: `scn.xp3>scenario/intro.ks` tries
+`Project/intro.ks`, not `Project/scenario/intro.ks`. A PIMG resource such as
+`psb://system.pimg/title.tlg` instead tries `Project/system/title.tlg`.
+ASCII case is folded; other UTF-16 characters are preserved. Patch-root matches
+win over ordinary EVB paths. A miss continues the normal search. OnVita also
+lists patch basenames on the game's directory and XP3 auto paths so newly added
+files are discoverable.
+
+Lookup reference: jszhtian's [Krkrpatch_UPD stream hook](https://github.com/jszhtian/Re_Call/blob/be0af1b32e3abfccbd768a2d731d180bddc76d67/Eden%20Project/game%20tools/Fragment-master/Krkrpatch_UPD/Dll1/TVPHook.cpp)
+in the MIT-licensed [Re_Call](https://github.com/jszhtian/Re_Call/blob/be0af1b32e3abfccbd768a2d731d180bddc76d67/LICENSE)
+backup. OnVita implements the lookup independently; it does not run the updater.
 
 EVB packages start with `EVB\0`; embedded containers put the same header near the
 start of the PE's `.enigma1` section (not the loader in `.enigma2`). The header

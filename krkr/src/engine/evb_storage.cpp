@@ -5,11 +5,11 @@
 #include "MsgIntf.h"
 #include "StorageIntf.h"
 #include "krkrvita/evb_archive.hpp"
+#include "krkrvita/evb_overlay.hpp"
 
 #include <psp2/io/dirent.h>
 
 #include <map>
-#include <optional>
 #include <stdexcept>
 #include <string_view>
 #include <tuple>
@@ -19,10 +19,6 @@ namespace {
 
 std::u16string_view view(const ttstr& name) {
     return {name.c_str(), static_cast<size_t>(name.GetLen())};
-}
-
-bool starts_with(std::u16string_view value, std::u16string_view prefix) {
-    return value.substr(0, prefix.size()) == prefix;
 }
 
 class EntryStream final : public tTJSBinaryStream {
@@ -85,7 +81,7 @@ struct Container {
 
 class EvbMedia final : public iTVPStorageMedia {
 public:
-    explicit EvbMedia(const ttstr& root) : root_(view(root)) {}
+    explicit EvbMedia(const ttstr& root) : paths_(view(root)) {}
 
     void TJS_INTF_METHOD AddRef() override { ++references_; }
     void TJS_INTF_METHOD Release() override { if (!--references_) delete this; }
@@ -114,7 +110,9 @@ public:
     }
 
     void TJS_INTF_METHOD GetListAt(const ttstr& name, iTVPStorageLister* lister) override {
-        list(media_path(name), lister);
+        evb::OverlayPaths::list(entries_, media_path(name), [lister](auto leaf) {
+            lister->Add(ttstr(leaf.data(), leaf.size()));
+        });
     }
 
     void TJS_INTF_METHOD GetLocallyAccessibleName(ttstr& name) override { name.Clear(); }
@@ -125,8 +123,7 @@ public:
         for (auto& entry : index.entries) {
             if (!entry.game_relative) continue;
             auto key = std::move(entry.path);
-            for (auto& c : key)
-                if (c >= u'A' && c <= u'Z') c += u'a' - u'A';
+            evb::fold_path(key);
             auto [found, inserted] = entries_.try_emplace(std::move(key));
             if (inserted || containers_[found->second.container].priority() <= containers_[id].priority())
                 found->second = {id, std::move(entry)};
@@ -134,48 +131,28 @@ public:
     }
 
     ttstr place(std::u16string_view path) const {
-        const auto member = project_path(path);
-        if (!member) return {};
-        const auto found = entries_.find(*member);
-        if (found == entries_.end()) return {};
-        return ttstr(TJS_W("evb://./")) + ttstr(found->first);
+        const auto found = paths_.find(entries_, path, TVPArchiveDelimiter);
+        if (found.empty()) return {};
+        return ttstr(TJS_W("evb://./")) + ttstr(found.data(), found.size());
     }
 
     void list_project(std::u16string_view path, iTVPStorageLister* lister) const {
-        if (const auto member = project_path(path)) list(*member, lister);
+        paths_.list_project(entries_, path, TVPArchiveDelimiter, [lister](auto leaf) {
+            lister->Add(ttstr(leaf.data(), leaf.size()));
+        });
     }
 
     bool empty() const { return entries_.empty(); }
+    void detect_patch_root() { paths_.detect_patch_root(entries_); }
 
 private:
-    std::optional<std::u16string_view> project_path(std::u16string_view path) const {
-        if (!starts_with(path, root_)) return std::nullopt;
-        path.remove_prefix(root_.size());
-        if (const auto delim = path.find(TVPArchiveDelimiter); delim != path.npos) {
-            const auto archive = path.substr(0, delim);
-            if (archive != u"data.exe" && (archive.size() < 4 ||
-                archive.substr(archive.size() - 4) != u".xp3")) return std::nullopt;
-            path.remove_prefix(delim + 1);
-        }
-        return path;
-    }
-
     static std::u16string_view media_path(const ttstr& name) {
         const auto path = view(name);
-        return starts_with(path, u"./") ? path.substr(2) : u"";
-    }
-
-    void list(std::u16string_view directory, iTVPStorageLister* lister) const {
-        if (!directory.empty() && directory.back() != u'/') return;
-        for (auto it = entries_.lower_bound(directory); it != entries_.end() &&
-             starts_with(it->first, directory); ++it) {
-            const auto name = std::u16string_view(it->first).substr(directory.size());
-            if (name.find(u'/') == name.npos) lister->Add(ttstr(name.data(), name.size()));
-        }
+        return evb::OverlayPaths::starts_with(path, u"./") ? path.substr(2) : u"";
     }
 
     int references_ = 1;
-    std::u16string root_;
+    evb::OverlayPaths paths_;
     std::vector<Container> containers_;
     std::map<std::u16string, Source, std::less<>> entries_;
 };
@@ -218,6 +195,7 @@ void mount_evb_storage(const ttstr& directory) {
         TVPAddImportantLog(ttstr(TJS_W("Mounted EVB container: ")) + ttstr(item.d_name));
     }
     if (!media || media->empty()) return;
+    media->detect_patch_root();
     TVPRegisterStorageMedia(media.get());
     overlay = media.release();
     overlay->Release();

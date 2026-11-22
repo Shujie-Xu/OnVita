@@ -1,4 +1,5 @@
 #include "krkrvita/evb_archive.hpp"
+#include "krkrvita/evb_overlay.hpp"
 
 #include <algorithm>
 #include <array>
@@ -6,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <stdexcept>
 #include <string_view>
 
@@ -187,6 +189,73 @@ struct TestDirectory {
     ~TestDirectory() { std::error_code ignored; fs::remove_all(path, ignored); }
 };
 
+void test_patch_root() {
+    TestDirectory temp;
+    const auto file = temp.path / "patch.pck";
+    Bytes tree{'E', 'V', 'B', 0};
+    u32(tree, 64);
+    zeros(tree, 56);
+    u32(tree, 0);
+    zeros(tree, 8);
+    tree.push_back(1);
+    zeros(tree, 2);
+    node(tree, u"%DEFAULT FOLDER%", 3, 3, false);
+    node(tree, u"KrkrPatch.dll", 2, 0, false);
+    node(tree, u"scenario", 3, 1, false);
+    node(tree, u"intro.ks", 2, 0, false);
+    node(tree, u"Project", 3, 3, false);
+    node(tree, u"New.KS", 2, 0, false);
+    node(tree, u"INTRO.KS", 2, 0, false, 1, Bytes{'p'});
+    node(tree, u"system", 3, 2, false);
+    node(tree, u"intro.ks", 2, 0, false);
+    node(tree, u"title.tlg", 2, 0, false);
+    zeros(tree, 4);
+    patch32(tree, 64, tree.size() - 68);
+    tree.push_back('p');
+    write_file(file, tree);
+
+    auto index = evb::index(file.string());
+    std::map<std::u16string, evb::Entry, std::less<>> entries;
+    for (auto& entry : index.entries) {
+        check(entry.game_relative, "patch fixture outside game root");
+        auto key = std::move(entry.path);
+        evb::fold_path(key);
+        entries.emplace(std::move(key), std::move(entry));
+    }
+    evb::OverlayPaths paths(u"file://./game/");
+    auto find = [&](std::u16string_view name) { return paths.find(entries, name, u'>'); };
+    paths.detect_patch_root(entries);
+    check(find(u"file://./game/new.ks") == u"project/new.ks", "EVB-only patch not resolved");
+    const auto override = find(u"file://./game/scn.xp3>scenario/Intro.KS");
+    check(override == u"project/intro.ks", "patch basename did not shadow subfolder XP3 entry");
+    check(find(u"file://./game/data.xp3>system/intro.ks") == override,
+          "nested Project file took precedence over the patch basename");
+    evb::Stream stream(file.string(), entries.find(override)->second);
+    char value = 0;
+    check(stream.read(0, &value, 1) == 1 && value == 'p', "wrong patch payload");
+    check(find(u"file://./game/data.xp3>system/title.tlg").empty(),
+          "ordinary request incorrectly used the full path under Project");
+    check(find(u"psb://system.pimg/title.tlg") == u"project/system/title.tlg",
+          "PIMG resource did not retain its resource folder");
+    check(find(u"file://./game/krkrpatch.dll") == u"krkrpatch.dll", "lost default EVB root");
+    check(find(u"evb://./project/system/intro.ks").empty(), "resolved EVB path was redirected");
+
+    for (auto directory : {u"file://./game/scenario/", u"file://./game/scn.xp3>scenario/"}) {
+        std::vector<std::u16string_view> names;
+        paths.list_project(entries, directory, u'>', [&](auto leaf) { names.push_back(leaf); });
+        check(std::find(names.begin(), names.end(), u"new.ks") != names.end(),
+              "EVB-only patch not listed on auto path");
+        check(std::find(names.begin(), names.end(), u"title.tlg") == names.end(),
+              "PIMG file incorrectly listed on ordinary auto path");
+    }
+
+    entries.erase(u"krkrpatch.dll");
+    paths.detect_patch_root(entries);
+    check(find(u"file://./game/new.ks").empty(), "plain Project folder activated patch lookup");
+    check(find(u"file://./game/scn.xp3>scenario/intro.ks") == u"scenario/intro.ks",
+          "plain EVB overlay did not retain exact-path lookup");
+}
+
 void test_reader() {
     TestDirectory temp;
     const auto file = temp.path / "game.pck";
@@ -286,6 +355,7 @@ void verify_file(const char* filename, const char* path, const char* expected) {
 int main(int argc, char** argv) try {
     if (argc == 2 && std::string_view(argv[1]) == "--self-test") {
         test_reader();
+        test_patch_root();
         std::cout << "EVB reader tests passed\n";
     } else if (argc == 5 && std::string_view(argv[1]) == "--verify") {
         verify_file(argv[2], argv[3], argv[4]);
