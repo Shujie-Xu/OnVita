@@ -1,0 +1,10 @@
+# bench: four compute kernels, run natively and as x86 guest code, to measure the emulator's overhead.
+if(VITA)
+    include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
+    add_executable(bench bench.c main_vita.c)
+    target_link_libraries(bench xp SceAppMgr_stub SceIofilemgr_stub SceKernelThreadMgr_stub)
+    vita_create_self(bench.bin bench UNSAFE)
+else()
+    add_executable(bench bench.c main_host.c)
+    target_link_libraries(bench xp)
+endif()
