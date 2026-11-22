@@ -85,7 +85,7 @@ template<class T> constexpr size_t callback_words() {
 #define XPK_CALLBACK(name, C, words) if constexpr (std::is_same_v<T, C>) return words;
 #include "xpk_callbacks.inc"
 #undef XPK_CALLBACK
-    return 0;
+    return SIZE_MAX;
 }
 thread_local std::exception_ptr pending;
 void (*rethrow_hook)() = nullptr;
@@ -133,7 +133,12 @@ template<class I> I* create_proxy(uint32_t guest) {
 
 template<class T> struct callback_bridge;
 template<class T> T from_pointer(uint32_t address) {
-    if constexpr (callback<T>) return xp_is_guest_code(address) ? callback_bridge<T>::wrap(address, callback_words<T>()) : reinterpret_cast<T>(address);
+    if constexpr (callback<T>) {
+        if (!xp_is_guest_code(address)) return reinterpret_cast<T>(address);
+        if constexpr (callback_words<T>() == SIZE_MAX)
+            throw std::runtime_error("xpk: callback declaration absent from SDK");
+        else return callback_bridge<T>::wrap(address, callback_words<T>());
+    }
     else {
         using I = std::remove_cv_t<std::remove_pointer_t<T>>;
         if constexpr (interface_type<I>::id >= 0) {

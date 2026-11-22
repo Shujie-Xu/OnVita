@@ -6,6 +6,7 @@
 #include "XP3Archive.h"
 #include "EventIntf.h"
 #include "PluginImpl.h"
+#include "GraphicsLoaderIntf.h"
 #include "combase.h"
 #include "transhandler.h"
 #include <algorithm>
@@ -93,6 +94,11 @@ tTJSVariant& closure_argument(tTJSVariant* value, tTJSVariantClosure closure) {
     return *value;
 }
 double real_result(tTJSVariant*) { return 1.25; }
+unsigned graphic_registrations;
+void register_graphics(const ttstr&, tTVPGraphicLoadingHandlerForPlugin, tTVPGraphicHeaderLoadingHandlerForPlugin,
+                       tTVPGraphicSaveHandlerForPlugin, tTVPGraphicAcceptSaveHandler, void*) {
+    ++graphic_registrations;
+}
 uint64_t guest_stat(uint32_t* args, void*) {
     if (!args[1]) return static_cast<uint32_t>(E_INVALIDARG);
     auto words = reinterpret_cast<uint32_t*>(args[1]);
@@ -443,6 +449,26 @@ int main() {
         try { xpk_add_export("absent", reinterpret_cast<void*>(&real_result)); } catch (const std::invalid_argument&) { invalid_export = true; }
         require(invalid_export, "unknown export registration");
         std::puts("PASS typed exports: variants/references, hidden class/EAX, by-value closure, x87 real, exception restore and empty/missing queries");
+
+        const char* graphics_name = "void ::TVPRegisterGraphicLoadingHandler(const ttstr &,tTVPGraphicLoadingHandlerForPlugin,tTVPGraphicHeaderLoadingHandlerForPlugin,tTVPGraphicSaveHandlerForPlugin,tTVPGraphicAcceptSaveHandler,void *)";
+        xpk_add_export(graphics_name, reinterpret_cast<void*>(&register_graphics));
+        auto graphics = export_address(graphics_name);
+        ttstr extension(TJS_W("test"));
+        require(xp_call(graphics, &result, 6, address(&extension), 0, 0, 0, 0, 0) && graphic_registrations == 1, "null missing-SDK callbacks pass unchanged");
+        auto native_callback = +[](void*, const ttstr&, iTJSDispatch2**) -> bool { return true; };
+        require(xp_call(graphics, &result, 6, address(&extension), 0, 0, 0, reinterpret_cast<uint32_t>(native_callback), 0) && graphic_registrations == 2, "native callback requires no guest wrapper");
+        for (unsigned argument = 1; argument <= 4; ++argument) {
+            uint32_t arguments[] = {address(&extension), 0, 0, 0, 0, 0};
+            arguments[argument] = function;
+            uint64_t callback_result;
+            require(!xp_call_ex(graphics, 0, &callback_result, 6, arguments), "typed crossing rejects SDK-absent guest callback");
+            bool rejected = false;
+            try { xpk_rethrow(); }
+            catch (const std::runtime_error& error) { rejected = !std::strcmp(error.what(), "xpk: callback declaration absent from SDK"); }
+            require(rejected && graphic_registrations == 2, "SDK-absent callback rejected before native function");
+        }
+        require(xp_call(graphics, &result, 6, address(&extension), 0, 0, 0, 0, 0) && graphic_registrations == 3, "callback rejection recovery");
+        std::puts("PASS typed export rejects all SDK-absent graphics callbacks, permits null/native callbacks and recovers");
 
         NativeDispatch native_dispatch;
         auto native_table = *reinterpret_cast<uint32_t**>(&native_dispatch);
