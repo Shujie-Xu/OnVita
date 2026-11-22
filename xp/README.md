@@ -78,6 +78,18 @@ The synthetic `xp_win32_window` fixture exercises guest window callbacks and sub
 waits, timer dispatch and thread initialization, paint validation, menu and DC state, dialog
 cancellation, and PE string, cursor and bitmap resources on the ARM and x86 test builds.
 
+### Controllers
+
+`xinput1_1.dll` through `xinput1_4.dll` and `xinput9_1_0.dll` expose their documented named
+XInput functions. The host can attach one pad at user index 0 with `xp_set_xinput` and provide
+optional vibration. With no connected pad, queries return `ERROR_DEVICE_NOT_CONNECTED`. The
+virtual controller reports wired power and no audio endpoints. Keystrokes are generated from
+button, trigger, and stick changes observed when the guest polls `XInputGetKeystroke`.
+
+`dinput8.dll!DirectInput8Create` returns an ANSI or Unicode `IDirectInput8` COM interface.
+Enumeration succeeds with an empty device list, and opening a device returns
+`DIERR_DEVICENOTREG`. Control panel and device configuration calls return `E_NOTIMPL`.
+
 ## Measured overhead
 
 `test/bench` on a PS Vita (default clock, optimised build), guest time over native time.

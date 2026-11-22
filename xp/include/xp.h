@@ -46,6 +46,25 @@ void xp_fail(const char* reason);
 const char* xp_last_failure(void);
 
 uint32_t xp_win32(const char* dll, const char* name);
+
+typedef struct xp_xinput_gamepad {
+    uint16_t buttons; // XINPUT_GAMEPAD_* bitmask
+    uint8_t left_trigger, right_trigger;
+    int16_t left_x, left_y, right_x, right_y;
+} xp_xinput_gamepad;
+
+typedef struct xp_xinput_state {
+    uint32_t packet_number;
+    xp_xinput_gamepad gamepad;
+} xp_xinput_state;
+
+typedef int (*xp_xinput_poll)(void* user, xp_xinput_state* state);
+typedef void (*xp_xinput_vibrate)(void* user, uint16_t left_motor, uint16_t right_motor);
+// Registers XInput user 0. Poll returns nonzero when connected and updates packet_number
+// when input changes. Pass NULL poll to unregister, or NULL vibrate for a pad without rumble.
+// Callbacks run synchronously on the calling thread, one at a time. Do not reenter xp from them.
+void xp_set_xinput(xp_xinput_poll poll, xp_xinput_vibrate vibrate, void* user);
+
 void* xp_alloc(uint32_t size);
 // Copies host instructions into process-lifetime executable memory; NULL on empty input or failure.
 void* xp_host_code(const void* code, size_t size);
