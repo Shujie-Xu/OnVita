@@ -11,7 +11,10 @@
 #include "x86emu.h"
 #include "x86run.h"
 #include "emu/x86emu_private.h"
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-variable"  // upstream header, kept unmodified
 #include "emu/x87emu_private.h"
+#pragma GCC diagnostic pop
 #include "emu/x86run_private.h"
 
 extern FILE* ftrace;
@@ -37,6 +40,7 @@ static pthread_mutex_t trap_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_key_t thread_key;
 static pthread_once_t init_once = PTHREAD_ONCE_INIT;
 static uint32_t next_id, peb[32];
+static xp_foreign_fn foreign;
 
 static guest_thread* current_thread(void) {
     guest_thread* t = pthread_getspecific(thread_key);
@@ -85,21 +89,93 @@ void xp_failf(const char* format, ...) {
 void xp_fail(const char* reason) { xp_failf("%s", reason); }
 const char* xp_last_failure(void) { return current_thread()->failure; }
 
+// Sorted, nonoverlapping guest address ranges. Unloading removes the range so a
+// native allocation that reuses the same address still goes through xp_foreign.
+typedef struct { uintptr_t start, end; } code_range;
+static code_range* code_ranges;
+static size_t range_count, range_capacity;
+static pthread_mutex_t code_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static size_t code_range_after(uintptr_t address) {
+    size_t lo = 0, hi = range_count;
+    while (lo < hi) {
+        size_t i = lo + (hi - lo) / 2;
+        if (code_ranges[i].end <= address) lo = i + 1;
+        else hi = i;
+    }
+    return lo;
+}
+
+static void replace_ranges(size_t first, size_t last, const code_range* ranges, size_t count) {
+    size_t needed = range_count - (last - first) + count;
+    if (needed > range_capacity) {
+        size_t capacity = range_capacity ? range_capacity * 2 : 16;
+        code_range* resized = realloc(code_ranges, capacity * sizeof *code_ranges);
+        if (!resized) abort();
+        range_capacity = capacity;
+        code_ranges = resized;
+    }
+    memmove(code_ranges + first + count, code_ranges + last, (range_count - last) * sizeof *code_ranges);
+    memcpy(code_ranges + first, ranges, count * sizeof *code_ranges);
+    range_count = needed;
+}
+
+int xp_is_guest_code(uintptr_t address) {
+    pthread_mutex_lock(&code_lock);
+    size_t i = code_range_after(address);
+    int found = i < range_count && code_ranges[i].start <= address;
+    pthread_mutex_unlock(&code_lock);
+    return found;
+}
+
 void xp_code(void* start, size_t size) {
+    uintptr_t address = (uintptr_t)start;
+    if (!size || size > UINTPTR_MAX - address) return;
 #ifdef DYNAREC
-    setProtection((uintptr_t)start, size, 7); // guest pages stay writable on Vita
+    setProtection(address, size, 7); // guest pages stay writable on Vita
+#endif
+    pthread_mutex_lock(&code_lock);
+    code_range merged = {address, address + size};
+    size_t first = code_range_after(address);
+    if (first && code_ranges[first - 1].end == address) --first;
+    size_t last = first;
+    while (last < range_count && code_ranges[last].start <= merged.end) {
+        if (code_ranges[last].start < merged.start) merged.start = code_ranges[last].start;
+        if (code_ranges[last].end > merged.end) merged.end = code_ranges[last].end;
+        ++last;
+    }
+    replace_ranges(first, last, &merged, 1);
+    pthread_mutex_unlock(&code_lock);
+}
+
+void xp_flush_code(void* start, size_t size) {
+#ifdef DYNAREC
+    // Mark old blocks for revalidation. Another guest thread may still be executing one.
+    cleanDBFromAddressRange((uintptr_t)start, size, 0);
 #else
     (void)start; (void)size;
 #endif
 }
 
 void xp_invalidate_code(void* start, size_t size) {
+    uintptr_t address = (uintptr_t)start, end = address + size;
+    if (!size || end < address) return;
+    pthread_mutex_lock(&code_lock);
+    size_t first = code_range_after(address), last = code_range_after(end - 1);
+    if (last < range_count && code_ranges[last].start < end) ++last;
+    if (first < last) {
+        code_range remaining[2];
+        size_t count = 0;
+        if (code_ranges[first].start < address)
+            remaining[count++] = (code_range){code_ranges[first].start, address};
+        if (code_ranges[last - 1].end > end)
+            remaining[count++] = (code_range){end, code_ranges[last - 1].end};
+        replace_ranges(first, last, remaining, count);
+    }
+    pthread_mutex_unlock(&code_lock);
+    xp_flush_code(start, size);
 #ifdef DYNAREC
-    // Mark old blocks for revalidation. Another guest thread may still be executing one.
-    cleanDBFromAddressRange((uintptr_t)start, size, 0);
-    freeProtection((uintptr_t)start, size);
-#else
-    (void)start; (void)size;
+    freeProtection(address, size);
 #endif
 }
 
@@ -109,10 +185,20 @@ uint32_t xp_return_address(void) {
     return t->depth ? *(uint32_t*)R_ESP : 0;
 }
 
-void xp_return_double(double value) {
+void xp_return_real(double value) {
     x86emu_t* emu = current_thread()->emu;
     fpu_do_push(emu);
     ST0.d = value;
+}
+
+static void leave_host(x86emu_t* emu, guest_thread* thread, uint32_t* stack,
+                       uint32_t return_address, uint64_t result, unsigned popped, int resumed) {
+    if (thread->failed || thread->return_to) { R_EIP = (uintptr_t)trap_code; return; }
+    if (resumed) return;
+    R_EAX = (uint32_t)result;
+    R_EDX = (uint32_t)(result >> 32);
+    R_ESP = (uintptr_t)(stack + 1 + popped);
+    R_EIP = return_address;
 }
 
 // Each nested call has its own return address so guest exception unwinding
@@ -131,12 +217,36 @@ static void run_trap(x86emu_t* emu, uintptr_t index) {
     thread->trap_resumed = &resumed;
     uint64_t result = t->fn(stack + 1, t->user);
     thread->trap_resumed = outer;
-    if (thread->failed || thread->return_to) { R_EIP = (uintptr_t)trap_code; return; }
-    if (resumed) return;
-    R_EAX = (uint32_t)result;
-    R_EDX = (uint32_t)(result >> 32);
-    R_ESP = (uintptr_t)stack + 4 + (t->convention == XP_STDCALL ? 4 * t->nargs : 0);
-    R_EIP = return_address;
+    leave_host(emu, thread, stack, return_address, result, t->convention == XP_STDCALL ? t->nargs : 0, resumed);
+}
+
+void xp_foreign(xp_foreign_fn handler) { __atomic_store_n(&foreign, handler, __ATOMIC_RELEASE); }
+
+// box86 asks this before using the interpreter at an untranslated address.
+int xp_left_guest_code(void) {
+    guest_thread* thread = current_thread();
+    x86emu_t* emu = thread->emu;
+    uint32_t target = R_EIP;
+    if (xp_is_guest_code(target)) return 0;
+    xp_foreign_fn handler = __atomic_load_n(&foreign, __ATOMIC_ACQUIRE);
+    uint32_t* stack = (uint32_t*)R_ESP;
+    uint32_t return_address = 0;
+    uint64_t result = 0;
+    int resumed = 0, popped = -1;
+    if (handler) {
+        return_address = stack[0];
+        int* outer = thread->trap_resumed;
+        thread->trap_resumed = &resumed;
+        popped = handler(target, stack + 1, &result);
+        thread->trap_resumed = outer;
+    }
+    if (popped < 0) {
+        xp_failf("guest jumped to %p, which is not guest code", (void*)(uintptr_t)target);
+        R_EIP = (uintptr_t)trap_code;
+        return 1;
+    }
+    leave_host(emu, thread, stack, return_address, result, popped, resumed);
+    return 1;
 }
 
 void x86Int3(x86emu_t* emu) {

@@ -12,6 +12,9 @@ enum { XP_STDCALL = 0, XP_CDECL = 1 };
 // A host function callable from guest code. `args` points at the guest stack arguments.
 typedef uint64_t (*xp_host_fn)(uint32_t* args, void* user);
 
+// For a host function standing for one that returns float or double: call this before returning.
+void xp_return_real(double value);
+
 typedef struct xp_module {
     uint8_t* base;
     uint32_t size;
@@ -29,8 +32,14 @@ int xp_load_file(xp_module* module, const char* path);
 uint32_t xp_export(const xp_module* module, const char* name);
 // Calls guest code; returns 0 when the call was aborted by xp_fail().
 int xp_call(uint32_t address, uint32_t* result, int nargs, ...);
-// Declares guest code, so that it may be translated instead of interpreted.
+// Called when guest code jumps to an address that was not declared as code, which is how it calls a
+// method of a host object. The handler returns how many stack arguments the callee removes, or -1.
+// Only seen under the dynarec; the interpreter does not check where it is.
+typedef int (*xp_foreign_fn)(uint32_t target, uint32_t* args, uint64_t* result);
+void xp_foreign(xp_foreign_fn handler);
+// Declares guest code. Only declared code is run as x86; under the dynarec it is translated.
 void xp_code(void* start, size_t size);
+int xp_is_guest_code(uintptr_t address);
 void xp_fail(const char* reason);
 const char* xp_last_failure(void);
 

@@ -14,3 +14,5 @@ Local changes are in `onvita.patch` (six files, all marked `OnVita` in the sourc
 - `custommem.c`: translated code is allocated from the Vita VM block; the mutexes are initialised before
   the first allocation. Vita lacks `dlfcn.h` and skips the `dlsym` call.
 - `emu/x86run_private.c`: Vita uses the existing `dladdr` fallback from `src/vita/compat.h`.
+- `dynarec/dynarec.c`, `dynarec/dynablock.c`: an address outside declared guest code is passed to
+  `xp_left_guest_code` for host dispatch.

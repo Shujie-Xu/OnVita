@@ -75,7 +75,7 @@ static int relocate(xp_module* m, uint32_t delta) {
 void xp_pe_unmap(xp_module* m) {
     if (!m->base) return;
     xp_forget_image(m);
-    xp_invalidate_code(m->base, m->size);
+    xp_invalidate_code(m->base, (m->size + XP_PAGE_SIZE - 1) & ~(XP_PAGE_SIZE - 1));
 #ifdef __linux__
     munmap(m->base, m->size);
 #else

@@ -101,3 +101,25 @@
  #include <stdint.h>
  #include <stdio.h>
  #include <stdlib.h>
+--- a/src/dynarec/dynablock.c
++++ b/src/dynarec/dynablock.c
+@@ -263,6 +263,7 @@ static dynablock_t* internalDBGetBlock(x86emu_t* emu, uintptr_t addr, uintptr_t
+ dynablock_t* DBGetBlock(x86emu_t* emu, uintptr_t addr, int create)
+ {
+-    if(isInHotPage(addr))
++    extern int xp_is_guest_code(uintptr_t address);  // OnVita: host code is called, never translated
++    if(isInHotPage(addr) || !xp_is_guest_code(addr))
+         return NULL;
+     dynablock_t *db = internalDBGetBlock(emu, addr, addr, create, 1);
+     if(db && db->done && db->block && getNeedTest(addr)) {
+--- a/src/dynarec/dynarec.c
++++ b/src/dynarec/dynarec.c
+@@ -183,6 +183,8 @@ int DynaRun(x86emu_t* emu)
+                 dynarec_log(LOG_DEBUG, "%04d|Running Interpreter @%p, emu=%p\n", GetTID(), (void*)R_EIP, emu);
+                 if(box86_dynarec_test)
+                     emu->test.clean = 0;
++                extern int xp_left_guest_code(void);  // OnVita: a call into host code
++                if(!xp_left_guest_code())
+                 Run(emu, 1);
+             } else {
+                 dynarec_log(LOG_DEBUG, "%04d|Running DynaRec Block @%p (%p) of %d x86 insts (hash=0x%x) emu=%p\n", GetTID(), (void*)R_EIP, block->block, block->isize, block->hash, emu);

@@ -286,8 +286,8 @@ static double double_arg(const uint32_t* args, unsigned i) {
     memcpy(&d, args + i, 8);
     return d;
 }
-#define MATH1(name) FN(c_##name) { xp_return_double(name(double_arg(args, 0))); return 0; }
-#define MATH2(name) FN(c_##name) { xp_return_double(name(double_arg(args, 0), double_arg(args, 2))); return 0; }
+#define MATH1(name) FN(c_##name) { xp_return_real(name(double_arg(args, 0))); return 0; }
+#define MATH2(name) FN(c_##name) { xp_return_real(name(double_arg(args, 0), double_arg(args, 2))); return 0; }
 MATH1(sqrt)
 MATH1(sin)
 MATH1(cos)
@@ -301,8 +301,8 @@ MATH1(fabs)
 MATH2(pow)
 MATH2(fmod)
 MATH2(atan2)
-FN(c_atof) { xp_return_double(atof(S(0))); return 0; }
-FN(c_strtod) { xp_return_double(strtod(S(0), P(1))); return 0; }
+FN(c_atof) { xp_return_real(atof(S(0))); return 0; }
+FN(c_strtod) { xp_return_real(strtod(S(0), P(1))); return 0; }
 FN(c_rand) { return rand(); }
 FN(c_srand) { srand(A(0)); return 0; }
 

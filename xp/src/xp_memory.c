@@ -421,7 +421,9 @@ FN(VirtualProtect) {
         if (count && count <= r->pages - first && !memchr(r->protect + first, 0, count)) {
             *(uint32_t*)P(3) = r->protect[first];
             memset(r->protect + first, A(2), count);
-            if (A(2) & 0xf0) xp_code((void*)(uintptr_t)(r->base + first * PAGE), count * PAGE);
+            void* start = (void*)(uintptr_t)(r->base + first * PAGE);
+            if (A(2) & 0xf0) xp_code(start, count * PAGE);
+            else xp_invalidate_code(start, count * PAGE);
             ok = 1;
         }
     }
@@ -451,8 +453,7 @@ FN(VirtualQuery) {
 
 FN(FlushInstructionCache) {
     if (A(0) != UINT32_MAX || !P(1) || !A(2)) return xp_error(WIN_INVALID_PARAMETER, 0);
-    xp_invalidate_code(P(1), A(2));
-    xp_code(P(1), A(2));
+    xp_flush_code(P(1), A(2));
     return 1;
 }
 

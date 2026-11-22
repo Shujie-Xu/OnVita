@@ -13,6 +13,8 @@ target_compile_options(xp PRIVATE -Wall -Wextra)
 
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm")
     target_compile_definitions(xp PRIVATE DYNAREC ARM mprotect=xp_mprotect)
+    set(XP_ARM -marm)  # translated code calls into this library as ARM, never Thumb
+    target_compile_options(xp PRIVATE ${XP_ARM})
     list(APPEND BOX86_SOURCES ${BOX86}/custommem.c ${BOX86}/rbtree.c ${BOX86}/dynarec/dynablock.c ${BOX86}/dynarec/dynarec.c
         ${BOX86}/dynarec/dynarec_arm.c ${BOX86}/dynarec/dynarec_arm_functions.c ${BOX86}/dynarec/dynarec_arm_jmpnext.c
         ${BOX86}/dynarec/arm_printer.c ${BOX86}/dynarec/x86test.c ${BOX86}/dynarec/arm_prolog.S ${BOX86}/dynarec/arm_epilog.S
@@ -36,7 +38,7 @@ target_sources(xp PRIVATE $<TARGET_OBJECTS:xp_box86>)
 foreach(target xp_box86 ${BOX86_OBJECTS})
     target_include_directories(${target} PRIVATE $<TARGET_PROPERTY:xp,INCLUDE_DIRECTORIES>)
     target_compile_definitions(${target} PRIVATE $<TARGET_PROPERTY:xp,COMPILE_DEFINITIONS>)
-    target_compile_options(${target} PRIVATE -w)  # upstream code, kept unmodified
+    target_compile_options(${target} PRIVATE -w ${XP_ARM})  # upstream code, kept unmodified
     if(VITA)
         target_compile_options(${target} PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/src/vita/compat.h)
     endif()
