@@ -71,5 +71,8 @@ uint32_t xp_system_proc(uint32_t module, const char* name);
 uint32_t xp_system_module(const char* dll);
 const char* xp_system_name(uint32_t module);
 uint32_t xp_heap_process(void);
+enum { XP_PAGE_SIZE = 4096 };
+int xp_record_image(const xp_module* m, const uint8_t* protection, uint32_t pages);
+void xp_forget_image(const xp_module* m);
 void xp_fls_cleanup(void);
 int xp_dll_thread_notify(uint32_t reason);

@@ -74,6 +74,7 @@ static int relocate(xp_module* m, uint32_t delta) {
 
 void xp_pe_unmap(xp_module* m) {
     if (!m->base) return;
+    xp_forget_image(m);
     xp_invalidate_code(m->base, m->size);
 #ifdef __linux__
     munmap(m->base, m->size);
@@ -81,6 +82,28 @@ void xp_pe_unmap(xp_module* m) {
     free(m->base);
 #endif
     *m = (xp_module){0};
+}
+
+static int record_pages(const xp_module* m, uint32_t headers, const uint8_t* section, uint32_t nsect) {
+    uint32_t pages = (m->size + XP_PAGE_SIZE - 1) / XP_PAGE_SIZE;
+    uint8_t* protection = calloc(pages, 1);
+    if (!protection) return 0;
+    memset(protection, 2, (headers + XP_PAGE_SIZE - 1) / XP_PAGE_SIZE); // readable headers
+    for (uint32_t i = 0; i < nsect; ++i, section += 40) {
+        uint32_t rva = U32(section + 12), bytes = U32(section + 8);
+        if (!bytes) bytes = U32(section + 16);
+        if (!bytes) continue;
+        if (!span(m->size, rva, bytes)) { free(protection); return 0; }
+        unsigned permissions = U32(section + 36) >> 29; // execute, read, write
+        uint32_t end = (rva + bytes + XP_PAGE_SIZE - 1) / XP_PAGE_SIZE;
+        for (uint32_t page = rva / XP_PAGE_SIZE; page < end; ++page) protection[page] |= permissions;
+        if (permissions & 1) xp_code(m->base + rva, bytes);
+    }
+    static const uint8_t page_flags[] = {1, 0x10, 2, 0x20, 4, 0x40, 4, 0x40};
+    for (uint32_t i = 0; i < pages; ++i) protection[i] = page_flags[protection[i]];
+    int ok = xp_record_image(m, protection, pages);
+    free(protection);
+    return ok;
 }
 
 int xp_pe_map(xp_module* m, const uint8_t* image, size_t length, int mapped) {
@@ -102,8 +125,9 @@ int xp_pe_map(xp_module* m, const uint8_t* image, size_t length, int mapped) {
     if (p == MAP_FAILED) return 0;
     base = p;
 #else
-    if (posix_memalign((void**)&base, 4096, size)) return 0;
-    memset(base, 0, size);
+    uint32_t allocation = (size + XP_PAGE_SIZE - 1) & ~(XP_PAGE_SIZE - 1);
+    if (posix_memalign((void**)&base, XP_PAGE_SIZE, allocation)) return 0;
+    memset(base, 0, allocation);
 #endif
     *m = (xp_module){base, size, entry};
     if (mapped) memcpy(base, image, length < size ? length : size);
@@ -118,12 +142,7 @@ int xp_pe_map(xp_module* m, const uint8_t* image, size_t length, int mapped) {
         }
     }
     if (!relocate(m, GUEST(base) - preferred)) goto error;
-    const uint8_t* section = opt + opt_size;
-    for (uint32_t i = 0; i < nsect; ++i, section += 40) {
-        uint32_t rva = U32(section + 12), bytes = U32(section + 8);
-        if (!bytes) bytes = U32(section + 16);
-        if (bytes && (U32(section + 36) & 0x20000000) && span(size, rva, bytes)) xp_code(base + rva, bytes);
-    }
+    if (!record_pages(m, headers, opt + opt_size, nsect)) goto error;
     return 1;
 error:
     xp_pe_unmap(m);

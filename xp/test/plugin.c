@@ -166,6 +166,13 @@ static int files(void) {
 static int modules(void) {
     HMODULE module;
     wchar_t filename[260];
+    MEMORY_BASIC_INFORMATION page;
+    DWORD old;
+    CHECK(VirtualQuery((void*)modules, &page, sizeof page) == sizeof page &&
+          page.Type == MEM_IMAGE && page.State == MEM_COMMIT && page.AllocationBase == self &&
+          page.Protect == PAGE_EXECUTE_READ);
+    CHECK(VirtualProtect((void*)modules, 1, PAGE_EXECUTE_READWRITE, &old) && old == PAGE_EXECUTE_READ);
+    CHECK(VirtualProtect((void*)modules, 1, PAGE_EXECUTE_READ, &old) && old == PAGE_EXECUTE_READWRITE);
     CHECK(GetModuleHandleA("xp_c.dll") == self && GetModuleFileNameW(self, filename, 260));
     CHECK(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                              (const wchar_t*)modules, &module) && module == self);

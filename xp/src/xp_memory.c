@@ -248,14 +248,36 @@ FN(GlobalReAlloc) {
     return A(0);
 }
 
-enum { PAGE = 4096, GRANULARITY = 65536, COMMIT = 0x1000, RESERVE = 0x2000,
-       DECOMMIT = 0x4000, RELEASE = 0x8000, FREE = 0x10000, PRIVATE = 0x20000 };
+enum { PAGE = XP_PAGE_SIZE, GRANULARITY = 65536, COMMIT = 0x1000, RESERVE = 0x2000,
+       DECOMMIT = 0x4000, RELEASE = 0x8000, FREE = 0x10000, PRIVATE = 0x20000, IMAGE = 0x1000000 };
 typedef struct region {
     struct region* next;
-    uint32_t base, pages, initial;
+    uint32_t base, pages, initial, type;
     uint8_t protect[];
 } region;
 static region* regions;
+
+int xp_record_image(const xp_module* m, const uint8_t* protection, uint32_t pages) {
+    region* r = malloc(sizeof *r + pages);
+    if (!r) return 0;
+    r->base = GUEST(m->base); r->pages = pages; r->initial = 0x80; r->type = IMAGE;
+    memcpy(r->protect, protection, pages);
+    pthread_mutex_lock(&memory_lock);
+    r->next = regions;
+    regions = r;
+    pthread_mutex_unlock(&memory_lock);
+    return 1;
+}
+
+void xp_forget_image(const xp_module* m) {
+    pthread_mutex_lock(&memory_lock);
+    region** link = &regions;
+    while (*link && ((*link)->base != GUEST(m->base) || (*link)->type != IMAGE)) link = &(*link)->next;
+    region* old = *link;
+    if (old) *link = old->next;
+    pthread_mutex_unlock(&memory_lock);
+    free(old);
+}
 
 static region* find_region(uint32_t addr) {
     for (region* r = regions; r; r = r->next)
@@ -333,6 +355,7 @@ FN(VirtualAlloc) {
                 r->base = GUEST(reserve_pages(base, pages * PAGE));
                 r->pages = pages;
                 r->initial = prot;
+                r->type = PRIVATE;
                 if (r->base && (!(flags & COMMIT) || commit_pages(r, 0, pages, prot))) {
                     r->next = regions;
                     regions = r;
@@ -344,7 +367,7 @@ FN(VirtualAlloc) {
                 }
             }
         }
-    } else if (r) {
+    } else if (r && r->type == PRIVATE) {
         uint32_t first = (addr - r->base) / PAGE, count = page_span(addr & (PAGE - 1), A(1));
         if (count && count <= r->pages - first && commit_pages(r, first, count, prot))
             result = r->base + first * PAGE;
@@ -361,13 +384,13 @@ FN(VirtualFree) {
     while (*list && addr - (*list)->base >= (*list)->pages * PAGE) list = &(*list)->next;
     region* r = *list;
     int ok = 0;
-    if (r && flags == RELEASE && addr == r->base && !size) {
+    if (r && r->type == PRIVATE && flags == RELEASE && addr == r->base && !size) {
         xp_invalidate_code(P(0), r->pages * PAGE);
         release_pages(P(0), r->pages * PAGE);
         *list = r->next;
         free(r);
         ok = 1;
-    } else if (r && flags == DECOMMIT) {
+    } else if (r && r->type == PRIVATE && flags == DECOMMIT) {
         uint32_t first = (addr - r->base) / PAGE;
         uint32_t count = !size && !first ? r->pages : page_span(addr & (PAGE - 1), size);
         if (count && count <= r->pages - first) {
@@ -415,7 +438,7 @@ FN(VirtualQuery) {
         uint32_t first = (addr - r->base) / PAGE, end = first + 1, prot = r->protect[first];
         while (end < r->pages && r->protect[end] == prot) ++end;
         info[1] = r->base; info[2] = r->initial; info[3] = (end - first) * PAGE;
-        info[4] = prot ? COMMIT : RESERVE; info[5] = prot; info[6] = PRIVATE;
+        info[4] = prot ? COMMIT : RESERVE; info[5] = prot; info[6] = r->type;
     } else {
         uint64_t bound = UINT64_C(1) << 32;
         for (r = regions; r; r = r->next) if (r->base > addr && r->base < bound) bound = r->base;
