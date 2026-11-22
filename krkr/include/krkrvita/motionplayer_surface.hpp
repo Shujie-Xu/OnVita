@@ -81,7 +81,7 @@ class KrkrVitaMotionPlayer {
         tags = [];
         variableKeys = [];
     }
-    function play(name, flags) { global.__dbgN++; if (global.__dbgN < 40 || global.__dbgN % 50000 == 0) Debug.message("DBG play n=" + global.__dbgN + " m=" + motion);
+    function play(name, flags) {
         motion = name;
         tickCount = 0;
         lastTime = 0;
@@ -90,9 +90,9 @@ class KrkrVitaMotionPlayer {
         playing = (name != "normal" && name != "status");
         return void;
     }
-    function stop() { global.__dbgN++; if (global.__dbgN < 40 || global.__dbgN % 50000 == 0) Debug.message("DBG stop n=" + global.__dbgN + " m=" + motion); playing = false; allplaying = false; return void; }
-    function skipToSync() { global.__dbgN++; if (global.__dbgN < 40 || global.__dbgN % 50000 == 0) Debug.message("DBG skipToSync n=" + global.__dbgN + " m=" + motion); playing = false; allplaying = false; return void; }
-    function progress(interval) { global.__dbgN++; if (global.__dbgN < 40 || global.__dbgN % 50000 == 0) Debug.message("DBG progress n=" + global.__dbgN + " m=" + motion);
+    function stop() { playing = false; allplaying = false; return void; }
+    function skipToSync() { playing = false; allplaying = false; return void; }
+    function progress(interval) {
         if (interval !== void) {
             tickCount += +interval;
             lastTime = tickCount;
@@ -110,8 +110,8 @@ class KrkrVitaMotionPlayer {
     function getRot() { return angleDeg; }
     function setRotate(value) { angleDeg = value; return void; }
     function setColor(value) { color = value; return void; }
-    function skip() { global.__dbgN++; if (global.__dbgN < 40 || global.__dbgN % 50000 == 0) Debug.message("DBG skip n=" + global.__dbgN + " m=" + motion); return void; }
-    function pass() { global.__dbgN++; if (global.__dbgN < 40 || global.__dbgN % 50000 == 0) Debug.message("DBG pass n=" + global.__dbgN + " m=" + motion); return void; }
+    function skip() { return void; }
+    function pass() { return void; }
     function initPhysics() { return void; }
     function serialize() { return void; }
     function unserialize(data) { return void; }
@@ -151,20 +151,6 @@ global.Motion.PlayFlagJoin = 8;
 global.Motion.PlayFlagStealth = 16;
 global.Motion.Player.useD3D = 0;
 global.Motion.Player.enableD3D = %[];
-global.__dbgN = 0;
-global.__dbgF = function() {
-    try {
-        var c = kag.conductor;
-        var s = "DBG status=" + c.status + " waitUntil=";
-        try { s += Scripts.getObjectKeys(c.waitUntil).join(","); } catch(e) { s += "?"; }
-        try { s += " pending=" + c.pendings.count; } catch(e) {}
-        try { s += " inSleep=" + c.sleeping + " timerEnabled=" + c.timerEnabled; } catch(e) {}
-        Debug.message(s);
-    } catch(e) { Debug.message("DBG err " + e.message); }
-};
-global.__dbgT = new Timer(global.__dbgF, "");
-global.__dbgT.interval = 10000;
-global.__dbgT.enabled = true;
 )TJS";
 
 } // namespace krkrvita
