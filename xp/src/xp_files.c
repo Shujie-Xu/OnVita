@@ -63,6 +63,11 @@ typedef struct file {
 } file;
 
 static file* opened;
+static int same_file(const file* f, const struct stat* st, const char* path) {
+    return f->device == st->st_dev && f->inode == st->st_ino &&
+           (st->st_ino || (f->path && !strcmp(path, f->path)));
+}
+
 static void destroy_file(xp_handle* h) {
     file* f = (file*)h;
     pthread_mutex_lock(&files_lock);
@@ -92,8 +97,7 @@ static uint32_t create_file(uint32_t* args, int wide) {
     int existed = !stat(path, &st);
     if (existed) {
         for (file* f = opened; f; f = f->next) {
-            if (f->device == st.st_dev && f->inode == st.st_ino &&
-                (st.st_ino != 0 || (f->path && !strcmp(path, f->path))) &&
+            if (same_file(f, &st, path) &&
                 ((access & ~f->share) || (f->access & ~share))) {
                 error = WIN_SHARING_VIOLATION;
                 break;
@@ -359,11 +363,32 @@ FN(FindNextFileW) { return find_continue(args, 1); }
 FN(FindClose) { return xp_handle_close(A(0), XP_FIND); }
 
 enum { DELETE, MKDIR, RMDIR, SET_CWD };
+static uint32_t delete_file(const char* path) {
+    struct stat st;
+    pthread_mutex_lock(&files_lock);
+    uint32_t error = 0;
+    if (!lstat(path, &st)) {
+        for (file* f = opened; f; f = f->next) {
+            if (!(f->share & 4) && same_file(f, &st, path)) {
+                error = WIN_SHARING_VIOLATION;
+                break;
+            }
+        }
+    }
+    if (!error && unlink(path)) error = xp_errno(errno);
+    pthread_mutex_unlock(&files_lock);
+    return error;
+}
+
 static uint32_t path_op(const void* input, int wide, unsigned op) {
     char* path = file_path(input, wide);
     if (!path) return 0;
     int status = 0;
-    if (op == DELETE) status = unlink(path);
+    if (op == DELETE) {
+        uint32_t error = delete_file(path);
+        free(path);
+        return error ? xp_error(error, 0) : 1;
+    }
     if (op == MKDIR) status = mkdir(path, 0777);
     if (op == RMDIR) status = rmdir(path);
     if (op == SET_CWD) {

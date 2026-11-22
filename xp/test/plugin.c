@@ -132,6 +132,7 @@ static int files(void) {
     CHECK(f != INVALID_HANDLE_VALUE);
     CHECK(CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL) == INVALID_HANDLE_VALUE);
     CHECK(GetLastError() == ERROR_SHARING_VIOLATION);
+    CHECK(!DeleteFileW(path) && GetLastError() == ERROR_SHARING_VIOLATION);
     DWORD n;
     LARGE_INTEGER at;
     at.QuadPart = 0;
