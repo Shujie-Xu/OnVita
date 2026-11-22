@@ -23,4 +23,5 @@ Local changes are in `onvita.patch` (`diff -u` of each changed file against upst
 - Interpreter fixes found by `test/insn` against a real x86 CPU: flags after zero-count shifts and `SHLD`/`SHRD`,
   `SAHF` overflow flag, `AAM` zero flag, `FXAM` of double denormals, `FPREM`/`FPREM1`, `FICOM` m16, `PSIGND`,
   `PSRAW`/`PSRAD` large counts, `MIN`/`MAX` operand order, float-to-int range checks.
-- Dynarec fixes: downward `REP MOVS`, packed shifts by a register count, `UNPCKHPD` from memory.
+- Dynarec fixes: downward `REP MOVS`, packed shifts by a register count, `UNPCKHPD` from memory, carry flag of
+  `SAR` by 1 on bytes and words, adjust flag of `SBB` with a small immediate.

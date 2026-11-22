@@ -535,8 +535,12 @@ void emit_sar8c(dynarec_arm_t* dyn, int ninst, int s1, int32_t c, int s3, int s4
         SET_DFNONE(s4);
     }
     IFX(X_CF) {
-        MOV_REG_ASR_IMM5(s3, s1, c-1);
-        BFI(xFlags, s3, 0, 1);
+        if(c==1) {  // OnVita: an ASR #0 encoding shifts by 32
+            BFI(xFlags, s1, 0, 1);
+        } else {
+            MOV_REG_ASR_IMM5(s3, s1, c-1);
+            BFI(xFlags, s3, 0, 1);
+        }
     }
     MOV_REG_ASR_IMM5(s1, s1, c);
     IFX(X_PEND) {
@@ -810,8 +814,12 @@ void emit_sar16c(dynarec_arm_t* dyn, int ninst, int s1, int32_t c, int s3, int s
         SET_DFNONE(s4);
     }
     IFX(X_CF) {
-        MOV_REG_ASR_IMM5(s3, s1, c-1);
-        BFI(xFlags, s3, 0, 1);
+        if(c==1) {  // OnVita: an ASR #0 encoding shifts by 32
+            BFI(xFlags, s1, 0, 1);
+        } else {
+            MOV_REG_ASR_IMM5(s3, s1, c-1);
+            BFI(xFlags, s3, 0, 1);
+        }
     }
     MOV_REG_ASR_IMM5(s1, s1, c);
     IFX(X_PEND | X_ZF) {

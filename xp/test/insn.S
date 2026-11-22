@@ -58,6 +58,7 @@ code\@:
     .endif
 .endm
 .macro E
+    pushf; popl FLG(%ebp)  // before the call: flags are not live across one for the dynarec (safeflags=1)
     .if class == C_X87
     call leave_x87
     .elseif class == C_VEC
@@ -106,7 +107,6 @@ leave_vec:
     push $0x1f80; ldmxcsr (%esp); lea 4(%esp), %esp
 leave_int:
     mov %eax, 0(%ebp); mov %ecx, 4(%ebp); mov %edx, 8(%ebp); mov %ebx, 12(%ebp); mov %esi, 16(%ebp); mov %edi, 20(%ebp)
-    pushf; popl FLG(%ebp)
     ret
 
 // ---- integer ----
@@ -224,8 +224,8 @@ T "div", INT
 E
 T "idiv", INT
     cdq; or $1, %ecx; cmp $-1, %ecx; jne 1f; mov $3, %ecx; 1: idiv %ecx
-    mov %esi, %eax; cwd; or $2, %bx; idivw %bx
-    movsbw %dl, %ax; orb $2, M(0); idivb M(0)
+    mov %esi, %eax; cwd; or $2, %bx; and $-2, %bx; idivw %bx  # never 0 or -1
+    movsbw %dl, %ax; orb $2, M(0); andb $-2, M(0); idivb M(0)
 E
 T "bsf bsr", INT, 0x40
     bsf %ecx, %eax; SAVEF 60, 0x40

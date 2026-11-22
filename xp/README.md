@@ -47,7 +47,7 @@ Timings under qemu-arm or Vita3K do not predict these.
 
 The SSE2 guest build and the 16-bit PCM mix kernel have not been timed on a Vita yet. Under qemu-arm (relative
 only) the SSE2 build of the mix kernel runs about 4x faster than its x87/scalar build, and the whole SSE2 build
-about 1.1x faster than the x87 build. `bench` checks every guest result against what a real x86 CPU computes
+1.1-1.3x faster than the x87 build across runs. `bench` checks every guest result against what a real x86 CPU computes
 from the same blob; native C is no reference for x87 code because the compiler rounds differently.
 
 ## Instruction coverage
@@ -60,14 +60,14 @@ opcodes, `HLT`, `INT 3` and wild jumps end in `xp_fail`. Snippets passing (x86 i
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Snippets | 83 | 1 | 30 | 45 | 36 | 85 | 11 | 16 |
 | Interpreter (x86) | 83 | 1 | 18 | 45 | 34 | 82 | 11 | 16 |
-| Dynarec (qemu-arm) | ARM_INT | 1 | ARM_X87 | 45 | ARM_SSE | ARM_SSE2 | 11 | 15 |
+| Dynarec (qemu-arm) | 77 | 1 | 12 | 45 | 30 | 80 | 11 | 15 |
 
 What still differs, by design: x87 values are doubles (80-bit loads/stores, extended exponents, NaN payloads),
 non-default rounding modes, exception flags; on ARM also NEON flush-to-zero for single denormals, ARM default
 NaNs, `DIVPS` by reciprocal estimate (1-2 ulp), saturating instead of `0x80000000` out-of-range conversions,
-flags left by zero-count `CL` shifts and `NOT` after flag elimination, and `PMULHRSW` saturation. `cpuid`
-therefore reports MMX, SSE, SSE2 and SSE3 but not SSSE3; compiled plugin code does not depend on the
-differences listed above.
+flags left by zero-count `CL` shifts (upstream box86 behaviour), and `PMULHRSW` saturation. `cpuid`
+reports MMX, SSE, SSE2 and SSE3, whose remaining differences are only the floating-point edge cases above (a
+judgement, not a clean pass), and not SSSE3, the one group with an integer result that differs.
 
 ## Memory
 

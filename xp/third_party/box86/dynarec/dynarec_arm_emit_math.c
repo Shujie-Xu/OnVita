@@ -1446,8 +1446,8 @@ void emit_sbb32c(dynarec_arm_t* dyn, int ninst, int s1, int32_t c, int s3, int s
     }
     IFX(X_AF) {
         if(c>=0 && c<256) {
-            AND_IMM8(s4, s3, c);                // s4 = ~op1 & op2
-            ORR_IMM8(s3, s3, c, 0);             // s3 = ~op1 | op2
+            ORR_IMM8(s3, s4, c, 0);             // s3 = ~op1 | op2 (OnVita: s3 held the carry, ~op1 is in s4)
+            AND_IMM8(s4, s4, c);                // s4 = ~op1 & op2
         } else {
             ORR_REG_LSL_IMM5(s3, s4, s3, 0);
             PUSH(xSP, 1<<s3);
