@@ -247,10 +247,12 @@ uint16_t xp_case(uint16_t ch, int upper) {
 
 FN(GetStringTypeW) {
     int len = A(2);
-    if (A(0) < 1 || A(0) > 3 || !P(1) || !P(3) || len < -1 || !len)
+    unsigned type = A(0);
+    if ((type != 1 && type != 2 && type != 4) || !P(1) || !P(3) || len < -1 || !len)
         return xp_error(WIN_INVALID_PARAMETER, 0);
+    if (type == 4) type = 3; // CT_CTYPE3 occupies the third table column.
     if (len == -1) len = xp_wlen(P(1)) + 1;
-    for (int i = 0; i < len; ++i) ((uint16_t*)P(3))[i] = char_type(W(1)[i], A(0));
+    for (int i = 0; i < len; ++i) ((uint16_t*)P(3))[i] = char_type(W(1)[i], type);
     return 1;
 }
 

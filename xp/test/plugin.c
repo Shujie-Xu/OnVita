@@ -90,6 +90,10 @@ static int strings(void) {
     CHECK(LCMapStringW(LOCALE_USER_DEFAULT, LCMAP_UPPERCASE, L"\x00e9", -1, pair, 3) == 2 && pair[0] == 0xc9);
     WORD types[2];
     CHECK(GetStringTypeW(CT_CTYPE1, L"a9", 2, types) && (types[0] & C1_ALPHA) && (types[1] & C1_DIGIT));
+    CHECK(GetStringTypeW(CT_CTYPE3, L"\x30ab\x65e5", 2, types) &&
+          (types[0] & C3_KATAKANA) && (types[1] & C3_IDEOGRAPH));
+    CHECK(GetStringTypeA(0x0411, CT_CTYPE3, "\x83\x4a", 2, types) && (types[0] & C3_KATAKANA));
+    CHECK(!GetStringTypeW(3, L"a", 1, types) && GetLastError() == ERROR_INVALID_PARAMETER);
     return 0;
 }
 
