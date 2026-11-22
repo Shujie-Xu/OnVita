@@ -139,7 +139,8 @@ Callbacks use process-lifetime runtime host-code trampolines with no fixed slot 
 Hash maps preserve per-type identity and reverse unwrapping; one typed entry handles each
 C++ callback type. The shared current-context pointer assumes single-threaded xpk use.
 `xp_host_code` copies host instructions into aligned executable memory, allocated in chunks
-under a mutex (the existing VM block on Vita). Empty input or allocation failure returns null.
+under a mutex (separate 1 MiB VM chunks on Vita, leaving the dynarec's block untouched).
+Empty input or allocation failure returns null.
 The pinned pair provides eight SDK callback typedef spellings (try/finally share a C++ type).
 SDK stack signatures are retained, including the one-argument XP3 extraction filter: an extra
 trailing engine context is not passed to the old SDK callback. Four graphics callback types are
