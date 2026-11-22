@@ -2,8 +2,8 @@
 //
 // Both sides share data in place: on 32-bit ARM the engine's tTJSVariant, tTJSString and friends have
 // the layout the Windows plugin SDK expects. Only calls are converted:
-//   guest -> engine function   the plugin asks for functions by signature; the signature says how to
-//                              move the guest's stack arguments into a native call
+//   guest -> engine function   the plugin asks for functions by signature; the type of the engine's
+//                              stub for it says how to move the guest's stack arguments into a native call
 //   guest -> engine object     the guest jumps to a native method address taken from the object's
 //                              vtable; the object's type says how many arguments that method takes
 //   engine -> guest object     xpk gives the engine a native object or function that calls the guest's;
@@ -13,7 +13,10 @@
 #include "PluginImpl.h"
 #include "StorageImpl.h"
 #include "combase.h"
+#include "ClipboardIntf.h"
+#include "GraphicsLoaderIntf.h"
 #include "StorageIntf.h"
+#include "XP3Archive.h"
 #include "SysInitImpl.h"
 #include "WaveImpl.h"
 #include "WindowImpl.h"
@@ -150,10 +153,9 @@ R call_placed(void* function, const double* d, const uint32_t* c) {
 }
 
 // ---- arguments -------------------------------------------------------------------------------------
-// A type as xpk names it: no spaces, const or namespace. Whether a const was dropped is kept.
+// A type as xpk names it: no spaces, const or namespace.
 struct Spelling {
     std::string name;
-    bool constant = false;
 
     explicit Spelling(const std::string& type) {
         for (size_t at = 0; at < type.size();) {
@@ -165,8 +167,7 @@ struct Spelling {
                 continue;
             }
             std::string word = type.substr(at, end - at);
-            if (word == "const") constant = true;
-            else name += word.rfind("TJS::", 0) == 0 ? word.substr(5) : word;
+            if (word != "const") name += word.rfind("TJS::", 0) == 0 ? word.substr(5) : word;
             at = end;
         }
     }
@@ -180,12 +181,12 @@ struct Crossing {
         Value,           // an object or a callback
         ValueOut,        // where the callee stores an object
         Instance,        // NativeInstanceSupport's instance: read when registering, stored otherwise
-        Variant,         // a variant the callee reads
-        VariantOut,      // a variant the callee stores
+        Variant,         // a variant
+        VariantOut,      // storage the callee makes a variant in
         Variants,        // an array of variants, counted by the argument before it
         Closure,         // a closure passed by value
-        ClosureAt,       // a closure the callee reads
-        ClosureOut,      // a closure the callee stores
+        ClosureAt,       // a closure
+        ClosureOut,      // storage the callee makes a closure in
     };
     Kind kind;
     int word;          // its place among the call's stack words
@@ -193,11 +194,10 @@ struct Crossing {
 
     static Kind of(const Spelling& type) {
         const std::string& name = type.name;
-        if (name == "tTJSVariant&" || name == "tTJSVariant*") return type.constant || name.back() == '&' ? Variant : VariantOut;
+        if (name == "tTJSVariant&" || name == "tTJSVariant*") return Variant;
         if (name == "tTJSVariant**") return Variants;
         if (name == "tTJSVariantClosure") return Closure;
-        if (name == "tTJSVariantClosure&" || name == "tTJSVariantClosure*")
-            return type.constant || name.back() == '&' ? ClosureAt : ClosureOut;
+        if (name == "tTJSVariantClosure&" || name == "tTJSVariantClosure*") return ClosureAt;
         if (name == "iTJSNativeInstance**") return Instance;
         if (xpk_converts(name.c_str())) return Value;
         if (name.size() > 2 && name.back() == '*' && xpk_converts(name.substr(0, name.size() - 1).c_str())) return ValueOut;
@@ -250,9 +250,12 @@ struct Arguments {
         for (char width : widths) n += width == 'w' ? 1 : 2;
         return n;
     }
-    void add(const std::string& type, const std::string& width) {
+    // `made` marks storage that holds nothing yet: the object a constructor is called on.
+    void add(const std::string& type, const std::string& width, bool made = false) {
         Spelling spelling(type);
         Crossing::Kind kind = Crossing::of(spelling);
+        if (made && kind == Crossing::Variant) kind = Crossing::VariantOut;
+        if (made && kind == Crossing::ClosureAt) kind = Crossing::ClosureOut;
         bool indirect = kind == Crossing::ValueOut || kind == Crossing::Instance;
         if (kind) crossings.push_back({kind, words(), indirect ? spelling.name.substr(0, spelling.name.size() - 1) : spelling.name});
         widths += width;
@@ -314,52 +317,64 @@ uint64_t call_engine(uint32_t* stack, void* user) {
     });
 }
 
-bool is_value(const std::string& type) { return type.find_first_of("*&") == std::string::npos; }
-bool has_word(const std::string& type, const char* word) { return type.find(word) != std::string::npos; }
-
-std::string trimmed(const std::string& text) {
-    size_t first = text.find_first_not_of(' '), last = text.find_last_not_of(' ');
-    return first == std::string::npos ? "" : text.substr(first, last - first + 1);
+template <class T>
+std::string spelling() {
+    using V = std::remove_reference_t<T>;
+    std::unique_ptr<char, void (*)(void*)> name(abi::__cxa_demangle(typeid(V).name(), nullptr, nullptr, nullptr), std::free);
+    std::string type = name.get();
+    if (std::is_reference_v<T>) type += std::is_const_v<V> ? " const&" : "&";
+    return type;
 }
 
-// Signatures read "result Class::name(type,type) const", with the class empty for free functions and
-// the result absent for constructors, destructors and conversion operators.
-Signature parse_signature(const std::string& text, void* function) {
-    Signature signature{function};
-    size_t open = text.rfind('('), close = text.rfind(')'), scope = text.find("::");
-    if (open == std::string::npos || close == std::string::npos || scope == std::string::npos)
-        TVPThrowExceptionMessage(TJS_W("x86 plugin: unreadable signature %1"), ttstr(text.c_str()));
-    size_t class_start = text.find_last_of(' ', scope);
-    class_start = class_start == std::string::npos ? 0 : class_start + 1;
-    std::string result = trimmed(text.substr(0, class_start));
-    size_t conversion = text.find("operator ", scope);
-    if (result.empty() && conversion != std::string::npos && conversion < open)
-        result = trimmed(text.substr(conversion + 9, open - conversion - 9));
+template <class T>
+std::string width() {
+    if (std::is_reference_v<T>) return "w";
+    if (std::is_floating_point_v<T>) return "d";
+    if (alignof(T) == 8) return "l";
+    return std::string((sizeof(T) + 3) / 4, 'w');
+}
 
-    bool is_real = has_word(result, "tjs_real") || has_word(result, "tTVReal");
-    signature.returns_real = is_value(result) && is_real;
-    signature.returns_object = result == "tTJSVariant" || result == "tTJSString" || result == "ttstr";
-    if (signature.returns_object) signature.arguments.add(result + "*", "w");
-    else if (xpk_converts(Spelling(result).name.c_str())) signature.result = Spelling(result).name;
-    if (scope > class_start) {
-        // A constructor's object holds nothing yet; any other method reads it.
-        std::string owner = text.substr(class_start, scope - class_start);
-        bool constructs = text.compare(scope + 2, open - scope - 2, owner) == 0;
-        signature.arguments.add(owner + (constructs ? "*" : "&"), "w");
+// What an exported function takes and returns. Its stub's type gives the widths; the same types as
+// written give the names xpk knows them by, which a typedef's own type would lose.
+template <class F>
+struct Described;
+template <class R, class... A>
+struct Described<R (*)(A...)> {
+    static Signature signature(const std::string& text, const char* result, const char* written, void* function) {
+        Signature signature{function};
+        signature.returns_real = std::is_floating_point_v<R>;
+        signature.returns_object = std::is_class_v<R>;
+        if (signature.returns_object) signature.arguments.add(std::string(result) + "*", "w", true);
+        else if (xpk_converts(Spelling(result).name.c_str())) signature.result = Spelling(result).name;
+        // "Class::Class(...)" is a constructor, whose first argument is the storage to construct in.
+        const std::string owner = text.substr(0, text.find("::"));
+        bool made = text.rfind(owner + "::" + owner + "(", 0) == 0;
+        const char* type = written + 1;  // "(type, type)"
+        auto next = [&] {
+            const char* end = type + std::strcspn(type, ",)");
+            return std::string(std::exchange(type, end + 1), end);
+        };
+        ((signature.arguments.add(next(), width<A>(), std::exchange(made, false))), ...);
+        if (signature.arguments.words() + 1 > CORE_WORDS)
+            TVPThrowExceptionMessage(TJS_W("x86 plugin: too many arguments in %1"), ttstr(text.c_str()));
+        return signature;
     }
-    for (size_t at = open + 1; at < close;) {
-        size_t comma = std::min(text.find(',', at), close);
-        std::string type = trimmed(text.substr(at, comma - at));
-        at = comma + 1;
-        if (type.empty() || type == "void") continue;
-        signature.arguments.add(type, !is_value(type) ? "w"
-            : has_word(type, "tjs_real") || has_word(type, "tTVReal") ? "d"
-            : has_word(type, "int64") || has_word(type, "tTVInteger") ? "l"
-            : has_word(type, "tTJSVariantClosure") ? "ww" : "w");
-    }
-    if (signature.arguments.words() + 1 > CORE_WORDS)
-        TVPThrowExceptionMessage(TJS_W("x86 plugin: too many arguments in %1"), ttstr(text.c_str()));
-    return signature;
+};
+
+struct Description {
+    Signature (*signature)(const std::string&, const char*, const char*, void*);
+    const char* result;
+    const char* arguments;
+};
+const std::map<std::string, Description>& descriptions() {
+    static const std::map<std::string, Description> all = {
+#define XPK_EXPORT(name, R, A) {name, {&Described<R (*) A>::signature, #R, #A}},
+#define XPK_REJECTED(name, R, A, reason, type) XPK_EXPORT(name, R, A)
+#include "xpk_tables.inc"
+#undef XPK_EXPORT
+#undef XPK_REJECTED
+    };
+    return all;
 }
 
 // Guest address of the engine function with this signature, or 0.
@@ -369,8 +384,11 @@ uint32_t engine_function(const std::string& text) {
     if (found != known.end()) return found->second;
     uint32_t address = 0;
     auto exported = exports().find(text);
-    if (exported != exports().end()) {
-        auto* signature = new Signature(parse_signature(text, exported->second));  // lives as long as the trap
+    auto described = descriptions().find(text);
+    if (exported != exports().end() && described != descriptions().end()) {
+        const Description& description = described->second;
+        // The signature lives as long as the trap.
+        auto* signature = new Signature(description.signature(text, description.result, description.arguments, exported->second));
         address = xp_host(exported->first.c_str(), call_engine, signature, signature->arguments.words(), XP_STDCALL);
     }
     return known[text] = address;
@@ -391,23 +409,6 @@ uint64_t query_functions(uint32_t* a, void* narrow) {
 }
 
 // ---- engine objects called by the guest --------------------------------------------------------------
-template <class T>
-std::string spelling() {
-    using V = std::remove_reference_t<T>;
-    std::unique_ptr<char, void (*)(void*)> name(abi::__cxa_demangle(typeid(V).name(), nullptr, nullptr, nullptr), std::free);
-    std::string type = name.get();
-    if (std::is_reference_v<T>) type += std::is_const_v<V> ? " const&" : "&";
-    return type;
-}
-
-template <class T>
-std::string width() {
-    if (std::is_reference_v<T>) return "w";
-    if (std::is_floating_point_v<T>) return "d";
-    if (alignof(T) == 8) return "l";
-    return std::string((sizeof(T) + 3) / 4, 'w');
-}
-
 template <class R, class C, class... A>
 Arguments method_arguments(R (C::*)(A...)) {
     Arguments arguments;
