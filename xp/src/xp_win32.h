@@ -22,6 +22,8 @@ typedef struct {
 extern xp_win_api xp_memory_api[], xp_sync_api[], xp_files_api[], xp_text_api[], xp_crt_api[], xp_module_api[];
 extern xp_win_api xp_com_api[], xp_automation_api[], xp_registry_api[], xp_user_api[];
 extern xp_win_api xp_user_desktop_api[], xp_gdi_api[], xp_shell_api[], xp_dialog_api[], xp_winmm_api[];
+extern xp_win_api xp_xinput_api[], xp_xinput_enable_api[], xp_xinput_dsound_api[],
+                  xp_xinput_extended_api[], xp_xinput_audio_api[], xp_dinput_api[];
 enum {
     WIN_FILE_NOT_FOUND = 2, WIN_PATH_NOT_FOUND = 3, WIN_ACCESS_DENIED = 5, WIN_INVALID_HANDLE = 6,
     WIN_NOT_ENOUGH_MEMORY = 8, WIN_NO_MORE_FILES = 18, WIN_SHARING_VIOLATION = 32,
