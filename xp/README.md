@@ -101,8 +101,8 @@ uses grayscale AA rather than LCD rendering. Character ranges are rectangle regi
 
 Validation uses Microsoft GDI+ documentation and Wine gdiplus **test expectation numbers**, never
 Wine/libgdiplus implementation code. No Windows reference run or physical PSV run has been performed.
-The MinGW reference executable is available for a future Windows comparison. Current expectations
-are recorded xp output plus derived probes and an independent 16x16 supersampled raster cross-check.
+Current expectations are recorded xp output plus derived probes and an independent 16x16
+supersampled raster cross-check.
 Text expectations are structural/tolerant; configure-time system fonts enable the 28 text scenes.
 
 ```sh
@@ -124,25 +124,39 @@ than a 4x4 grid; alpha-sum differences were below 0.15%, not a claim of equal pi
 
 960x544 PARGB, SourceOver, AA; Intel Xeon family 6/model 94 VM, 8 vCPUs; qemu-arm 6.2.0
 (Ubuntu 6.2+dfsg-2ubuntu6.31), `-cpu cortex-a9`, ARM hard-float `-O2 -g` (RelWithDebInfo).
-Milliseconds/frame below are medians of three alternating NEON/scalar trials, 20 cell frames and
-one baseline frame per trial; no fixed VM CPU frequency. Text uses DejaVu Sans, prebuilt outlines.
+Milliseconds/frame below are one post-build trial, 20 cell frames and one baseline frame;
+no fixed VM CPU frequency. Text uses DejaVu Sans, prebuilt outlines.
 **qemu timings are not Vita timings.**
 
 | Workload | Cell ms | Naive ms |
 | --- | ---: | ---: |
-| Big ellipse fill | 17.641 | 454.777 |
-| Polygon fill | 10.748 | 500.458 |
-| Bezier path fill | 11.401 | 564.873 |
-| Complex path, round joins, 1 px | 11.988 | 1057.343 |
-| Complex path, round joins, 3 px | 12.652 | 1122.317 |
-| Complex path, round joins, 12 px | 15.213 | 1382.857 |
-| Linear-gradient ellipse | 103.208 | 581.957 |
-| Text-outline fill | 7.810 | 901.345 |
+| Big ellipse fill | 17.727 | 481.003 |
+| Polygon fill | 11.483 | 511.144 |
+| Bezier path fill | 11.306 | 562.667 |
+| Complex path, round joins, 1 px | 12.012 | 1059.477 |
+| Complex path, round joins, 3 px | 12.584 | 1147.087 |
+| Complex path, round joins, 12 px | 16.236 | 1385.977 |
+| Linear-gradient ellipse | 28.848 | 466.254 |
+| Path-gradient ellipse | 31.626 | 474.773 |
+| Texture ellipse | 61.176 | 513.936 |
+| Text-outline fill | 7.768 | 891.492 |
 
-NEON retained: a full-frame varying-coverage PARGB span takes 17.936 ms versus 28.059 ms with
-the same ARM build using `-U__ARM_NEON` (1.56x); alpha sums agree. The NEON loop skips empty
-8-pixel coverage blocks. Ellipse rendering also improves from 24.582 to 17.641 ms; sparse strokes
-benefit less, and gradients use the common color-span path rather than this solid-span optimization.
+Before span optimization, the same line/path/texture rows took 101.599/653.139/1005.574 ms.
+The old hot loops repeatedly rounded/wrapped floating coordinates; path gradients also tested
+containment, searched sectors and mixed colors per pixel. Linear spans now step a 16.48 phase
+with mask/flip wrapping and direct LUT lookup, preserving the LUT's float rounding. Path gradients
+with a center-visible boundary and uniform surround colors (or preset colors), without focus scales,
+step the radius per sector run and use the LUT too. Other path geometries, varying surround colors
+and focus scales retain the scalar evaluator. Texture spans step 32.32 coordinates and use 24-bit
+integer bilinear weights; rounding ties, tiny source rectangles and extreme coordinates retain the
+exact sampler. The texture row tiles an 8x8 semitransparent image; the path row uses a rectangular
+boundary and default colors. All 172 scene PAMs remain byte-identical, with no expectation changes.
+
+NEON retained: an earlier matched full-frame varying-coverage PARGB span comparison measured
+17.936 ms versus 28.059 ms with the same ARM build using `-U__ARM_NEON` (1.56x); alpha sums agree.
+Both solid and varying-color PARGB SourceOver spans now vectorize and skip empty 8-pixel blocks.
+The color-span vector loop is checked byte-for-byte against scalar spans, including zero coverage
+and scalar tails. The shader timings above include this compositor improvement.
 
 ## Measured overhead
 

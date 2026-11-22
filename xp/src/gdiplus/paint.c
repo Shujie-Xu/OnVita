@@ -418,6 +418,7 @@ FN(GdipSetPathGradientCenterColor) {
 FN(GdipSetPathGradientCenterPoint) {
     if (!gp_is(P(0), GP_PATH_GRADIENT) || !P(1) || !gp_finite(*(gp_point*)P(1))) return GP_INVALID;
     ((gp_gradient*)((gp_brush*)P(0))->data)->center = *(gp_point*)P(1);
+    ((gp_gradient*)((gp_brush*)P(0))->data)->dirty = 1;
     return GP_OK;
 }
 FN(GdipSetPathGradientFocusScales) {
@@ -452,6 +453,25 @@ static void prepare_gradient(const gp_brush* b) {
     gp_gradient* g = b->data;
     if (!g->dirty) return;
     pthread_once(&gamma_once, init_gamma);
+    g->simple = b->kind == GP_PATH_GRADIENT && g->point_count >= 3;
+    double angle = 0;
+    int direction = 0;
+    for (int i = 0; g->simple && i < g->point_count; ++i) {
+        gp_point a = {g->points[i].x - g->center.x, g->points[i].y - g->center.y};
+        gp_point c = {g->points[(i + 1) % g->point_count].x - g->center.x,
+                      g->points[(i + 1) % g->point_count].y - g->center.y};
+        if (!gp_finite(a) || !gp_finite(c)) {
+            g->simple = 0;
+            break;
+        }
+        double cross = (double)a.x * c.y - (double)a.y * c.x;
+        int sign = (cross > 0) - (cross < 0);
+        if (sign && direction && sign != direction) g->simple = 0;
+        if (sign) direction = sign;
+        angle += atan2(cross, (double)a.x * c.x + (double)a.y * c.y);
+        if (g->mode != 4 && g->surround[i] != g->surround[0]) g->simple = 0;
+    }
+    if (fabs(fabs(angle) - 6.283185307179586) > 1e-5) g->simple = 0;
     for (int i = 0; i < GP_LUT; ++i) {
         float t = i / (float)(GP_LUT - 1), weight = t;
         if (g->mode == 1) {
@@ -467,7 +487,11 @@ static void prepare_gradient(const gp_brush* b) {
         if (g->mode == 4) {
             int j = blend_interval(g, t);
             c = mix_color(g->colors[j], g->colors[j + 1], interval_fraction(g, j, t), g->gamma);
-        } else
+        } else if (b->kind == GP_PATH_GRADIENT && g->simple) {
+            uint32_t boundary = mix_color(g->surround[0], g->surround[0], 0, g->gamma);
+            c = mix_color(boundary, b->color, weight, g->gamma);
+        }
+        else
             c = mix_color(b->color, g->end, weight, g->gamma);
         g->lut[i] = premultiply(c);
     }
@@ -526,46 +550,120 @@ static uint32_t path_color(const gp_brush* b, gp_point p, int* inside) {
     uint32_t boundary = mix_color(g->surround[sector], g->surround[(sector + 1) % g->point_count], edge, g->gamma);
     return premultiply(mix_color(boundary, b->color, g->weights[index], g->gamma));
 }
+static unsigned fixed_index(int64_t position) {
+    const int64_t one = INT64_C(1) << 48;
+    if (position <= 0) return 0;
+    if (position >= one) return GP_LUT - 1;
+    // Preserve the LUT's float rounding, without float coordinate stepping.
+    float t = (uint32_t)(position >> 16) * (1.0f / 4294967296.0f);
+    return t * (GP_LUT - 1) + 0.5f;
+}
+static int path_run(double value, double delta, int n) {
+    if (delta < 0 && value + delta * (n - 1) <= 1e-5)
+        return ceil((value - 1e-5) / -delta);
+    return n;
+}
+static void path_colors(const gp_paint* paint, double x, double y, int n,
+                         uint32_t* colors, unsigned char* coverage) {
+    const gp_brush* brush = paint->brush;
+    gp_gradient* g = brush->data;
+    double dx = paint->inverse.m[0], dy = paint->inverse.m[1];
+    for (int i = 0; i < n;) {
+        gp_point p = {(float)(x + dx * i) - g->center.x, (float)(y + dy * i) - g->center.y};
+        float radius, edge;
+        int sector = path_sector(g, p, &radius, &edge);
+        gp_point a = {0}, b = {0};
+        if (sector >= 0) {
+            a = (gp_point){g->points[sector].x - g->center.x, g->points[sector].y - g->center.y};
+            b = (gp_point){g->points[(sector + 1) % g->point_count].x - g->center.x,
+                           g->points[(sector + 1) % g->point_count].y - g->center.y};
+        }
+        double denominator = cross_point(a, b);
+        double u = sector < 0 ? 0 : cross_point(p, b) / denominator;
+        double v = sector < 0 ? 0 : cross_point(a, p) / denominator;
+        double r = u + v;
+        if (u <= 1e-5 || v <= 1e-5 || fabs(r - 1) <= 1e-5) {
+            int inside;
+            colors[i] = path_color(brush, (gp_point){x + dx * i, y + dy * i}, &inside);
+            if (!inside) coverage[i] = 0;
+            ++i;
+            continue;
+        }
+        double du = (dx * b.y - dy * b.x) / denominator;
+        double dv = (a.x * dy - a.y * dx) / denominator;
+        int run = path_run(u, du, path_run(v, dv, n - i));
+        run = path_run(fabs(1 - r), r < 1 ? -du - dv : du + dv, run);
+        if (r > 1) {
+            memset(coverage + i, 0, run);
+            memset(colors + i, 0, run * sizeof *colors);
+        } else {
+            const int64_t one = INT64_C(1) << 48;
+            int64_t position = llround(r * one);
+            int64_t step = run > 1 ? llround((du + dv) * one) : 0;
+            for (int j = 0; j < run; ++j, position += step) {
+                float t = (uint32_t)(position >> 16) * (1.0f / 4294967296.0f);
+                colors[i + j] = g->lut[(int)((1 - t) * (GP_LUT - 1) + 0.5f)];
+            }
+        }
+        i += run;
+    }
+}
 static void brush_span(void* user, int y, int x, int len, const unsigned char* cov) {
     gp_paint* p = user;
     const gp_brush* b = p->brush;
     gp_gradient* g = b->data;
     if (b->kind == GP_LINE || b->kind == GP_PATH_GRADIENT) prepare_gradient(b);
+    int radial = b->kind == GP_PATH_GRADIENT && g->simple && !(g->focus.x > 0 && g->focus.y > 0);
     gp_point world = gp_transform(&p->inverse, (gp_point){x, y});
     double wx = world.x, wy = world.y;
     double t = b->kind == GP_LINE ? wx * g->dx + wy * g->dy + g->origin : 0;
     double dt = b->kind == GP_LINE ? p->inverse.m[0] * g->dx + p->inverse.m[1] * g->dy : 0;
+    const uint64_t one = UINT64_C(1) << 48, mask = one * 2 - 1;
+    uint64_t position = 0, step = 0;
+    if (b->kind == GP_LINE) {
+        position = (uint64_t)llround(fmod(t, 2) * one) & mask;
+        step = (uint64_t)llround(fmod(dt, 2) * one) & mask;
+    }
     while (len) {
         uint32_t colors[128];
         unsigned char coverage[128];
         int n = len < 128 ? len : 128;
-        for (int i = 0; i < n; ++i) {
-            coverage[i] = cov[i];
-            if (b->kind == GP_HATCH)
-                colors[i] = ((uint32_t*)b->data)[(y & 7) * 8 + ((x + i) & 7)];
-            else if (b->kind == GP_TEXTURE)
-                colors[i] = gp_sample(b->data, wx, wy, p->graphics->smoothing == 1 || p->graphics->smoothing == 3);
-            else if (b->kind == GP_LINE) {
-                double period = floor(t), u = t - period;
-                if (u > 1 - 1e-7) {
-                    u = 0;
-                    ++period;
+        memcpy(coverage, cov, n);
+        if (b->kind == GP_TEXTURE)
+            gp_sample_span(b->data, wx, wy, p->inverse.m[0], p->inverse.m[1],
+                           p->graphics->smoothing == 1 || p->graphics->smoothing == 3, n, colors);
+        else if (radial)
+            path_colors(p, wx, wy, n, colors, coverage);
+        else {
+            for (int i = 0; i < n; ++i) {
+                if (b->kind == GP_HATCH)
+                    colors[i] = ((uint32_t*)b->data)[(y & 7) * 8 + ((x + i) & 7)];
+                else if (b->kind == GP_LINE) {
+                    uint64_t fraction = position & (one - 1), period = position;
+                    if (fraction > one - 28147498) {
+                        fraction = 0;
+                        period += one;
+                    }
+                    if ((g->wrap == 1 || g->wrap == 3) && (period & one)) fraction = one - fraction;
+                    colors[i] = g->lut[fixed_index(fraction)];
+                    position = (position + step) & mask;
+                } else {
+                    int inside;
+                    colors[i] = path_color(b, (gp_point){wx, wy}, &inside);
+                    if (!inside) coverage[i] = 0;
+                    wx += p->inverse.m[0];
+                    wy += p->inverse.m[1];
                 }
-                if ((g->wrap == 1 || g->wrap == 3) && fmod(fabs(period), 2) >= 1) u = 1 - u;
-                colors[i] = g->lut[lut_index(u)];
-            } else {
-                int inside;
-                colors[i] = path_color(b, (gp_point){wx, wy}, &inside);
-                if (!inside) coverage[i] = 0;
             }
-            wx += p->inverse.m[0];
-            wy += p->inverse.m[1];
-            t += dt;
         }
         gp_color_span(p->graphics, y, x, n, coverage, colors);
         x += n;
         len -= n;
         cov += n;
+        if (b->kind == GP_TEXTURE || radial) {
+            wx += p->inverse.m[0] * n;
+            wy += p->inverse.m[1] * n;
+        }
     }
 }
 

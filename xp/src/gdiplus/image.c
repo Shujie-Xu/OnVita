@@ -77,21 +77,24 @@ static double sample_wrap(double x, double size, int flip, int clamp) {
     if (flip && fmod(fabs(period), 2) >= 1) u = size - 1 - u;
     return u;
 }
+static uint32_t sample_texel(const gp_bitmap* b, int x, int y) {
+    uint32_t c;
+    memcpy(&c, b->pixels + (ptrdiff_t)y * b->stride + x * 4, 4);
+    if (b->format == GP_RGB) c |= 0xff000000;
+    if (b->format != GP_PARGB) {
+        unsigned a = c >> 24;
+        c = (a << 24) | (((((c >> 16) & 255) * a + 127) / 255) << 16) |
+            (((((c >> 8) & 255) * a + 127) / 255) << 8) | (((c & 255) * a + 127) / 255);
+    }
+    return c;
+}
 static uint32_t sample_pixel(const gp_texture* t, double x, double y) {
     x = t->rect.x + sample_wrap(x, t->rect.w, t->wrap == 1 || t->wrap == 3, t->wrap == 4);
     y = t->rect.y + sample_wrap(y, t->rect.h, t->wrap == 2 || t->wrap == 3, t->wrap == 4);
     const gp_bitmap* b = t->image;
     int ix = fmax(0, fmin(b->width - 1, floor(x)));
     int iy = fmax(0, fmin(b->height - 1, floor(y)));
-    uint32_t c;
-    memcpy(&c, b->pixels + (ptrdiff_t)iy * b->stride + ix * 4, 4);
-    if (b->format == GP_RGB) c |= 0xff000000;
-    if (b->format != GP_PARGB) {
-        unsigned a = c >> 24;
-        c = (a << 24) | (((((c >> 16) & 255) * a + 127) / 255) << 16) | (((((c >> 8) & 255) * a + 127) / 255) << 8) |
-            (((c & 255) * a + 127) / 255);
-    }
-    return c;
+    return sample_texel(b, ix, iy);
 }
 uint32_t gp_sample(const gp_texture* t, double x, double y, int nearest) {
     if (!isfinite(x) || !isfinite(y)) return 0;
@@ -106,6 +109,94 @@ uint32_t gp_sample(const gp_texture* t, double x, double y, int nearest) {
         out |= (uint32_t)(a * (1 - fy) + b * fy + 0.5) << (8 * k);
     }
     return out;
+}
+typedef struct {
+    int64_t position, step, size, period, origin;
+    uint32_t fraction, fraction_step;
+    int flip, clamp, limit, exact;
+} sample_axis;
+static int sample_axis_init(sample_axis* a, double x, double dx, float origin, float size,
+                            int flip, int clamp, int limit, int len) {
+    const int64_t one = INT64_C(1) << 32;
+    if (!isfinite(x) || !isfinite(dx) || fabs(x) > 1e8 || fabs(x + dx * len) > 1e8 ||
+        size < 1 || size > 1e8 || fabs(origin) > 1e8)
+        return 0;
+    *a = (sample_axis){.position = llround(x * one), .step = llround(dx * one),
+                      .origin = llround((double)origin * one), .size = llround((double)size * one),
+                      .flip = flip, .clamp = clamp, .limit = limit};
+    if ((double)a->origin != (double)origin * one) return 0;
+    a->exact = (double)a->position == x * one && (double)a->step == dx * one;
+    a->fraction = a->position;
+    a->fraction_step = a->step;
+    a->period = a->size * (flip ? 2 : 1);
+    if (!clamp) {
+        a->position %= a->period;
+        a->step %= a->period;
+        if (a->position < 0) a->position += a->period;
+        if (a->step < 0) a->step += a->period;
+    }
+    return 1;
+}
+static int sample_axis_index(const sample_axis* a, int neighbor) {
+    const int64_t one = INT64_C(1) << 32;
+    int64_t q = a->position - a->fraction + neighbor * one;
+    if (a->clamp) {
+        if (q < 0) q = 0;
+        if (q > a->size - one) q = a->size - one;
+    } else {
+        if (q < 0) q += a->period;
+        if (q >= a->period) q -= a->period;
+        if (a->flip && q >= a->size) q = a->period - one - q;
+    }
+    int64_t i = (a->origin + q) >> 32;
+    return i < 0 ? 0 : i >= a->limit ? a->limit - 1 : i;
+}
+static void sample_axis_next(sample_axis* a) {
+    a->position += a->step;
+    if (!a->clamp && a->position >= a->period) a->position -= a->period;
+    a->fraction += a->fraction_step;
+}
+void gp_sample_span(const gp_texture* t, double x, double y, double dx, double dy,
+                    int nearest, int len, uint32_t* colors) {
+    if (len <= 0) return;
+    sample_axis ax, ay;
+    double offset = nearest ? 0.5 : 0;
+    if (!sample_axis_init(&ax, x + offset, dx, t->rect.x, t->rect.w,
+                          t->wrap == 1 || t->wrap == 3, t->wrap == 4, t->image->width, len) ||
+        !sample_axis_init(&ay, y + offset, dy, t->rect.y, t->rect.h,
+                          t->wrap == 2 || t->wrap == 3, t->wrap == 4, t->image->height, len)) {
+        for (int i = 0; i < len; ++i, x += dx, y += dy)
+            colors[i] = gp_sample(t, x, y, nearest);
+        return;
+    }
+    for (int i = 0; i < len; ++i, x += dx, y += dy) {
+        int x0 = sample_axis_index(&ax, 0), y0 = sample_axis_index(&ay, 0);
+        if (nearest || !(ax.fraction | ay.fraction))
+            colors[i] = nearest && ((!ax.exact && (ax.fraction < 4096 || ax.fraction > UINT32_MAX - 4096)) ||
+                                    (!ay.exact && (ay.fraction < 4096 || ay.fraction > UINT32_MAX - 4096)))
+                            ? gp_sample(t, x, y, nearest) : sample_texel(t->image, x0, y0);
+        else {
+            int x1 = sample_axis_index(&ax, 1), y1 = sample_axis_index(&ay, 1);
+            uint32_t c[] = {sample_texel(t->image, x0, y0), sample_texel(t->image, x1, y0),
+                            sample_texel(t->image, x0, y1), sample_texel(t->image, x1, y1)};
+            unsigned fx = ax.fraction >> 8, fy = ay.fraction >> 8, one = 1 << 24;
+            uint32_t color = 0;
+            int exact = 0, uncertain = !ax.exact || !ay.exact || (ax.fraction & 255) || (ay.fraction & 255);
+            for (int k = 0; k < 4; ++k) {
+                unsigned a = ((c[0] >> (8 * k)) & 255) * (one - fx) + ((c[1] >> (8 * k)) & 255) * fx;
+                unsigned b = ((c[2] >> (8 * k)) & 255) * (one - fx) + ((c[3] >> (8 * k)) & 255) * fx;
+                uint64_t value = (uint64_t)a * (one - fy) + (uint64_t)b * fy + (UINT64_C(1) << 47);
+                uint64_t fraction = value & ((UINT64_C(1) << 48) - 1);
+                if (uncertain &&
+                    (fraction < (UINT64_C(1) << 35) || fraction > (UINT64_C(1) << 48) - (UINT64_C(1) << 35)))
+                    exact = 1;
+                color |= (uint32_t)(value >> 48) << (8 * k);
+            }
+            colors[i] = exact ? gp_sample(t, x, y, nearest) : color;
+        }
+        sample_axis_next(&ax);
+        sample_axis_next(&ay);
+    }
 }
 static int stream_call(uint32_t stream, int method, unsigned count, uint32_t* args) {
     uint32_t* table = *(uint32_t**)(uintptr_t)stream;

@@ -392,7 +392,7 @@ static int benchmark(void) {
     gp_path bezier = {.kind = GP_PATH, .v = curve, .n = sizeof curve / sizeof *curve, .fill = 1};
     gp_path star = {.kind = GP_PATH, .v = polygon, .n = 12, .fill = 1};
     gp_path *ellipse = NULL, *text = NULL;
-    gp_brush* gradient = NULL;
+    gp_brush *gradient = NULL, *radial = NULL, *texture = NULL;
     uint32_t family = 0, args[8] = {1, GUEST(&ellipse)};
     int error = bench_api("GdipCreatePath", 2, args);
     if (!error) {
@@ -402,6 +402,16 @@ static int benchmark(void) {
     gp_point first = {0, 0}, last = {960, 0};
     uint32_t gradient_args[] = {GUEST(&first), GUEST(&last), 0x804080c0, 0xc0f08020, 0, GUEST(&gradient)};
     if (!error) error = bench_api("GdipCreateLineBrush", 6, gradient_args);
+    gp_point boundary[] = {{0, 0}, {960, 0}, {960, 544}, {0, 544}};
+    uint32_t path_args[] = {GUEST(boundary), 4, 0, GUEST(&radial)};
+    if (!error) error = bench_api("GdipCreatePathGradient", 4, path_args);
+    uint32_t texels[64];
+    for (unsigned i = 0; i < 64; ++i)
+        texels[i] = 0x80000000 | (i * 0x030507 & 0xffffff);
+    gp_bitmap tile = {.kind = GP_BITMAP, .width = 8, .height = 8, .stride = 32,
+                      .format = GP_ARGB, .pixels = (unsigned char*)texels};
+    uint32_t texture_args[] = {GUEST(&tile), 0, GUEST(&texture)};
+    if (!error) error = bench_api("GdipCreateTexture", 3, texture_args);
     puts("960x544 PARGB SourceOver AA; milliseconds/frame; cell 20 frames, naive 1 frame");
     puts("Naive: 4x4 point-in-polygon with row-ray caching; identical flatten/stroke/paint, clear included");
     puts("workload                cell ms   naive ms    speedup    alpha-sum delta");
@@ -415,6 +425,8 @@ static int benchmark(void) {
         error = bench_case(names[i], &graphics, &bezier, &pen, &solid);
     }
     if (!error) error = bench_case("linear-gradient fill", &graphics, ellipse, NULL, gradient);
+    if (!error) error = bench_case("path-gradient fill", &graphics, ellipse, NULL, radial);
+    if (!error) error = bench_case("texture fill", &graphics, ellipse, NULL, texture);
 #ifdef GD_TEXT_FONT
     if (!error && !xp_font_add_file(GD_TEXT_FONT)) error = 1;
     const uint16_t name[] = {'D', 'e', 'j', 'a', 'V', 'u', ' ', 'S', 'a', 'n', 's', 0};
@@ -456,6 +468,14 @@ static int benchmark(void) {
         args[0] = GUEST(gradient);
         error |= bench_api("GdipDeleteBrush", 1, args);
     }
+    if (radial) {
+        args[0] = GUEST(radial);
+        error |= bench_api("GdipDeleteBrush", 1, args);
+    }
+    if (texture) {
+        args[0] = GUEST(texture);
+        error |= bench_api("GdipDeleteBrush", 1, args);
+    }
     gp_graphics_state_free(&graphics);
     gp_stroke_free(&graphics.stroke);
     gp_raster_free(&graphics.raster);
@@ -467,6 +487,120 @@ static int color_near(uint32_t a, uint32_t b, unsigned tolerance) {
     for (int k = 0; k < 4; ++k)
         if ((unsigned)abs((int)((a >> (8 * k)) & 255) - (int)((b >> (8 * k)) & 255)) > tolerance) return 0;
     return 1;
+}
+static int sampler_checks(void) {
+    uint32_t pixels[64], colors[257];
+    for (unsigned i = 0; i < 64; ++i)
+        pixels[i] = 0x80000000 | ((i * 0x192b07) & 0xffffff);
+    gp_bitmap image = {.kind = GP_BITMAP, .width = 8, .height = 8, .stride = 32,
+                       .pixels = (unsigned char*)pixels};
+    const int formats[] = {GP_ARGB, GP_PARGB, GP_RGB};
+    const gp_rect rects[] = {{0, 0, 8, 8}, {1.5f, 1.25f, 4.5f, 5.25f},
+                             {0.125f, 2, 0.5f, 3}, {0.00001f, 0, 4, 4}};
+    const double rows[][4] = {{-513.25, 272.5, 0.3125, -0.625}, {32, -16, -1, 0},
+                              {2.3, -2.7, 0.137, 1.119}, {-0.50000000001, 0.5, 1, 0},
+                              {1e12, -1e12, -1e9, 1e9}, {NAN, 0, 1, 0}};
+    gp_sample_span(NULL, 0, 0, 0, 0, 0, 0, NULL);
+    unsigned maximum = 0;
+    for (int f = 0; f < 3; ++f)
+        for (int r = 0; r < 4; ++r)
+            for (int wrap = 0; wrap < 5; ++wrap)
+                for (int nearest = 0; nearest < 2; ++nearest)
+                    for (unsigned row = 0; row < sizeof rows / sizeof *rows; ++row) {
+                        image.format = formats[f];
+                        gp_texture t = {&image, rects[r], wrap};
+                        double x = rows[row][0], y = rows[row][1], dx = rows[row][2], dy = rows[row][3];
+                        gp_sample_span(&t, x, y, dx, dy, nearest, 257, colors);
+                        for (int i = 0; i < 257; ++i, x += dx, y += dy) {
+                            uint32_t reference = gp_sample(&t, x, y, nearest);
+                            for (int k = 0; k < 4; ++k) {
+                                unsigned delta = abs((int)((colors[i] >> (k * 8)) & 255) -
+                                                     (int)((reference >> (k * 8)) & 255));
+                                if (delta > maximum) maximum = delta;
+                                if (delta > (nearest ? 0u : 1u)) {
+                                    fprintf(stderr, "texture span format %x rect %d wrap %d nearest %d row %u pixel %d: "
+                                                    "%08x expected %08x\n",
+                                            formats[f], r, wrap, nearest, row, i, colors[i], reference);
+                                    return 1;
+                                }
+                            }
+                        }
+                    }
+    printf("texture spans: all formats/wraps, fractional subrects, negative steps, empty/nonfinite/large; max delta %u\n",
+           maximum);
+    return 0;
+}
+static int gradient_span_checks(void) {
+    uint32_t pixels[257], expected[257];
+    unsigned char coverage[257];
+    memset(coverage, 255, sizeof coverage);
+    gp_bitmap image = {.kind = GP_BITMAP, .width = 257, .height = 1, .stride = sizeof pixels,
+                       .format = GP_PARGB, .pixels = (unsigned char*)pixels};
+    gp_graphics graphics = {.kind = GP_GRAPHICS, .image = &image, .compositing = 1};
+    gp_point first = {8, 8}, last = {56, 56};
+    gp_point polygon[] = {{0, 0}, {256, 0}, {256, 64}, {0, 64}};
+    unsigned maximum = 0;
+    for (int path = 0; path < 2; ++path) {
+        gp_brush* brush = NULL;
+        uint32_t line_args[] = {GUEST(&first), GUEST(&last), 0x804080c0, 0xc0f08020, 0, GUEST(&brush)};
+        uint32_t path_args[] = {GUEST(polygon), 4, 0, GUEST(&brush)};
+        if (bench_api(path ? "GdipCreatePathGradient" : "GdipCreateLineBrush",
+                      path ? 4 : 6, path ? path_args : line_args))
+            return 1;
+        gp_gradient* gradient = brush->data;
+        for (int wrap = 0; wrap < 4; ++wrap)
+            for (int row = 0; row < 8; ++row) {
+                memset(pixels, 0, sizeof pixels);
+                memset(expected, 0, sizeof expected);
+                gradient->wrap = wrap;
+                gp_paint paint = {&graphics, brush, gp_identity()};
+                paint.inverse.m[0] = row & 1 ? -0.731f : 1;
+                paint.inverse.m[1] = row & 1 ? 0.137f : 0;
+                paint.inverse.m[4] = row & 1 ? 260 : -3;
+                paint.inverse.m[5] = row * 9 - 1;
+                brush->span(&paint, 0, 0, 257, coverage);
+                if (path) {
+                    image.pixels = (unsigned char*)expected;
+                    int simple = gradient->simple;
+                    gradient->simple = 0;
+                    brush->span(&paint, 0, 0, 257, coverage);
+                    gradient->simple = simple;
+                    image.pixels = (unsigned char*)pixels;
+                } else {
+                    double t = paint.inverse.m[4] * gradient->dx + paint.inverse.m[5] * gradient->dy +
+                               gradient->origin;
+                    double dt = paint.inverse.m[0] * gradient->dx + paint.inverse.m[1] * gradient->dy;
+                    for (int i = 0; i < 257; ++i, t += dt) {
+                        double period = floor(t), u = t - period;
+                        if (u > 1 - 1e-7) {
+                            u = 0;
+                            ++period;
+                        }
+                        if ((wrap == 1 || wrap == 3) && fmod(fabs(period), 2) >= 1) u = 1 - u;
+                        float position = u;
+                        expected[i] = gradient->lut[(int)(position * (GP_LUT - 1) + 0.5f)];
+                    }
+                }
+                for (int i = 0; i < 257; ++i)
+                    for (int k = 0; k < 4; ++k) {
+                        unsigned delta = abs((int)((pixels[i] >> (8 * k)) & 255) -
+                                             (int)((expected[i] >> (8 * k)) & 255));
+                        if (delta > maximum) maximum = delta;
+                        if (delta > 1) {
+                            fprintf(stderr, "gradient span path %d wrap %d row %d pixel %d: %08x expected %08x\n",
+                                    path, wrap, row, i, pixels[i], expected[i]);
+                            gp_brush_release(brush);
+                            free(brush);
+                            return 1;
+                        }
+                    }
+                brush->span(&paint, 0, 0, 0, coverage);
+            }
+        gp_brush_release(brush);
+        free(brush);
+    }
+    printf("gradient spans: fixed-step vs scalar, negative/transformed/wrapped/boundary/empty; max delta %u\n", maximum);
+    return 0;
 }
 static int compositor_checks(void) {
     uint32_t pixels[25];
@@ -505,6 +639,24 @@ static int compositor_checks(void) {
                     return 1;
                 }
             }
+            uint32_t colors[25], expected[25];
+            for (unsigned i = 0; i < 25; ++i) {
+                brush.color = (i * 41u << 24) | ((i * 0x192b07u) & 0xffffff);
+                unsigned a = brush.color >> 24;
+                colors[i] = a << 24;
+                for (int k = 0; k < 3; ++k)
+                    colors[i] |= ((((brush.color >> (8 * k)) & 255) * a + 127) / 255) << (8 * k);
+                pixels[i] = dest;
+                gp_color_span(&g, 0, i, 1, cov + i, colors + i);
+                expected[i] = pixels[i];
+                pixels[i] = dest;
+            }
+            gp_color_span(&g, 0, 0, 25, cov, colors);
+            if (memcmp(pixels, expected, sizeof pixels)) {
+                fprintf(stderr, "varying-color compositor format %x copy %d differs from scalar\n", formats[f], copy);
+                return 1;
+            }
+            gp_color_span(&g, 0, 0, 0, NULL, NULL);
         }
     puts("compositor: ARGB/PARGB/RGB, SourceOver/SourceCopy coverage passed");
     return 0;
@@ -607,9 +759,9 @@ int main(int argc, char** argv) {
         fprintf(stderr, "usage: %s DLL expectations [--record] [--dump DIR] | --bench\n", argv[0]);
         return 1;
     }
-    if (raster_checks() || compositor_checks()) return 1;
+    if (raster_checks() || compositor_checks() || sampler_checks()) return 1;
     xp_init();
-    if (scope_checks()) return 1;
+    if (scope_checks() || gradient_span_checks()) return 1;
     xp_module module;
     if (!xp_load_file(&module, argv[1])) {
         fprintf(stderr, "load: %s\n", xp_last_failure());

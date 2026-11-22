@@ -227,6 +227,20 @@ static uint32_t blend_pixel(const gp_graphics* g, uint32_t dst, unsigned c, cons
 void gp_color_span(gp_graphics* g, int y, int x, int len, const unsigned char* cov, const uint32_t* colors) {
     uint32_t* dst = (uint32_t*)(g->image->pixels + (ptrdiff_t)y * g->image->stride) + x;
     pthread_once(&reciprocal_once, make_reciprocal);
+#ifdef __ARM_NEON
+    if (g->image->format == GP_PARGB && !g->compositing) {
+        for (; len >= 8; len -= 8, dst += 8, cov += 8, colors += 8) {
+            uint8x8_t coverage = vld1_u8(cov);
+            if (!vget_lane_u64(vreinterpret_u64_u8(coverage), 0)) continue;
+            uint8x8x4_t src = vld4_u8((const uint8_t*)colors);
+            uint8x8_t alpha = neon_mul(src.val[3], coverage);
+            uint8x8x4_t d = vld4_u8((const uint8_t*)dst);
+            for (int k = 0; k < 4; ++k)
+                d.val[k] = vqadd_u8(neon_mul(src.val[k], coverage), neon_mul(d.val[k], vmvn_u8(alpha)));
+            vst4_u8((uint8_t*)dst, d);
+        }
+    }
+#endif
     for (int i = 0; i < len; ++i) {
         if (!cov[i]) continue;
         uint32_t color = colors[i];

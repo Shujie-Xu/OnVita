@@ -76,7 +76,7 @@ typedef struct {
     gp_point center, focus;
     gp_point* points;
     uint32_t* surround;
-    int point_count, wrap, gamma, mode, count, dirty;
+    int point_count, wrap, gamma, mode, count, dirty, simple;
     float peak, scale;
     float *positions, *factors;
     uint32_t *colors, end;
@@ -202,6 +202,8 @@ gp_bitmap* gp_bitmap_copy(const gp_bitmap* image);
 void gp_bitmap_free(gp_bitmap* image);
 uint32_t gp_bitmap_pixel(const gp_bitmap* image, int x, int y);
 uint32_t gp_sample(const gp_texture* texture, double x, double y, int nearest);
+void gp_sample_span(const gp_texture* texture, double x, double y, double dx, double dy,
+                    int nearest, int len, uint32_t* colors);
 gp_matrix gp_graphics_matrix(const gp_graphics* graphics);
 void gp_graphics_state_free(gp_graphics* graphics);
 void gp_clip_span(void* user, int y, int x, int len, const unsigned char* coverage);

@@ -65,13 +65,11 @@ add_dependencies(win32_runner win32_fixtures)
 add_test(NAME xp_win32_c COMMAND win32_runner ${FIXTURES}/xp_c.dll xp_test)
 add_test(NAME xp_win32_static_cpp COMMAND win32_runner ${FIXTURES}/xp_static.dll xp_static)
 
-add_custom_command(OUTPUT ${FIXTURES}/gdiplus_scenes.dll ${FIXTURES}/gdiplus_ref.exe
+add_custom_command(OUTPUT ${FIXTURES}/gdiplus_scenes.dll
     COMMAND ${MINGW_CC} -shared -O2 -Wall -Wextra -Wl,--kill-at -o ${FIXTURES}/gdiplus_scenes.dll
             ${GD_TEXT_DEFINES} ${SOURCES}/gdiplus_scenes.c -lgdiplus
-    COMMAND ${MINGW_CC} -O2 -Wall -Wextra -o ${FIXTURES}/gdiplus_ref.exe
-            ${GD_TEXT_DEFINES} ${SOURCES}/gdiplus_ref.c ${SOURCES}/gdiplus_scenes.c -lgdiplus
-    DEPENDS gdiplus_scenes.c gdiplus_ref.c gdiplus_digest.h VERBATIM)
-add_custom_target(gdiplus_fixtures DEPENDS ${FIXTURES}/gdiplus_scenes.dll ${FIXTURES}/gdiplus_ref.exe)
+    DEPENDS gdiplus_scenes.c gdiplus_digest.h VERBATIM)
+add_custom_target(gdiplus_fixtures DEPENDS ${FIXTURES}/gdiplus_scenes.dll)
 add_executable(gdiplus_test gdiplus_test.c)
 target_link_libraries(gdiplus_test PRIVATE xp)
 target_compile_options(gdiplus_test PRIVATE -Wall -Wextra)
