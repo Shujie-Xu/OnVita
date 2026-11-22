@@ -9,6 +9,7 @@
 #include <psp2/io/dirent.h>
 
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 #include <tuple>
@@ -133,26 +134,32 @@ public:
     }
 
     ttstr place(std::u16string_view path) const {
-        if (!starts_with(path, root_)) return {};
-        path.remove_prefix(root_.size());
-        if (const auto delim = path.find(TVPArchiveDelimiter); delim != path.npos) {
-            const auto archive = path.substr(0, delim);
-            if (archive != u"data.exe" && (archive.size() < 4 ||
-                archive.substr(archive.size() - 4) != u".xp3")) return {};
-            path.remove_prefix(delim + 1);
-        }
-        const auto found = entries_.find(path);
+        const auto member = project_path(path);
+        if (!member) return {};
+        const auto found = entries_.find(*member);
         if (found == entries_.end()) return {};
         return ttstr(TJS_W("evb://./")) + ttstr(found->first);
     }
 
     void list_project(std::u16string_view path, iTVPStorageLister* lister) const {
-        if (starts_with(path, root_)) list(path.substr(root_.size()), lister);
+        if (const auto member = project_path(path)) list(*member, lister);
     }
 
     bool empty() const { return entries_.empty(); }
 
 private:
+    std::optional<std::u16string_view> project_path(std::u16string_view path) const {
+        if (!starts_with(path, root_)) return std::nullopt;
+        path.remove_prefix(root_.size());
+        if (const auto delim = path.find(TVPArchiveDelimiter); delim != path.npos) {
+            const auto archive = path.substr(0, delim);
+            if (archive != u"data.exe" && (archive.size() < 4 ||
+                archive.substr(archive.size() - 4) != u".xp3")) return std::nullopt;
+            path.remove_prefix(delim + 1);
+        }
+        return path;
+    }
+
     static std::u16string_view media_path(const ttstr& name) {
         const auto path = view(name);
         return starts_with(path, u"./") ? path.substr(2) : u"";

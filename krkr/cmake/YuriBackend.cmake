@@ -162,12 +162,35 @@ function(krkrvita_add_yuri_backend_targets)
     set(yuri_storage_intf "${yuri_core}/base/StorageIntf.cpp")
     file(READ "${yuri_storage_intf}" yuri_storage_intf_text)
     set(yuri_storage_intf_patched "${yuri_storage_intf_text}")
+    set(yuri_auto_path_folder_list [=[
+		else
+		{
+			// normal folder
+			class tLister : public iTVPStorageLister
+			{
+			public:
+				std::vector<ttstr> list;
+				void TJS_INTF_METHOD Add(const ttstr &file)
+				{
+					list.push_back(file);
+				}
+			} lister;
+
+			TVPStorageMediaManager.GetListAt(path, &lister);
+			for(std::vector<ttstr>::iterator i = lister.list.begin();
+				i != lister.list.end(); i++)
+			{
+				TVPAutoPathTable.Add(*i, path);
+				count ++;
+			}
+		}
+]=])
     foreach(anchor
             "#include \"StorageIntf.h\""
             "bool TVPIsExistentStorageNoSearchNoNormalize(const ttstr &name)\n{"
             "ttstr normalized(TVPNormalizeStorageName(name));"
             "ttstr found = *result + storagename;"
-            "TVPStorageMediaManager.GetListAt(path, &lister);")
+            "${yuri_auto_path_folder_list}")
         string(FIND "${yuri_storage_intf_text}" "${anchor}" anchor_offset)
         if(anchor_offset LESS 0)
             message(FATAL_ERROR "Yuri EVB storage hook did not apply: ${anchor}")
@@ -185,8 +208,23 @@ function(krkrvita_add_yuri_backend_targets)
     string(REPLACE "ttstr found = *result + storagename;"
         "ttstr found = *result + storagename;\n\t\tif(auto evb = krkrvita::evb_placed_path(found); !evb.IsEmpty()) found = evb;"
         yuri_storage_intf_patched "${yuri_storage_intf_patched}")
-    string(REPLACE "TVPStorageMediaManager.GetListAt(path, &lister);"
-        "TVPStorageMediaManager.GetListAt(path, &lister);\n\t\t\tkrkrvita::list_evb_storage(path, &lister);"
+    string(REPLACE "${yuri_auto_path_folder_list}" [=[
+		class tLister : public iTVPStorageLister
+		{
+			const ttstr &path;
+			tjs_uint &count;
+		public:
+			tLister(const ttstr &path, tjs_uint &count) : path(path), count(count) {}
+			void TJS_INTF_METHOD Add(const ttstr &file)
+			{
+				TVPAutoPathTable.Add(file, path);
+				count ++;
+			}
+		} lister(path, count);
+
+		if(!sharp_pos) TVPStorageMediaManager.GetListAt(path, &lister);
+		krkrvita::list_evb_storage(path, &lister);
+]=]
         yuri_storage_intf_patched "${yuri_storage_intf_patched}")
     # Vita newlib's POSIX off_t/lseek ABI is 32-bit. Route Yuri's local stream
     # through SceIofilemgr so retail XP3 archives retain 64-bit file offsets.
