@@ -46,9 +46,13 @@ static struct { uintptr_t start, end; } code_ranges[MAX_CODE_RANGES];
 static int code_range_count;
 
 void xp_code(void* start, size_t size) {
-    if (code_range_count >= MAX_CODE_RANGES) abort();
-    code_ranges[code_range_count].start = (uintptr_t)start;
-    code_ranges[code_range_count++].end = (uintptr_t)start + size;
+    uintptr_t s = (uintptr_t)start, e = s + size;
+    int i = 0;
+    while (i < code_range_count && (e < code_ranges[i].start || s > code_ranges[i].end)) ++i;  // touching merges
+    if (i == MAX_CODE_RANGES) { xp_failf("more than %d separate code ranges", MAX_CODE_RANGES); return; }
+    if (i == code_range_count) { code_ranges[i].start = s; code_ranges[i].end = e; ++code_range_count; }
+    if (s < code_ranges[i].start) code_ranges[i].start = s;
+    if (e > code_ranges[i].end) code_ranges[i].end = e;
 #ifdef DYNAREC
     uintptr_t page = (uintptr_t)start & ~(uintptr_t)0xfff;  // setProtection loses the tail of unaligned ranges
     setProtection(page, (uintptr_t)start + size - page, 7);  // readable, writable, executable: may be translated
