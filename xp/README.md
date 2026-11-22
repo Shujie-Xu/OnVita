@@ -61,7 +61,8 @@ USER32 keeps windows, classes, menus, input state, and message queues in memory.
 to its creating guest thread. The owning thread runs its WndProc for synchronous messages, including
 cross-thread sends serviced while it pumps its queue. Window timers deliver `WM_TIMER` through
 the message queue. The multimedia timer worker handles function and event-set callbacks using the
-same monotonic clock. The virtual display has one 960×544 monitor and 32-bit color.
+same monotonic clock. Pending paint is tracked as a bounding rectangle. The virtual display has one
+960×544 monitor and 32-bit color.
 
 | Policy | APIs and behavior |
 | --- | --- |
@@ -73,9 +74,9 @@ same monotonic clock. The virtual display has one 960×544 monitor and 32-bit co
 | Cancelled or unavailable | File-based `LoadImageW`, unsupported bitmap formats, non-null region operations, file-based fonts, outline metrics and glyph data return failure. COM class activation reports class-not-registered. Proxy operations, OLE monikers, global-memory streams and the running object table report unavailable interfaces. |
 | Aborts loudly | Import calls outside the registered tables still report the DLL and symbol through the missing-import trap. |
 
-The synthetic `xp_win32_window` fixture exercises guest window callbacks, posted messages, timer
-dispatch, menu and DC state, dialog cancellation, and PE string and cursor resources on the ARM and
-x86 test builds.
+The synthetic `xp_win32_window` fixture exercises guest window callbacks and subclassing, queue
+waits, timer dispatch and thread initialization, paint validation, menu and DC state, dialog
+cancellation, and PE string, cursor and bitmap resources on the ARM and x86 test builds.
 
 ## Measured overhead
 

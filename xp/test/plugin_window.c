@@ -10,10 +10,19 @@
 static HINSTANCE module;
 static unsigned events;
 static int init_dialog_calls;
+static DWORD timer_tls;
+static RECT painted;
+static WNDPROC original_proc;
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD why, LPVOID reserved) {
     (void)reserved;
-    if (why == DLL_PROCESS_ATTACH) module = instance;
+    if (why == DLL_PROCESS_ATTACH) {
+        module = instance;
+        timer_tls = TlsAlloc();
+        return timer_tls != TLS_OUT_OF_INDEXES;
+    }
+    if (why == DLL_THREAD_ATTACH) TlsSetValue(timer_tls, (LPVOID)1);
+    if (why == DLL_PROCESS_DETACH) TlsFree(timer_tls);
     return TRUE;
 }
 
@@ -36,13 +45,25 @@ static LRESULT CALLBACK window_proc(HWND window, UINT msg, WPARAM wp, LPARAM lp)
     case WM_PAINT: {
         PAINTSTRUCT paint;
         HDC dc = BeginPaint(window, &paint);
-        if (dc && EndPaint(window, &paint)) events |= 32;
+        if (dc && EndPaint(window, &paint)) {
+            painted = paint.rcPaint;
+            events |= 32;
+        }
         return 0;
     }
     case WM_DESTROY: events |= 64; break;
     case WM_NCDESTROY: events |= 128; break;
     }
     return DefWindowProcW(window, msg, wp, lp);
+}
+
+static LRESULT CALLBACK subclass_proc(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
+    return CallWindowProcW(original_proc, window, msg, wp, lp);
+}
+
+static void CALLBACK multimedia_timer(UINT id, UINT msg, DWORD_PTR context, DWORD_PTR a, DWORD_PTR b) {
+    (void)id; (void)msg; (void)a; (void)b;
+    if (TlsGetValue(timer_tls) == (LPVOID)1) SetEvent((HANDLE)context);
 }
 
 static INT_PTR CALLBACK dialog_proc(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
@@ -68,6 +89,23 @@ __declspec(dllexport) int xp_window(void) {
     CHECK(LoadStringW(module, 7, (LPWSTR)&resource_text, 0) == 8 && resource_text[0] == L'x');
     HRSRC resource = FindResourceW(module, MAKEINTRESOURCEW(101), MAKEINTRESOURCEW(12));
     CHECK(resource && SizeofResource(module, resource) == 20 && LockResource(LoadResource(module, resource)));
+    HBITMAP shared = LoadImageW(module, MAKEINTRESOURCEW(102), IMAGE_BITMAP, 0, 0, LR_SHARED);
+    CHECK(shared);
+    for (int i = 0; i < 520; ++i)
+        CHECK(LoadImageW(module, MAKEINTRESOURCEW(102), IMAGE_BITMAP, 0, 0, LR_SHARED) == shared);
+
+    WNDCLASSEXA ansi = {.cbSize = sizeof ansi, .lpfnWndProc = DefWindowProcA,
+                       .hInstance = module, .lpszClassName = "XPAnsiWindow"};
+    CHECK(RegisterClassExA(&ansi));
+    HWND ansi_window = CreateWindowExA(0, ansi.lpszClassName, "", WS_OVERLAPPED,
+                                       0, 0, 10, 10, NULL, NULL, module, NULL);
+    CHECK(ansi_window);
+    original_proc = (WNDPROC)SetWindowLongW(ansi_window, GWL_WNDPROC, (LONG)subclass_proc);
+    CHECK(original_proc && SendMessageW(ansi_window, WM_SETTEXT, 0, (LPARAM)L"forwarded"));
+    CHECK(SendMessageW(ansi_window, WM_GETTEXT, 32, (LPARAM)text) == 9 && lstrcmpW(text, L"forwarded") == 0);
+    CHECK(SetWindowLongW(ansi_window, GWL_WNDPROC, (LONG)original_proc) == (LONG)subclass_proc);
+    CHECK(SendMessageW(ansi_window, WM_GETTEXT, 32, (LPARAM)text) == 9 && lstrcmpW(text, L"forwarded") == 0);
+    CHECK(DestroyWindow(ansi_window) && UnregisterClassA(ansi.lpszClassName, module));
 
     WNDCLASSEXW wc = {.cbSize = sizeof wc, .lpfnWndProc = window_proc, .cbWndExtra = 8,
                      .hInstance = module, .hCursor = cursor, .lpszClassName = class_name};
@@ -89,9 +127,13 @@ __declspec(dllexport) int xp_window(void) {
     CHECK(SendMessageW(window, WM_PING, 42, 17) == 59 && events == 7);
 
     CHECK(PostMessageW(window, WM_PING, 9, 3));
-    CHECK((GetQueueStatus(QS_POSTMESSAGE) & (QS_POSTMESSAGE << 16)) != 0);
+    HANDLE ready = CreateEventW(NULL, TRUE, TRUE, NULL);
+    CHECK(ready && MsgWaitForMultipleObjects(1, &ready, TRUE, 0, QS_POSTMESSAGE) == WAIT_OBJECT_0);
+    CHECK(CloseHandle(ready));
     MSG msg;
     CHECK(PeekMessageW(&msg, window, WM_PING, WM_PING, PM_NOREMOVE) && msg.wParam == 9);
+    CHECK(MsgWaitForMultipleObjects(0, NULL, FALSE, 0, QS_POSTMESSAGE) == WAIT_TIMEOUT);
+    CHECK(GetQueueStatus(QS_POSTMESSAGE) == (QS_POSTMESSAGE << 16));
     CHECK(GetMessageW(&msg, window, WM_PING, WM_PING) == TRUE && DispatchMessageW(&msg) == 12);
     CHECK(!PeekMessageW(&msg, window, WM_PING, WM_PING, PM_REMOVE) && (events & 8));
     HANDLE worker = CreateThread(NULL, 0, send_from_worker, window, 0, NULL);
@@ -99,10 +141,17 @@ __declspec(dllexport) int xp_window(void) {
     CHECK(WaitForSingleObject(worker, 1000) == WAIT_OBJECT_0 && CloseHandle(worker));
     CHECK(SetTimer(window, 19, 10, NULL) == 19);
     CHECK(MsgWaitForMultipleObjects(0, NULL, FALSE, 500, QS_TIMER) == WAIT_OBJECT_0);
+    CHECK(GetQueueStatus(QS_TIMER) == ((QS_TIMER << 16) | QS_TIMER));
+    CHECK(GetQueueStatus(QS_TIMER) == (QS_TIMER << 16));
     CHECK(GetMessageW(&msg, window, WM_TIMER, WM_TIMER) == TRUE && msg.message == WM_TIMER);
     DispatchMessageW(&msg);
     CHECK((events & 16) && !KillTimer(window, 19));
-    CHECK(InvalidateRect(window, NULL, TRUE) && UpdateWindow(window) && (events & 32));
+    RECT invalid = {0, 0, 40, 20}, disjoint = {50, 0, 60, 20}, strip = {0, 0, 8, 20};
+    CHECK(InvalidateRect(window, &invalid, TRUE));
+    CHECK(RedrawWindow(window, &disjoint, NULL, RDW_VALIDATE));
+    CHECK(RedrawWindow(window, &strip, NULL, RDW_VALIDATE));
+    CHECK(UpdateWindow(window) && (events & 32));
+    CHECK(painted.left == 8 && painted.top == 0 && painted.right == 40 && painted.bottom == 20);
 
     HMENU menu = CreateMenu(), popup = CreatePopupMenu();
     CHECK(menu && popup && SetMenu(window, menu) && GetMenu(window) == menu);
@@ -120,8 +169,14 @@ __declspec(dllexport) int xp_window(void) {
     HDC memory = CreateCompatibleDC(dc);
     HBITMAP bitmap = CreateCompatibleBitmap(dc, 8, 4);
     CHECK(memory && bitmap);
-    HGDIOBJ previous = SelectObject(memory, bitmap);
     BITMAP object;
+    HBITMAP mono = CreateCompatibleBitmap(memory, 8, 4);
+    CHECK(mono && GetObjectW(mono, sizeof object, &object) == sizeof object && object.bmBitsPixel == 1);
+    CHECK(DeleteObject(mono));
+    HGDIOBJ previous = SelectObject(memory, bitmap);
+    HBITMAP color = CreateCompatibleBitmap(memory, 4, 2);
+    CHECK(color && GetObjectW(color, sizeof object, &object) == sizeof object && object.bmBitsPixel == 32);
+    CHECK(DeleteObject(color));
     CHECK(previous && GetObjectW(bitmap, sizeof object, &object) == sizeof object && object.bmWidth == 8);
     CHECK(SelectObject(memory, previous) == bitmap && DeleteObject(bitmap));
     CHECK(DeleteDC(memory) && ReleaseDC(window, dc));
@@ -134,6 +189,8 @@ __declspec(dllexport) int xp_window(void) {
 
     HANDLE timer_event = CreateEventW(NULL, FALSE, FALSE, NULL);
     CHECK(timer_event && timeSetEvent(10, 1, (LPTIMECALLBACK)timer_event, 0, TIME_CALLBACK_EVENT_SET));
+    CHECK(WaitForSingleObject(timer_event, 1000) == WAIT_OBJECT_0);
+    CHECK(timeSetEvent(10, 1, multimedia_timer, (DWORD_PTR)timer_event, TIME_CALLBACK_FUNCTION));
     CHECK(WaitForSingleObject(timer_event, 1000) == WAIT_OBJECT_0 && CloseHandle(timer_event));
 
     CHECK(DestroyWindow(window) && !IsWindow(window) && (events & 192) == 192);

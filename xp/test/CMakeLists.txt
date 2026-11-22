@@ -54,11 +54,11 @@ add_test(NAME xp_win32_static_cpp COMMAND win32_runner ${FIXTURES}/xp_static.dll
 find_program(MINGW_WINDRES i686-w64-mingw32-windres)
 if(MINGW_WINDRES)
     add_custom_command(OUTPUT ${FIXTURES}/xp_window.dll
-        COMMAND ${Python3_EXECUTABLE} ${SOURCES}/plugin_window_cursor.py ${FIXTURES}/xp_test.cur
+        COMMAND ${Python3_EXECUTABLE} ${SOURCES}/plugin_window_resources.py ${FIXTURES}
         COMMAND ${MINGW_WINDRES} -I ${FIXTURES} -i ${SOURCES}/plugin_window.rc -o ${FIXTURES}/window_res.o
         COMMAND ${MINGW_CC} -shared -O2 -o ${FIXTURES}/xp_window.dll ${SOURCES}/plugin_window.c
                 ${FIXTURES}/window_res.o -luser32 -lgdi32 -lcomdlg32 -lwinmm
-        DEPENDS plugin_window.c plugin_window.rc plugin_window_cursor.py VERBATIM)
+        DEPENDS plugin_window.c plugin_window.rc plugin_window_resources.py VERBATIM)
     add_custom_target(win32_window_fixture DEPENDS ${FIXTURES}/xp_window.dll)
     add_dependencies(win32_runner win32_window_fixture)
     add_test(NAME xp_win32_window COMMAND win32_runner ${FIXTURES}/xp_window.dll xp_window)
