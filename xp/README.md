@@ -55,6 +55,29 @@ and locale data cover a subset of Windows NLS behavior. Vita uses aligned host m
 allocations. Page protections are reported through the guest API and have limited host enforcement.
 The wait APIs support synchronous waits. APC delivery and overlapped file I/O are unavailable.
 
+### Headless desktop
+
+USER32 keeps windows, classes, menus, input state, and message queues in memory. A window belongs
+to its creating guest thread. The owning thread runs its WndProc for synchronous messages, including
+cross-thread sends serviced while it pumps its queue. Window timers deliver `WM_TIMER` through
+the message queue. The multimedia timer worker handles function and event-set callbacks using the
+same monotonic clock. Pending paint is tracked as a bounding rectangle. The virtual display has one
+960×544 monitor and 32-bit color.
+
+| Policy | APIs and behavior |
+| --- | --- |
+| Implemented headlessly | Class registration, window lifecycle and hierarchy, text, long slots, properties, geometry, focus, capture, scroll state, menu and accelerator handles, posted messages, timers, paint invalidation, monitor and device metrics. `MessageBoxA/W` log the text and return the selected default button. |
+| Implemented headlessly | PE resource lookup reads the guest module's type, name, and first available language. `LoadStringW`, `LoadCursorW`, `LoadIconA/W` and resource-based `LoadImageW` use these resources. Stock cursors and icons have shared handles. GDI tracks DC selections, colors, bitmap storage, brush and font descriptors, and memory font registrations. `BitBlt` and `FillRect` succeed with valid handles and leave pixels untouched. |
+| Implemented headlessly | Registry lookup, mutation, enumeration and metadata use the process-local registry. Advapi32 initializes absolute security descriptors and obtains random bytes from the host. COM provides apartment bookkeeping, task allocation and GUID conversion, including ProgID lookup through the registry. `timeBeginPeriod` and `timeEndPeriod` validate the requested period. |
+| Cancelled or unavailable | Modal dialogs return `IDCANCEL` for an existing template. Modeless dialogs return null with `ERROR_CANCELLED`. There is no live dialog for `EndDialog`, `MapDialogRect` or `IsDialogMessageW`. File choosers and popup menus return false with no selection. `CommDlgExtendedError` returns zero. |
+| Cancelled or unavailable | Shell browsing, desktop folder and allocator interfaces, PIDL conversion, file info and file icon extraction report failure. `ShellExecuteExW` reports access denied. Display mode changes, screen locking, keyboard translation, hotkeys and device notifications return unavailable or empty results. |
+| Cancelled or unavailable | File-based `LoadImageW`, unsupported bitmap formats, non-null region operations, file-based fonts, outline metrics and glyph data return failure. COM class activation reports class-not-registered. Proxy operations, OLE monikers, global-memory streams and the running object table report unavailable interfaces. |
+| Aborts loudly | Import calls outside the registered tables still report the DLL and symbol through the missing-import trap. |
+
+The synthetic `xp_win32_window` fixture exercises guest window callbacks and subclassing, queue
+waits, timer dispatch and thread initialization, paint validation, menu and DC state, dialog
+cancellation, and PE string, cursor and bitmap resources on the ARM and x86 test builds.
+
 ## Measured overhead
 
 `test/bench` on a PS Vita (default clock, optimised build), guest time over native time.

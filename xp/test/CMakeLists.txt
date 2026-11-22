@@ -51,6 +51,20 @@ add_dependencies(win32_runner win32_fixtures)
 add_test(NAME xp_win32_c COMMAND win32_runner ${FIXTURES}/xp_c.dll xp_test)
 add_test(NAME xp_win32_static_cpp COMMAND win32_runner ${FIXTURES}/xp_static.dll xp_static)
 
+find_program(MINGW_WINDRES i686-w64-mingw32-windres)
+if(MINGW_WINDRES)
+    add_custom_command(OUTPUT ${FIXTURES}/xp_window.dll
+        COMMAND ${Python3_EXECUTABLE} ${SOURCES}/plugin_window_resources.py ${FIXTURES}
+        COMMAND ${MINGW_WINDRES} -I ${FIXTURES} -i ${SOURCES}/plugin_window.rc -o ${FIXTURES}/window_res.o
+        COMMAND ${MINGW_CC} -shared -O2 -o ${FIXTURES}/xp_window.dll ${SOURCES}/plugin_window.c
+                ${FIXTURES}/window_res.o -luser32 -lgdi32 -lcomdlg32 -lwinmm
+        DEPENDS plugin_window.c plugin_window.rc plugin_window_resources.py VERBATIM)
+    add_custom_target(win32_window_fixture DEPENDS ${FIXTURES}/xp_window.dll)
+    add_dependencies(win32_runner win32_window_fixture)
+    add_test(NAME xp_win32_window COMMAND win32_runner ${FIXTURES}/xp_window.dll xp_window)
+    set_tests_properties(xp_win32_window PROPERTIES TIMEOUT 15)
+endif()
+
 set(XP_XWIN_ROOT "" CACHE PATH "xwin splat directory with x86 MSVC CRT and Windows SDK libraries")
 if(XP_XWIN_ROOT)
     find_program(XP_CLANG NAMES clang)

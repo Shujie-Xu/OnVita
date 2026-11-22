@@ -1,0 +1,16 @@
+#include <windows.h>
+
+STRINGTABLE
+BEGIN
+    7 "xp works"
+END
+
+101 CURSOR "xp_test.cur"
+102 BITMAP "xp_test.bmp"
+
+104 DIALOG 0, 0, 40, 20
+STYLE WS_POPUP | WS_CAPTION | DS_MODALFRAME
+CAPTION "xp"
+BEGIN
+    DEFPUSHBUTTON "OK", IDOK, 2, 2, 20, 12
+END

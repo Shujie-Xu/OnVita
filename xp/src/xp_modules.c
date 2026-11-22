@@ -555,7 +555,106 @@ FN(GetEnvironmentStrings) { return env_block(0); }
 FN(GetEnvironmentStringsW) { return env_block(1); }
 FN(FreeEnvironmentStrings) { free(P(0)); return 1; }
 
+
+enum { RES_DIRECTORY = 2, RES_TYPE_MISSING = 1813, RES_NAME_MISSING = 1814 };
+
+static const uint8_t* resource_part(const uint8_t* root, uint32_t size, uint32_t off, uint32_t bytes) {
+    off &= 0x7fffffffu;
+    return off <= size && bytes <= size - off ? root + off : NULL;
+}
+
+static const uint8_t* resource_entry(const uint8_t* root, uint32_t size, uint32_t off, uint32_t name, int first) {
+    const uint8_t* dir = resource_part(root, size, off, 16);
+    if (!dir) return NULL;
+    uint32_t n = xp_u16(dir + 12) + xp_u16(dir + 14);
+    const uint8_t* entry = resource_part(root, size, (off & 0x7fffffffu) + 16, n * 8);
+    if (!entry) return NULL;
+    for (uint32_t i = 0; i < n; ++i, entry += 8) {
+        uint32_t key = xp_u32(entry);
+        if (first || (name <= UINT16_MAX && name == key)) return entry;
+        if (name <= UINT16_MAX || !(key & 0x80000000u)) continue;
+        const uint8_t* text = resource_part(root, size, key, 2);
+        if (!text) continue;
+        uint32_t len = xp_u16(text);
+        if (!resource_part(root, size, (key & 0x7fffffffu) + 2, len * 2)) continue;
+        const uint16_t* value = (const void*)(uintptr_t)name;
+        uint32_t j = 0;
+        while (j < len && value[j] && xp_case(value[j], 1) == xp_case(xp_u16(text + 2 + j * 2), 1)) ++j;
+        if (j == len && !value[j]) return entry;
+    }
+    return NULL;
+}
+
+static loaded* resource_module(uint32_t module) {
+    return module && module != MAIN_MODULE ? by_address(module, 1) : by_address(xp_return_address(), 0);
+}
+
+static const uint8_t* find_resource(loaded* l, uint32_t type, uint32_t name) {
+    uint32_t size, rva = l ? xp_pe_directory(&l->image, RES_DIRECTORY, &size) : 0;
+    if (!rva) { xp_set_error(RES_TYPE_MISSING); return NULL; }
+    const uint8_t* root = l->image.base + rva;
+    const uint8_t* entry = resource_entry(root, size, 0, type, 0);
+    if (!entry || !(xp_u32(entry + 4) & 0x80000000u)) { xp_set_error(RES_TYPE_MISSING); return NULL; }
+    entry = resource_entry(root, size, xp_u32(entry + 4), name, 0);
+    if (entry && (xp_u32(entry + 4) & 0x80000000u)) entry = resource_entry(root, size, xp_u32(entry + 4), 0, 1);
+    else entry = NULL;
+    if (entry && !(xp_u32(entry + 4) & 0x80000000u)) {
+        const uint8_t* data = resource_part(root, size, xp_u32(entry + 4), 16);
+        if (data && xp_pe_rva(&l->image, xp_u32(data), xp_u32(data + 4))) return data;
+    }
+    xp_set_error(RES_NAME_MISSING);
+    return NULL;
+}
+
+const void* xp_resource(uint32_t module, uint32_t type, uint32_t name, uint32_t* size) {
+    lock_modules();
+    loaded* l = resource_module(module);
+    const uint8_t* data = find_resource(l, type, name);
+    const void* result = NULL;
+    if (data) {
+        *size = xp_u32(data + 4);
+        result = xp_pe_rva(&l->image, xp_u32(data), *size);
+    } else *size = 0;
+    unlock_modules();
+    return result;
+}
+
+FN(FindResourceW) {
+    lock_modules();
+    uint32_t result = GUEST(find_resource(resource_module(A(0)), A(2), A(1)));
+    unlock_modules();
+    return result;
+}
+FN(FindResourceA) {
+    uint16_t* name = A(1) > UINT16_MAX ? xp_widen(0, P(1), -1, NULL) : NULL;
+    uint16_t* type = A(2) > UINT16_MAX ? xp_widen(0, P(2), -1, NULL) : NULL;
+    uint32_t a[] = {A(0), A(1) <= UINT16_MAX ? A(1) : GUEST(name), A(2) <= UINT16_MAX ? A(2) : GUEST(type)};
+    uint32_t result = FindResourceW(a, NULL);
+    free(name); free(type);
+    return result;
+}
+
+static uint32_t resource_handle(uint32_t module, uint32_t handle, int get_size) {
+    lock_modules();
+    loaded* l = resource_module(module);
+    uint32_t size, dir = l ? xp_pe_directory(&l->image, RES_DIRECTORY, &size) : 0;
+    uint32_t result = 0;
+    if (dir && size >= 16 && handle - GUEST(l->image.base + dir) <= size - 16) {
+        const uint8_t* data = (const void*)(uintptr_t)handle;
+        uint32_t bytes = xp_u32(data + 4);
+        const void* ptr = xp_pe_rva(&l->image, xp_u32(data), bytes);
+        if (ptr) result = get_size ? bytes : GUEST(ptr);
+        else xp_set_error(WIN_INVALID_HANDLE);
+    } else xp_set_error(WIN_INVALID_HANDLE);
+    unlock_modules();
+    return result;
+}
+FN(SizeofResource) { return resource_handle(A(0), A(1), 1); }
+FN(LoadResource) { return resource_handle(A(0), A(1), 0); }
+FN(LockResource) { return A(0); }
+
 xp_win_api xp_module_api[] = {
+    API(FindResourceA, 3), API(FindResourceW, 3), API(SizeofResource, 2), API(LoadResource, 2), API(LockResource, 1),
     API(GetModuleHandleA, 1), API(GetModuleHandleW, 1), API(GetModuleHandleExA, 3), API(GetModuleHandleExW, 3),
     API(GetModuleFileNameA, 3), API(GetModuleFileNameW, 3), API(GetProcAddress, 2), API(DisableThreadLibraryCalls, 1),
     API(LoadLibraryA, 1), API(LoadLibraryW, 1), API(LoadLibraryExA, 3), API(LoadLibraryExW, 3), API(FreeLibrary, 1),
