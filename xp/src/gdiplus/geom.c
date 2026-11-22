@@ -485,7 +485,11 @@ static int pen_new(gp_brush brush, float width, int unit, gp_pen** out) {
     gp_pen* p = calloc(1, sizeof *p);
     if (!p) return GP_OOM;
     p->kind = GP_PEN;
-    p->brush = brush;
+    int status = gp_brush_clone(&p->brush, &brush);
+    if (status) {
+        free(p);
+        return status;
+    }
     p->width = width;
     p->miter = 10;
     p->unit = unit;
@@ -493,10 +497,10 @@ static int pen_new(gp_brush brush, float width, int unit, gp_pen** out) {
     return GP_OK;
 }
 FN(GdipCreatePen1) {
-    return pen_new((gp_brush){GP_SOLID, A(0), gp_solid_span}, F(1), A(2), P(3));
+    return pen_new((gp_brush){.kind = GP_SOLID, .color = A(0), .span = gp_solid_span}, F(1), A(2), P(3));
 }
 FN(GdipCreatePen2) {
-    if (!gp_is(P(0), GP_SOLID)) return GP_INVALID;
+    if (!gp_brush_valid(P(0))) return GP_INVALID;
     return pen_new(*(gp_brush*)P(0), F(1), A(2), P(3));
 }
 static int copy_array(float** dest, const float* src, int n) {
@@ -514,10 +518,13 @@ FN(GdipClonePen) {
     if (!p) return GP_OOM;
     *p = *src;
     p->dashes = p->compound = NULL;
-    int status = copy_array(&p->dashes, src->dashes, src->dash_count);
+    memset(&p->brush, 0, sizeof p->brush);
+    int status = gp_brush_clone(&p->brush, &src->brush);
+    if (!status) status = copy_array(&p->dashes, src->dashes, src->dash_count);
     if (!status) status = copy_array(&p->compound, src->compound, src->compound_count);
     if (status) {
         free(p->dashes);
+        gp_brush_release(&p->brush);
         free(p);
         return status;
     }
@@ -527,6 +534,7 @@ FN(GdipClonePen) {
 FN(GdipDeletePen) {
     if (!gp_is(P(0), GP_PEN)) return GP_INVALID;
     gp_pen* p = P(0);
+    gp_brush_release(&p->brush);
     free(p->dashes);
     free(p->compound);
     free(p);

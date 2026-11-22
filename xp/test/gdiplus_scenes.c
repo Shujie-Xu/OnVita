@@ -72,7 +72,40 @@ static const char* names[] = {"rect-aa",
                               "brush-pen-clone",
                               "closed-dash-seam",
                               "odd-dash-array",
-                              "compound-caps"};
+                              "compound-caps",
+                              "hatch-grid",
+                              "hatch-colors",
+                              "line-two-point",
+                              "line-diagonal",
+                              "line-rect-horizontal",
+                              "line-rect-vertical",
+                              "line-rect-forward",
+                              "line-rect-backward",
+                              "line-angle-scalable",
+                              "line-angle-fixed",
+                              "line-blend",
+                              "line-linear-blend",
+                              "line-sigma-blend",
+                              "line-preset",
+                              "line-gamma",
+                              "line-tile",
+                              "line-tile-flip-x",
+                              "line-tile-flip-y",
+                              "line-tile-flip-xy",
+                              "line-rotated",
+                              "path-gradient-polygon",
+                              "path-gradient-ellipse",
+                              "path-gradient-center",
+                              "path-gradient-surround",
+                              "path-gradient-focus",
+                              "path-gradient-blend",
+                              "path-gradient-preset",
+                              "path-gradient-gamma",
+                              "gradient-pen",
+                              "hatch-pen",
+                              "path-gradient-linear",
+                              "path-gradient-sigma",
+                              "path-gradient-pen"};
 __declspec(dllexport) unsigned WINAPI scene_count(void) {
     return sizeof names / sizeof *names;
 }
@@ -254,8 +287,199 @@ static int stroke_scene(unsigned index, uint32_t* pixels, int w, int h, int stri
     return 0;
 }
 
+static int brush_scene(unsigned index, uint32_t* pixels, int w, int h, int stride) {
+    GdiplusStartupInput input = {1, NULL, FALSE, FALSE};
+    ULONG_PTR token;
+    CHECK(GdiplusStartup(&token, &input, NULL));
+    GpBitmap* bitmap;
+    GpGraphics* g;
+    GpPath* path;
+    GpBrush* brush = NULL;
+    const REAL positions[] = {0, 0.5f, 1};
+    CHECK(GdipCreateBitmapFromScan0(w, h, stride, PixelFormat32bppARGB, (BYTE*)pixels, &bitmap));
+    CHECK(GdipGetImageGraphicsContext((GpImage*)bitmap, &g));
+    CHECK(GdipGraphicsClear(g, 0));
+    CHECK(GdipSetSmoothingMode(g, SmoothingModeAntiAlias));
+    CHECK(GdipCreatePath(FillModeAlternate, &path));
+    CHECK(GdipAddPathRectangle(path, 0, 0, 64, 64));
+    if (index == 61 || index == 62) {
+        for (int style = 0; style < 53; ++style) {
+            GpPath* cell;
+            GpBrush* hatch;
+            ARGB fore = index == 61 ? 0xff000000 : 0xff0000ff, back = index == 61 ? 0xffffffff : 0x40ffff00;
+            GpBrush* copy;
+            CHECK(GdipCreateHatchBrush(style, fore, back, (GpHatch**)&hatch));
+            CHECK(GdipCloneBrush(hatch, &copy));
+            CHECK(GdipDeleteBrush(hatch));
+            hatch = copy;
+            CHECK(GdipCreatePath(FillModeAlternate, &cell));
+            CHECK(GdipAddPathRectangle(cell, (style % 8) * 8.0f, (style / 8) * 8.0f, 8, 8));
+            CHECK(GdipFillPath(g, hatch, cell));
+            CHECK(GdipDeletePath(cell));
+            CHECK(GdipDeleteBrush(hatch));
+        }
+        CHECK(GdipDeletePath(path));
+        CHECK(GdipDeleteGraphics(g));
+        CHECK(GdipDisposeImage((GpImage*)bitmap));
+        GdiplusShutdown(token);
+        return 0;
+    }
+    if (index == 63 || index == 64) {
+        GpPointF a = {8, index == 63 ? 32 : 8}, b = {56, index == 63 ? 32 : 56};
+        CHECK(GdipCreateLineBrush(&a, &b, 0xffff0000, 0xff0000ff, WrapModeTile, (GpLineGradient**)&brush));
+    } else if (index >= 65 && index <= 68) {
+        GpRectF rect = {8, 8, 48, 48};
+        CHECK(GdipCreateLineBrushFromRect(&rect, 0xffff0000, 0xff0000ff, (LinearGradientMode)(index - 65), WrapModeTile,
+                                          (GpLineGradient**)&brush));
+    } else if (index == 69 || index == 70) {
+        GpRectF rect = {8, 8, 48, 24};
+        CHECK(GdipCreateLineBrushFromRectWithAngle(&rect, 0xffff0000, 0xff0000ff, 45, index == 69, WrapModeTile,
+                                                   (GpLineGradient**)&brush));
+    } else if (index >= 71 && index <= 80) {
+        GpPointF a = {8, 32}, b = {56, 32};
+        if (index >= 76 && index <= 79) b.X = 40;
+        CHECK(GdipCreateLineBrush(&a, &b, 0xffff0000, 0xff0000ff, WrapModeTile, (GpLineGradient**)&brush));
+        if (index == 71) {
+            const REAL factors[] = {0, 0.9f, 1};
+            CHECK(GdipSetLineBlend((GpLineGradient*)brush, factors, positions, 3));
+        } else if (index == 72) {
+            CHECK(GdipSetLineLinearBlend((GpLineGradient*)brush, 0.25f, 1));
+        } else if (index == 73) {
+            CHECK(GdipSetLineSigmaBlend((GpLineGradient*)brush, 0.5f, 1));
+        } else if (index == 74) {
+            const ARGB colors[] = {0xff00ff00, 0xffffff00, 0x80ff00ff};
+            CHECK(GdipSetLinePresetBlend((GpLineGradient*)brush, colors, positions, 3));
+        } else if (index == 75) {
+            CHECK(GdipSetLineGammaCorrection((GpLineGradient*)brush, TRUE));
+        } else if (index >= 77 && index <= 79) {
+            CHECK(GdipSetLineWrapMode((GpLineGradient*)brush, (GpWrapMode)(index - 76)));
+        } else if (index == 80) {
+            GpMatrix* matrix;
+            CHECK(GdipCreateMatrix(&matrix));
+            CHECK(GdipTranslateMatrix(matrix, -32, -32, MatrixOrderAppend));
+            CHECK(GdipRotateMatrix(matrix, 30, MatrixOrderAppend));
+            CHECK(GdipTranslateMatrix(matrix, 32, 32, MatrixOrderAppend));
+            CHECK(GdipSetWorldTransform(g, matrix));
+            CHECK(GdipDeleteMatrix(matrix));
+        }
+    } else if ((index >= 81 && index <= 88) || index == 91 || index == 92) {
+        GpPointF points[] = {{32, 6}, {58, 32}, {32, 58}, {6, 32}};
+        if (index == 81) {
+            points[0] = (GpPointF){4, 4};
+            points[1] = (GpPointF){60, 4};
+            points[2] = (GpPointF){60, 60};
+            points[3] = (GpPointF){4, 20};
+        }
+        if (index == 82) {
+            GpPointF ellipse[] = {{58, 32}, {56, 39}, {50, 45}, {42, 49}, {32, 50}, {22, 49}, {14, 45}, {8, 39},
+                                  {6, 32},  {8, 25},  {14, 19}, {22, 15}, {32, 14}, {42, 15}, {50, 19}, {56, 25}};
+            CHECK(GdipCreatePathGradient(ellipse, 16, WrapModeClamp, (GpPathGradient**)&brush));
+        } else {
+            CHECK(GdipCreatePathGradient(points, 4, WrapModeClamp, (GpPathGradient**)&brush));
+        }
+        INT count = 0;
+        CHECK(GdipGetPathGradientPointCount((GpPathGradient*)brush, &count));
+        EXPECT(count == (index == 82 ? 16 : 4));
+        CHECK(GdipSetPathGradientCenterColor((GpPathGradient*)brush, 0xffffff00));
+        if (index == 83) {
+            GpPointF center = {20, 20};
+            CHECK(GdipSetPathGradientCenterPoint((GpPathGradient*)brush, &center));
+        } else if (index == 84) {
+            ARGB colors[] = {0xffff0000, 0xff00ff00, 0xff0000ff, 0xff000000};
+            INT n = 4;
+            CHECK(GdipSetPathGradientSurroundColorsWithCount((GpPathGradient*)brush, colors, &n));
+            EXPECT(n == 4);
+        } else if (index == 85) {
+            CHECK(GdipSetPathGradientFocusScales((GpPathGradient*)brush, 0.5f, 0.5f));
+        } else if (index == 86) {
+            const REAL factors[] = {0, 0.1f, 1};
+            CHECK(GdipSetPathGradientBlend((GpPathGradient*)brush, factors, positions, 3));
+        } else if (index == 87) {
+            const ARGB colors[] = {0xff00ff00, 0xffff0000, 0xff0000ff};
+            CHECK(GdipSetPathGradientPresetBlend((GpPathGradient*)brush, colors, positions, 3));
+        } else if (index == 88) {
+            CHECK(GdipSetPathGradientGammaCorrection((GpPathGradient*)brush, TRUE));
+            CHECK(GdipSetCompositingMode(g, CompositingModeSourceCopy));
+            CHECK(GdipGraphicsClear(g, 0xff112233));
+        } else if (index == 91) {
+            CHECK(GdipSetPathGradientLinearBlend((GpPathGradient*)brush, 0.4f, 1));
+        } else if (index == 92) {
+            CHECK(GdipSetPathGradientSigmaBlend((GpPathGradient*)brush, 0.4f, 1));
+        }
+    } else {
+        GpPen* pen;
+        if (index == 89) {
+            GpPointF a = {8, 8}, b = {56, 56};
+            CHECK(GdipCreateLineBrush(&a, &b, 0xffff0000, 0xff0000ff, WrapModeTile, (GpLineGradient**)&brush));
+        } else if (index == 90) {
+            CHECK(GdipCreateHatchBrush(HatchStyleDiagonalCross, 0xff008000, 0x40ffffff, (GpHatch**)&brush));
+        } else {
+            GpPointF boundary[] = {{0, 0}, {64, 0}, {64, 64}, {0, 64}};
+            CHECK(GdipCreatePathGradient(boundary, 4, WrapModeClamp, (GpPathGradient**)&brush));
+            CHECK(GdipSetPathGradientCenterColor((GpPathGradient*)brush, 0xffff0000));
+        }
+        CHECK(GdipCreatePen2(brush, 9, UnitPixel, &pen));
+        CHECK(GdipDeleteBrush(brush));
+        GpPen* copy;
+        CHECK(GdipClonePen(pen, &copy));
+        CHECK(GdipDeletePen(pen));
+        pen = copy;
+        CHECK(GdipDeletePath(path));
+        CHECK(GdipCreatePath(FillModeAlternate, &path));
+        CHECK(GdipAddPathEllipse(path, 10, 10, 44, 44));
+        CHECK(GdipDrawPath(g, pen, path));
+        CHECK(GdipDeletePen(pen));
+        CHECK(GdipDeletePath(path));
+        CHECK(GdipDeleteGraphics(g));
+        CHECK(GdipDisposeImage((GpImage*)bitmap));
+        GdiplusShutdown(token);
+        return 0;
+    }
+    GpBrush* copy;
+    CHECK(GdipCloneBrush(brush, &copy));
+    CHECK(GdipDeleteBrush(brush));
+    brush = copy;
+    CHECK(GdipFillPath(g, brush, path));
+    if (index == 63) {
+        // A 2-point horizontal gradient is constant down each column and averages at its midpoint.
+        EXPECT(pixels[10 * w + 32] == pixels[50 * w + 32]);
+        unsigned mid = pixels[32 * w + 32];
+        EXPECT(abs((int)((mid >> 16) & 255) - 128) <= 3 && abs((int)(mid & 255) - 127) <= 3);
+        EXPECT(((pixels[32 * w + 8] >> 16) & 255) > (pixels[32 * w + 8] & 255));
+        EXPECT((pixels[32 * w + 55] & 255) > ((pixels[32 * w + 55] >> 16) & 255));
+        // Tile wrapping repeats the ramp outside the two points.
+        EXPECT(pixels[32 * w + 7] == pixels[32 * w + 55]);
+    }
+    if (index == 76 || index == 77) {
+        // At 1.25 periods, Tile is near red while TileFlipX is near blue.
+        unsigned at = pixels[32 * w + 48];
+        EXPECT(index == 76 ? ((at >> 16) & 255) > 180 : (at & 255) > 180);
+    }
+    if (index == 77) {
+        EXPECT(((pixels[32 * w + 8] >> 16) & 255) > 250);
+        EXPECT((pixels[32 * w + 40] & 255) > 250);
+    }
+    if (index == 84) {
+        EXPECT((pixels[32 * w + 8] >> 24) == 255 && ((pixels[32 * w + 8] >> 8) & 255) < 128);
+        EXPECT((pixels[32 * w + 32] & 0xffffff00) == 0xffffff00);
+    }
+    if (index == 81) {
+        EXPECT(pixels[2 * w + 2] == 0);
+        // The default center is the arithmetic mean of the four boundary points: (32,22).
+        EXPECT(pixels[22 * w + 32] == 0xffffff00);
+    }
+    if (index == 88) EXPECT(pixels[2 * w + 2] == 0xff112233);
+    CHECK(GdipDeleteBrush(brush));
+    CHECK(GdipDeletePath(path));
+    CHECK(GdipDeleteGraphics(g));
+    CHECK(GdipDisposeImage((GpImage*)bitmap));
+    GdiplusShutdown(token);
+    return 0;
+}
+
 __declspec(dllexport) int WINAPI scene(unsigned index, uint32_t* pixels, int w, int h, int stride) {
     if (index >= scene_count()) return __LINE__;
+    if (index >= 61) return brush_scene(index, pixels, w, h, stride);
     if (index >= 29) return stroke_scene(index, pixels, w, h, stride);
     unsigned shape = index >= 19 && index <= 24 ? index - 17 : index >= 25 ? 0 : index;
     GdiplusStartupInput input = {1, NULL, FALSE, FALSE};
@@ -497,6 +721,50 @@ __declspec(dllexport) int WINAPI checks(void) {
     CHECK(GdipDeleteBrush(clone));
     CHECK(GdipDeleteGraphics(g));
     CHECK(GdipDisposeImage((GpImage*)image));
+    GpBrush* hatch;
+    GpBrush* hatch_clone;
+    GpBrush* line;
+    GpBrush* line_clone;
+    GpBrush* gradient;
+    GpBrush* gradient_clone;
+    GpPointF first = {0, 0}, last = {10, 0}, boundary[] = {{0, 0}, {10, 0}, {0, 10}};
+    GpRectF empty = {0, 0, 0, 4};
+    CHECK(GdipCreateHatchBrush(HatchStyleCross, 0xff000000, 0xffffffff, (GpHatch**)&hatch));
+    EXPECT(GdipCreateHatchBrush(-1, 0, 0, (GpHatch**)&hatch_clone) == InvalidParameter);
+    EXPECT(GdipCreateHatchBrush(HatchStyleTotal, 0, 0, (GpHatch**)&hatch_clone) == InvalidParameter);
+    EXPECT(GdipCreateHatchBrush(HatchStyleCross, 0, 0, NULL) == InvalidParameter);
+    CHECK(GdipCloneBrush(hatch, &hatch_clone));
+    CHECK(GdipDeleteBrush(hatch));
+    CHECK(GdipDeleteBrush(hatch_clone));
+    EXPECT(GdipCreateLineBrush(&first, &first, 0, 0, WrapModeTile, (GpLineGradient**)&line) == OutOfMemory);
+    EXPECT(GdipCreateLineBrushFromRect(&empty, 0, 0, LinearGradientModeHorizontal, WrapModeTile,
+                                       (GpLineGradient**)&line) == OutOfMemory);
+    EXPECT(GdipCreateLineBrushFromRect(&r, 0, 0, LinearGradientModeHorizontal, WrapModeClamp,
+                                       (GpLineGradient**)&line) == InvalidParameter);
+    CHECK(GdipCreateLineBrush(&first, &last, 0xffff0000, 0xff0000ff, WrapModeTile, (GpLineGradient**)&line));
+    CHECK(GdipCloneBrush(line, &line_clone));
+    CHECK(GdipDeleteBrush(line));
+    EXPECT(GdipSetLineWrapMode((GpLineGradient*)line_clone, WrapModeClamp) == InvalidParameter);
+    EXPECT(GdipSetLineBlend((GpLineGradient*)line_clone, NULL, NULL, 0) == InvalidParameter);
+    EXPECT(GdipSetLineLinearBlend((GpLineGradient*)line_clone, -1, 1) == InvalidParameter);
+    EXPECT(GdipSetLineSigmaBlend((GpLineGradient*)line_clone, 0.5f, 2) == InvalidParameter);
+    CHECK(GdipDeleteBrush(line_clone));
+    EXPECT(GdipCreatePathGradient(boundary, 0, WrapModeClamp, (GpPathGradient**)&gradient) == InvalidParameter);
+    EXPECT(GdipCreatePathGradient(NULL, 3, WrapModeClamp, (GpPathGradient**)&gradient) == InvalidParameter);
+    CHECK(GdipCreatePathGradient(boundary, 3, WrapModeClamp, (GpPathGradient**)&gradient));
+    CHECK(GdipCloneBrush(gradient, &gradient_clone));
+    CHECK(GdipDeleteBrush(gradient));
+    EXPECT(GdipSetPathGradientBlend((GpPathGradient*)gradient_clone, NULL, NULL, 0) == InvalidParameter);
+    EXPECT(GdipSetPathGradientFocusScales((GpPathGradient*)gradient_clone, 2, 1) == InvalidParameter);
+    EXPECT(GdipSetPathGradientCenterPoint((GpPathGradient*)gradient_clone, NULL) == InvalidParameter);
+    ARGB colors[] = {0xff000000, 0xffffffff};
+    INT count = 4;
+    EXPECT(GdipSetPathGradientSurroundColorsWithCount((GpPathGradient*)gradient_clone, colors, &count) ==
+           InvalidParameter);
+    count = 2;
+    CHECK(GdipSetPathGradientSurroundColorsWithCount((GpPathGradient*)gradient_clone, colors, &count));
+    EXPECT(count == 2);
+    CHECK(GdipDeleteBrush(gradient_clone));
     // Borrowed negative stride, PARGB conversion and opaque RGB readback.
     uint32_t rows[8] = {0};
     CHECK(GdipCreateBitmapFromScan0(4, 2, -16, PixelFormat32bppPARGB, (BYTE*)(rows + 4), &image));

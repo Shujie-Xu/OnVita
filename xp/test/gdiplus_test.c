@@ -140,8 +140,8 @@ static int compositor_checks(void) {
                 pixels[i] = dest;
             gp_bitmap image = {GP_BITMAP, 16, 1, 64, formats[f], 0, (unsigned char*)pixels};
             gp_graphics g = {.kind = GP_GRAPHICS, .image = &image, .compositing = copy};
-            gp_brush brush = {GP_SOLID, color, gp_solid_span};
-            gp_paint paint = {&g, &brush};
+            gp_brush brush = {.kind = GP_SOLID, .color = color, .span = gp_solid_span};
+            gp_paint paint = {.graphics = &g, .brush = &brush};
             gp_solid_span(&paint, 0, 0, 16, cov);
             for (int i = 0; i < 16; ++i) {
                 double coverage = cov[i] / 255.0, sa = (color >> 24) / 255.0, da = (dest >> 24) / 255.0;

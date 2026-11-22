@@ -211,6 +211,31 @@ static uint8x8_t neon_mul(uint8x8_t a, uint8x8_t b) {
     return vshrn_n_u16(vaddq_u16(v, vshrq_n_u16(v, 8)), 8);
 }
 #endif
+static uint32_t blend_pixel(const gp_graphics* g, uint32_t dst, unsigned c, const unsigned* src) {
+    unsigned da = g->image->format == GP_RGB ? 255 : dst >> 24, sa = mul255(src[3], c);
+    unsigned remain = g->compositing ? 255 - c : 255 - sa;
+    unsigned oa = sa + mul255(da, remain), out = 0;
+    for (int k = 0; k < 3; ++k) {
+        unsigned d = (dst >> (k * 8)) & 255;
+        if (g->image->format != GP_PARGB) d = mul255(d, da);
+        unsigned v = mul255(src[k], c) + mul255(d, remain);
+        if (g->image->format != GP_PARGB) v = unpremul(v, oa);
+        if (v > 255) v = 255;
+        out |= v << (k * 8);
+    }
+    return out | ((g->image->format == GP_RGB ? 255 : oa) << 24);
+}
+void gp_color_span(gp_graphics* g, int y, int x, int len, const unsigned char* cov, const uint32_t* colors) {
+    uint32_t* dst = (uint32_t*)(g->image->pixels + (ptrdiff_t)y * g->image->stride) + x;
+    pthread_once(&reciprocal_once, make_reciprocal);
+    for (int i = 0; i < len; ++i) {
+        if (!cov[i]) continue;
+        uint32_t color = colors[i];
+        unsigned src[] = {color & 255, (color >> 8) & 255, (color >> 16) & 255, color >> 24};
+        if (!src[3] && !g->compositing) continue;
+        dst[i] = blend_pixel(g, dst[i], cov[i], src);
+    }
+}
 void gp_solid_span(void* user, int y, int x, int len, const unsigned char* cov) {
     gp_paint* paint = user;
     gp_graphics* g = paint->graphics;
@@ -244,17 +269,6 @@ void gp_solid_span(void* user, int y, int x, int len, const unsigned char* cov) 
                 dst[i] = image->format == GP_RGB ? color | 0xff000000 : color;
             continue;
         }
-        unsigned da = image->format == GP_RGB ? 255 : dst[i] >> 24, sa = mul255(a, c);
-        unsigned remain = g->compositing ? 255 - c : 255 - sa;
-        unsigned oa = sa + mul255(da, remain), out = 0;
-        for (int k = 0; k < 3; ++k) {
-            unsigned d = (dst[i] >> (k * 8)) & 255;
-            if (image->format != GP_PARGB) d = mul255(d, da);
-            unsigned v = mul255(src[k], c) + mul255(d, remain);
-            if (image->format != GP_PARGB) v = unpremul(v, oa);
-            if (v > 255) v = 255;
-            out |= v << (k * 8);
-        }
-        dst[i] = out | ((image->format == GP_RGB ? 255 : oa) << 24);
+        dst[i] = blend_pixel(g, dst[i], c, src);
     }
 }

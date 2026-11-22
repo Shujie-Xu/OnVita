@@ -23,7 +23,18 @@ enum {
     GP_FONT_FAMILY,
     GP_FONT_STYLE
 };
-enum { GP_MATRIX = 0x47500001, GP_PATH, GP_SOLID, GP_BITMAP, GP_GRAPHICS, GP_PEN, GP_ARROW };
+enum {
+    GP_MATRIX = 0x47500001,
+    GP_PATH,
+    GP_SOLID,
+    GP_BITMAP,
+    GP_GRAPHICS,
+    GP_PEN,
+    GP_ARROW,
+    GP_HATCH,
+    GP_LINE,
+    GP_PATH_GRADIENT
+};
 enum { GP_RGB = 0x22009, GP_ARGB = 0x26200a, GP_PARGB = 0xe200b };
 typedef struct {
     float x, y;
@@ -49,7 +60,22 @@ typedef void (*gp_span)(void*, int y, int x, int len, const unsigned char* cover
 typedef struct {
     uint32_t kind, color;
     gp_span span;
+    void* data;
 } gp_brush;
+enum { GP_LUT = 1024 };
+typedef struct {
+    gp_rect rect;
+    double dx, dy, origin;
+    gp_point center, focus;
+    gp_point* points;
+    uint32_t* surround;
+    int point_count, wrap, gamma, mode, count, dirty;
+    float peak, scale;
+    float *positions, *factors;
+    uint32_t *colors, end;
+    float weights[GP_LUT];
+    uint32_t lut[GP_LUT];
+} gp_gradient;
 typedef struct {
     uint32_t kind;
     float height, width, inset;
@@ -118,7 +144,12 @@ int gp_rasterize(gp_raster* r, const gp_path* flat, int aa, int left, int top, i
                  void* user);
 void gp_raster_free(gp_raster* r);
 void gp_solid_span(void* user, int y, int x, int len, const unsigned char* coverage);
+void gp_color_span(gp_graphics* g, int y, int x, int len, const unsigned char* coverage, const uint32_t* colors);
+int gp_brush_valid(const gp_brush* brush);
+int gp_brush_clone(gp_brush* dest, const gp_brush* source);
+void gp_brush_release(gp_brush* brush);
 typedef struct {
     gp_graphics* graphics;
     const gp_brush* brush;
+    gp_matrix inverse;
 } gp_paint;
