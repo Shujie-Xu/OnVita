@@ -193,13 +193,42 @@ static int compare(FILE* file, const char* name, const uint32_t* pixels) {
     }
     return 0;
 }
-int main(int argc, char** argv) {
-    if (argc == 2 && !strcmp(argv[1], "--bench")) return benchmark();
-    if (argc < 3 || argc > 4 || (argc == 4 && strcmp(argv[3], "--record"))) {
-        fprintf(stderr, "usage: %s DLL expectations [--record] | --bench\n", argv[0]);
+static int dump_scene(const char* dir, unsigned index, const char* name, const uint32_t* pixels) {
+    char path[PATH_MAX];
+    int n = snprintf(path, sizeof path, "%s/%u_%s.pam", dir, index, name);
+    if (n < 0 || (size_t)n >= sizeof path) return 1;
+    FILE* file = fopen(path, "wb");
+    if (!file) {
+        perror(path);
         return 1;
     }
-    int record = argc == 4;
+    unsigned char rgba[GD_SIZE * GD_SIZE * 4];
+    for (unsigned i = 0; i < GD_SIZE * GD_SIZE; ++i) {
+        rgba[i * 4] = pixels[i] >> 16;
+        rgba[i * 4 + 1] = pixels[i] >> 8;
+        rgba[i * 4 + 2] = pixels[i];
+        rgba[i * 4 + 3] = pixels[i] >> 24;
+    }
+    int failed = fprintf(file, "P7\nWIDTH %d\nHEIGHT %d\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n",
+                         GD_SIZE, GD_SIZE) < 0;
+    if (fwrite(rgba, 1, sizeof rgba, file) != sizeof rgba) failed = 1;
+    if (fclose(file)) failed = 1;
+    if (failed) fprintf(stderr, "failed to write %s\n", path);
+    return failed;
+}
+int main(int argc, char** argv) {
+    if (argc == 2 && !strcmp(argv[1], "--bench")) return benchmark();
+    int record = 0, valid = argc >= 3;
+    const char* dump = NULL;
+    for (int i = 3; i < argc && valid; ++i) {
+        if (!strcmp(argv[i], "--record") && !record) record = 1;
+        else if (!strcmp(argv[i], "--dump") && !dump && i + 1 < argc) dump = argv[++i];
+        else valid = 0;
+    }
+    if (!valid) {
+        fprintf(stderr, "usage: %s DLL expectations [--record] [--dump DIR] | --bench\n", argv[0]);
+        return 1;
+    }
     if (raster_checks() || compositor_checks()) return 1;
     xp_init();
     xp_module module;
@@ -237,6 +266,10 @@ int main(int argc, char** argv) {
         if (record)
             gd_digest(file, (const char*)(uintptr_t)name, pixels);
         else if (compare(file, (const char*)(uintptr_t)name, pixels)) {
+            fclose(file);
+            return 1;
+        }
+        if (dump && dump_scene(dump, i, (const char*)(uintptr_t)name, pixels)) {
             fclose(file);
             return 1;
         }
