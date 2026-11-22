@@ -1,0 +1,5 @@
+SECTIONS
+{
+  . = ALIGN(0x1000) + 0x1000;
+}
+INSERT AFTER .eh_frame;
