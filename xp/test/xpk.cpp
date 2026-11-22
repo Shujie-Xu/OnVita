@@ -22,6 +22,30 @@ uint64_t ref_call(uint32_t* args, void* add) {
     if (add) ++object->refs; else --object->refs;
     return object->refs;
 }
+struct transition_result {
+    uint32_t handler;
+    tTVPTransUpdateType update;
+    tjs_error status = TJS_S_OK;
+};
+uint64_t start_transition(uint32_t* args, void* context) {
+    auto result = static_cast<transition_result*>(context);
+    if (TJS_FAILED(result->status)) return static_cast<uint32_t>(result->status);
+    if (args[8]) *reinterpret_cast<tTVPTransType*>(args[8]) = ttSimple;
+    if (args[9]) *reinterpret_cast<tTVPTransUpdateType*>(args[9]) = result->update;
+    if (args[10]) *reinterpret_cast<uint32_t*>(args[10]) = result->handler;
+    return result->status;
+}
+uint64_t divisible_process(uint32_t* args, void*) {
+    auto data = reinterpret_cast<tTVPDivisibleData*>(args[1]);
+    data->DestLeft = data->Left + data->Width;
+    return TJS_S_OK;
+}
+uint64_t give_update_process(uint32_t* args, void*) {
+    auto handler = reinterpret_cast<guest_object*>(args[0]);
+    handler->low = args[1]; handler->high = args[2];
+    require(!args[3] && !args[4] && !args[5] && !args[6], "give-update pointer arguments");
+    return 29;
+}
 void construct_variant(tTJSVariant* value) { new (value) tTJSVariant(); }
 class concrete : public tTJSDispatch, public iTVPStorageLister {
 public:
@@ -83,6 +107,73 @@ int main() {
         callback->OnContinuousCallback(UINT64_C(0x123456789abcdef0));
         require(event.low == 0x9abcdef0 && event.high == 0x12345678, "continuous callback arguments");
         std::puts("PASS export-reachable continuous event interface host invocation with uint64 argument");
+
+        guest_object provider_object(4), divisible_object(7), give_update_object(4);
+        transition_result transition{address(&divisible_object), tutDivisibleFade};
+        provider_object.slot(1) = xp_host("provider.Release", ref_call, nullptr, 0, XP_CDECL);
+        provider_object.slot(3) = xp_host("StartTransition", start_transition, &transition, 0, XP_CDECL);
+        divisible_object.slot(1) = give_update_object.slot(1) = xp_host("handler.Release", ref_call, nullptr, 0, XP_CDECL);
+        divisible_object.slot(3) = blob({0x8b,0x4c,0x24,0x04,0x8b,0x44,0x24,0x08,0x89,0x41,0x08,
+                                       0x8b,0x44,0x24,0x0c,0x89,0x41,0x0c,0x31,0xc0,0xc3});
+        divisible_object.slot(4) = blob({0xb8,17,0,0,0,0xc3});
+        divisible_object.slot(5) = xp_host("divisible.Process", divisible_process, nullptr, 0, XP_CDECL);
+        give_update_object.slot(3) = xp_host("give-update.Process", give_update_process, nullptr, 0, XP_CDECL);
+        auto provider = static_cast<iTVPTransHandlerProvider*>(xpk_to_host("iTVPTransHandlerProvider *", address(&provider_object)));
+        auto transition_baseline = xpk_proxy_count();
+        tTVPTransType trans_type;
+        tTVPTransUpdateType update_type;
+        iTVPBaseTransHandler* handler = nullptr;
+        auto start = [&](tTVPTransUpdateType* update, iTVPBaseTransHandler** output) {
+            return provider->StartTransition(nullptr,nullptr,ltOpaque,16,16,16,16,&trans_type,update,output);
+        };
+        for (auto update : {tutDivisibleFade, tutDivisible, tutGiveUpdate}) {
+            transition.update = update;
+            transition.handler = update == tutGiveUpdate ? address(&give_update_object) : address(&divisible_object);
+            divisible_object.refs = give_update_object.refs = 1;
+            require(start(&update_type, &handler) == TJS_S_OK && update_type == update && trans_type == ttSimple, "transition outputs");
+            require(xpk_to_guest("iTVPBaseTransHandler *", handler) == transition.handler, "handler reverse unwrap");
+            require(handler->SetOption(nullptr) == TJS_S_OK, "inherited handler slot");
+            if (update != tutGiveUpdate) {
+                require(dynamic_cast<iTVPDivisibleTransHandler*>(handler), "divisible handler dynamic type");
+                auto derived = static_cast<iTVPDivisibleTransHandler*>(handler);
+                require(derived == xpk_to_host("iTVPDivisibleTransHandler *", transition.handler), "divisible identity");
+                require(derived->StartProcess(UINT64_C(0x123456789abcdef0)) == TJS_S_OK &&
+                        divisible_object.low == 0x9abcdef0 && divisible_object.high == 0x12345678, "StartProcess tick");
+                require(derived->EndProcess() == 17, "EndProcess slot");
+                tTVPDivisibleData data{}; data.Left = 7; data.Width = 16;
+                require(derived->Process(&data) == TJS_S_OK && data.DestLeft == 23, "divisible Process slot");
+                iTVPScanLineProvider* dest = nullptr;
+                require(derived->MakeFinalImage(&dest,nullptr,nullptr) == TJS_S_OK && !dest, "MakeFinalImage slot");
+            } else {
+                require(dynamic_cast<iTVPGiveUpdateTransHandler*>(handler), "give-update handler dynamic type");
+                auto derived = static_cast<iTVPGiveUpdateTransHandler*>(handler);
+                require(derived == xpk_to_host("iTVPGiveUpdateTransHandler *", transition.handler), "give-update identity");
+                require(derived->Process(UINT64_C(0xfedcba9876543210),nullptr,nullptr,nullptr,nullptr) == 29 &&
+                        give_update_object.low == 0x76543210 && give_update_object.high == 0xfedcba98, "give-update Process slot");
+            }
+            handler->Release();
+            require(xpk_proxy_count() == transition_baseline, "derived handler retirement");
+        }
+        transition.handler = 0;
+        require(start(nullptr, &handler) == TJS_S_OK && !handler, "null handler output");
+        require(start(&update_type, nullptr) == TJS_S_OK, "null output storage");
+        transition.status = TJS_E_FAIL;
+        handler = reinterpret_cast<iTVPBaseTransHandler*>(1);
+        require(TJS_FAILED(start(reinterpret_cast<tTVPTransUpdateType*>(1), &handler)) &&
+                handler == reinterpret_cast<iTVPBaseTransHandler*>(1), "failed transition preserves unwritten outputs");
+        transition.status = TJS_S_OK; transition.handler = address(&divisible_object);
+        transition.update = static_cast<tTVPTransUpdateType>(99);
+        bool invalid_update = false;
+        try { start(&update_type, &handler); }
+        catch (const std::runtime_error& error) { invalid_update = std::strstr(error.what(), "unknown transition update type"); }
+        require(invalid_update && xpk_proxy_count() == transition_baseline, "invalid update must not create a base proxy");
+        bool missing_update = false;
+        try { start(nullptr, &handler); }
+        catch (const std::runtime_error& error) { missing_update = std::strstr(error.what(), "missing transition update type"); }
+        require(missing_update && xpk_proxy_count() == transition_baseline, "missing update type");
+        provider->Release();
+        std::puts("PASS transition update-type selection, derived slots/uint64, identity/reverse and Release");
+        std::puts("PASS transition null/failed outputs and invalid/missing update types");
 
         guest_object stream(6);
         stream.slot(0) = blob({0x8b,0x44,0x24,0x08,0x8b,0x54,0x24,0x0c,0xc3});

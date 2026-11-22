@@ -122,6 +122,7 @@ template<class T> uint32_t to_pointer(T value) {
     }
     return reinterpret_cast<uint32_t>(value);
 }
+iTVPBaseTransHandler* transition_handler(uint32_t address, tTVPTransUpdateType type);
 struct crossing {
     bool host;
     bool finished = false;
@@ -184,6 +185,18 @@ struct crossing {
                 for (decltype(count) i = 0; i < count; ++i) argument(item[i], true);
             }
         } else {
+            if constexpr (std::is_same_v<bare<decltype(item)>, iTVPBaseTransHandler**>) {
+                if (!host) {
+                    auto update = std::get<tTVPTransUpdateType*&>(args);
+                    outputs.emplace_back([item, update] {
+                        if (item && *item) {
+                            if (!update) throw std::runtime_error("xpk: missing transition update type");
+                            *item = transition_handler(reinterpret_cast<uint32_t>(*item), *update);
+                        }
+                    });
+                    return;
+                }
+            }
             if constexpr (std::is_same_v<bare<decltype(item)>, iTJSNativeInstance**>) {
                 bool first = true, registration = false;
                 std::apply([&](auto&... values) {
@@ -303,6 +316,15 @@ template<class R, class... A> struct pool<R(*)(A...)> {
 #define XPK_INTERFACE_PROXIES
 #include "xpk_interfaces.inc"
 #undef XPK_INTERFACE_PROXIES
+
+iTVPBaseTransHandler* transition_handler(uint32_t address, tTVPTransUpdateType type) {
+    switch (type) {
+        case tutDivisibleFade:
+        case tutDivisible: return from_pointer<iTVPDivisibleTransHandler*>(address);
+        case tutGiveUpdate: return from_pointer<iTVPGiveUpdateTransHandler*>(address);
+        default: throw std::runtime_error("xpk: unknown transition update type");
+    }
+}
 
 std::string type_key(const char* type) {
     if (!type) throw std::invalid_argument("xpk: null type spelling");

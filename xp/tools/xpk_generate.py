@@ -8,6 +8,11 @@ import re
 import zlib
 
 
+DISCRIMINATED_INTERFACES = {
+    "iTVPBaseTransHandler": ("iTVPDivisibleTransHandler", "iTVPGiveUpdateTransHandler"),
+}
+
+
 def active_text(text):
     text = re.sub(r"/\*.*?\*/|//[^\n]*", "", text, flags=re.S)
     lines, disabled, stack = [], False, []
@@ -117,6 +122,8 @@ def interface_table(sdk, core_header, include_dirs, export_types=()):
         if re.search(r"\bvirtual\b", body) and any(method["pure"] for method in slots):
             if name not in names:
                 names.append(name)
+                for derived in DISCRIMINATED_INTERFACES.get(name, ()):
+                    reachable(derived)
         else:
             for base in split_params(bases):
                 reachable(re.sub(r"\b(public|protected|private|virtual)\b", "", base).strip())

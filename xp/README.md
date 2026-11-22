@@ -65,9 +65,12 @@ Whitespace is ignored; native values pass through and proxies reverse-unwrap. Us
 hidden-return or unwritten output storage to these helpers. Convert outputs only after success.
 
 Generation follows export types, callback typedefs and interface method signatures transitively.
-The pinned SDK/engine pair yields **14 interfaces**, including continuous/compact events,
-transition providers, option/image providers and storage listers. Empty SDK declarations for
-concrete native-class factory handles resolve to their interface bases, not constructible proxies
+The pinned SDK/engine pair yields **16 interfaces**, including continuous/compact events,
+transition providers and handlers, option/image providers and storage listers. The SDK's
+`StartTransition` output contract selects a divisible or give-update handler proxy from the
+returned update type, only after success. The pinned engine rejects give-update transitions,
+but both SDK handler interfaces are supported. Empty SDK declarations for concrete native-class
+factory handles resolve to their interface bases, not constructible proxies
 of the concrete engine classes. SDK/engine slot differences are matched by method name/signature;
 engine-only proxy methods fail loudly. Currently `iTVPScanLineProvider` has four common methods,
 four SDK-only scanline methods and two engine-only texture methods. Texture adaptation remains

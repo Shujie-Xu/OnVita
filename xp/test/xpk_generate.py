@@ -44,6 +44,29 @@ class GenerateTests(unittest.TestCase):
             self.assertIn('XPK_CALLBACK("MakeLeaf", MakeLeaf, (0))',
                           generator.generate_callbacks(sdk, [root], ["MakeLeaf"]))
 
+    def test_discriminated_handler_interfaces(self):
+        declarations = """
+            class iProvider { virtual iTVPBaseTransHandler * Get() = 0; };
+            class iTVPBaseTransHandler { virtual void Release() = 0; };
+            class iTVPDivisibleTransHandler : public iTVPBaseTransHandler {
+                virtual void StartProcess() = 0; };
+            class iTVPGiveUpdateTransHandler : public iTVPBaseTransHandler {
+                virtual void Process(iUpdater * updater) = 0; };
+            class iUpdater { virtual void Update() = 0; };
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sdk, core = root / "sdk.h", root / "tjs.h"
+            sdk.write_text(declarations)
+            core.write_text("")
+            self.assertEqual(generator.interface_table(sdk, core, [root]), [])
+            rows = generator.interface_table(sdk, core, [root], ["iProvider *"])
+            self.assertEqual([r["name"] for r in rows], ["iProvider", "iTVPBaseTransHandler",
+                "iTVPDivisibleTransHandler", "iTVPGiveUpdateTransHandler", "iUpdater"])
+            generated = generator.generate_interfaces(rows)
+            self.assertIn("proxy<iTVPDivisibleTransHandler>", generated)
+            self.assertIn("proxy<iTVPGiveUpdateTransHandler>", generated)
+
     def test_callback_conventions_and_divergence(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -75,8 +98,10 @@ class GenerateTests(unittest.TestCase):
         source = (engine / "base/win32/FuncStubs.cpp").read_text()
         types = [t for _, result, params, _ in generator.extract(source, []) for t in [result] + params]
         rows = generator.interface_table(sdk, core, [engine], types)
-        self.assertEqual(len(rows), 14)
+        self.assertEqual(len(rows), 16)
         self.assertIn("tTVPContinuousEventCallbackIntf", {r["name"] for r in rows})
+        self.assertTrue({"iTVPDivisibleTransHandler", "iTVPGiveUpdateTransHandler"}
+                        <= {r["name"] for r in rows})
         self.assertEqual([r["name"] for r in rows if r["facade"]], ["iTVPScanLineProvider"])
         stream = generator.class_sources(generator.active_text(core.read_text(errors="replace")))["tTJSBinaryStream"]
         program = ['#include <windows.h>', '#include <objidl.h>', '#undef LoadImage', f'#include "{sdk}"',
