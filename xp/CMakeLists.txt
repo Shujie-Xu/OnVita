@@ -8,6 +8,7 @@ set(BOX86 ${CMAKE_CURRENT_SOURCE_DIR}/third_party/box86)
 file(GLOB BOX86_SOURCES ${BOX86}/emu/*.c)
 add_library(xp STATIC src/xp_core.c src/xp_pe.c src/xp_box86.c src/xp_win32.c src/xp_memory.c src/xp_sync.c src/xp_modules.c src/xp_text.c src/xp_files.c src/xp_crt.c src/xp_system.c)
 target_include_directories(xp PUBLIC include PRIVATE src ${BOX86}/include ${BOX86} ${BOX86}/emu ${BOX86}/dynarec)
+target_sources(xp PRIVATE src/gdiplus/geom.c src/gdiplus/raster.c src/gdiplus/paint.c)
 target_compile_definitions(xp PRIVATE _GNU_SOURCE)
 target_compile_options(xp PRIVATE -Wall -Wextra)
 

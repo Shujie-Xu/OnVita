@@ -1,0 +1,46 @@
+#pragma once
+#include "../xp_win32.h"
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include <limits.h>
+
+enum { GP_OK, GP_ERROR, GP_INVALID, GP_OOM, GP_BUSY, GP_BUFFER, GP_NOT_IMPLEMENTED,
+       GP_WIN32_ERROR, GP_WRONG_STATE, GP_ABORTED, GP_FILE_NOT_FOUND, GP_OVERFLOW,
+       GP_ACCESS_DENIED, GP_UNKNOWN_FORMAT, GP_FONT_FAMILY, GP_FONT_STYLE };
+enum { GP_MATRIX = 0x47500001, GP_PATH, GP_SOLID, GP_BITMAP, GP_GRAPHICS };
+enum { GP_RGB = 0x22009, GP_ARGB = 0x26200a, GP_PARGB = 0xe200b };
+typedef struct { float x, y; } gp_point;
+typedef struct { float x, y, w, h; } gp_rect;
+typedef struct { uint32_t kind; float m[6]; } gp_matrix;
+typedef struct { gp_point p; unsigned char type; } gp_vertex;
+typedef struct { uint32_t kind; gp_vertex* v; size_t n, cap; int fill, start; } gp_path;
+typedef struct { uint32_t kind, color; } gp_brush;
+typedef struct {
+    uint32_t kind; int width, height, stride, format, owned; unsigned char* pixels;
+} gp_bitmap;
+typedef struct { int x, y; int64_t cover, area; } gp_cell;
+typedef struct {
+    gp_cell* cells; size_t n, cap; unsigned char* coverage; size_t width;
+} gp_raster;
+typedef struct {
+    uint32_t kind; gp_bitmap* image; gp_matrix world; int smoothing, compositing;
+    gp_path flat; gp_raster raster;
+} gp_graphics;
+typedef void (*gp_span)(void*, int y, int x, int len, const unsigned char* coverage);
+
+static inline int gp_is(const void* p, uint32_t kind) { return p && *(const uint32_t*)p == kind; }
+static inline float gp_float(const uint32_t* p) { float f; memcpy(&f, p, 4); return f; }
+#define F(i) gp_float(args + (i))
+static inline gp_matrix gp_identity(void) { return (gp_matrix){GP_MATRIX, {1, 0, 0, 1, 0, 0}}; }
+static inline int gp_finite(gp_point p) { return isfinite(p.x) && isfinite(p.y); }
+gp_point gp_transform(const gp_matrix* m, gp_point p);
+void gp_multiply(gp_matrix* a, const gp_matrix* b, int order);
+int gp_inverse(gp_matrix* m);
+int gp_reserve(void** data, size_t* cap, size_t count, size_t size);
+int gp_flatten(const gp_path* path, const gp_matrix* matrix, gp_path* flat);
+int gp_rasterize(gp_raster* r, const gp_path* flat, int aa, int left, int top, int right, int bottom,
+                 gp_span span, void* user);
+void gp_raster_free(gp_raster* r);
+void gp_solid_span(void* user, int y, int x, int len, const unsigned char* coverage);
+typedef struct { gp_graphics* graphics; uint32_t color; } gp_paint;

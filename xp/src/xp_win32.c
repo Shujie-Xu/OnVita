@@ -224,13 +224,14 @@ static xp_win_api process_api[] = {
     API(RaiseException, 4), API(RtlUnwind, 4), END
 };
 
-enum { KERNEL = 1, CRT_DLL, USER, REGISTRY, COM, AUTOMATION };
+enum { KERNEL = 1, CRT_DLL, USER, REGISTRY, COM, AUTOMATION, GDIPLUS };
 static const struct { const char* name; unsigned group; } systems[] = {
     {"kernel32", KERNEL}, {"kernelbase", KERNEL}, {"ntdll", KERNEL},
     {"msvcrt", CRT_DLL}, {"msvcr70", CRT_DLL}, {"msvcr71", CRT_DLL}, {"msvcr80", CRT_DLL},
     {"msvcr90", CRT_DLL}, {"msvcr100", CRT_DLL}, {"msvcr110", CRT_DLL}, {"msvcr120", CRT_DLL},
     {"ucrtbase", CRT_DLL}, {"vcruntime140", CRT_DLL}, {"vcruntime140_1", CRT_DLL},
-    {"user32", USER}, {"advapi32", REGISTRY}, {"ole32", COM}, {"combase", COM}, {"oleaut32", AUTOMATION}
+    {"user32", USER}, {"advapi32", REGISTRY}, {"ole32", COM}, {"combase", COM}, {"oleaut32", AUTOMATION},
+    {"gdiplus", GDIPLUS}
 };
 
 static const char* dll_basename(const char* dll) {
@@ -260,6 +261,7 @@ uint32_t xp_system_proc(uint32_t module, const char* name) {
     unsigned i = module - 0x100;
     if (i >= sizeof systems / sizeof *systems || GUEST(name) <= UINT16_MAX) return 0;
     xp_win_api* kernel[] = {process_api, xp_memory_api, xp_sync_api, xp_files_api, xp_text_api, xp_module_api, NULL};
+    xp_win_api* gdiplus[] = {gp_geom_api, gp_paint_api, NULL};
     xp_win_api* other[] = {NULL, NULL};
     switch (systems[i].group) {
     case CRT_DLL: other[0] = xp_crt_api; break;
@@ -270,6 +272,7 @@ uint32_t xp_system_proc(uint32_t module, const char* name) {
     }
     static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
     xp_win_api** tables = systems[i].group == KERNEL ? kernel : other;
+    if (systems[i].group == GDIPLUS) tables = gdiplus;
     for (; *tables; ++tables) {
         for (xp_win_api* api = *tables; api->name; ++api) {
             if (strcmp(name, api->name)) continue;
