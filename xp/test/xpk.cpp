@@ -11,6 +11,7 @@
 #include "combase.h"
 #include "transhandler.h"
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
@@ -108,9 +109,10 @@ uint64_t guest_stat(uint32_t* args, void*) {
 }
 class NativeCom : public IStream {
 public:
+    ULONG references = 1;
     HRESULT QueryInterface(REFIID, void**) override { return E_NOINTERFACE; }
-    ULONG AddRef() override { return 2; }
-    ULONG Release() override { return 1; }
+    ULONG AddRef() override { return ++references; }
+    ULONG Release() override { return --references; }
     HRESULT Read(void* data, ULONG count, ULONG* read) override {
         if (count) *static_cast<char*>(data) = 'x';
         if (read) *read = count ? 1 : 0;
@@ -160,6 +162,99 @@ class concrete : public tTJSDispatch, public iTVPStorageLister {
 public:
     void TJS_INTF_METHOD Add(const ttstr&) override {}
 };
+class NativeCall : public XpkThiscallFixture {
+public:
+    iTVPStorageLister* received = nullptr;
+    uint32_t Pointer(iTVPStorageLister* value) override { received = value; return 41; }
+    uint32_t Empty() override { return 42; }
+};
+class NextNativeCall : public NativeCall {
+public:
+    uint32_t Pointer(iTVPStorageLister* value) override { received = value; return 51; }
+    uint32_t Empty() override { return 52; }
+};
+class NativeStack : public XpkStackFixture {
+public:
+    uint32_t Value() override { return 62; }
+};
+void rejected_native(uint32_t target, uint32_t ecx, const std::initializer_list<uint32_t>& args, const char* message) {
+    uint64_t result;
+    require(!xp_call_ex(target, ecx, &result, args.size(), args.begin()), "unsafe foreign call must abort");
+    bool caught = false;
+    try { xpk_rethrow(); }
+    catch (const std::runtime_error& error) { caught = !std::strcmp(error.what(), message); }
+    require(caught, "foreign provenance failure message");
+}
+void native_provenance() {
+    const char* unknown = "xpk: foreign call has no matching typed native provenance";
+    const char* ambiguous = "xpk: ambiguous native call provenance";
+    NativeCall call;
+    concrete factory;
+    auto lister = static_cast<iTVPStorageLister*>(&factory);
+    xpk_to_guest("iTJSDispatch2 *", static_cast<iTJSDispatch2*>(&factory));
+    xpk_to_guest("XpkThiscallFixture *", &call);
+    auto table = *reinterpret_cast<uint32_t**>(&call);
+    uint32_t argument = address(lister);
+    uint64_t result;
+    require(xp_call_ex(table[1], address(&call), &result, 1, &argument) && result == 41 && call.received == lister,
+            "thiscall pointer-first argument may itself have native provenance");
+    require(xp_call_ex(table[2], address(&call), &result, 0, nullptr) && result == 42, "zero-argument thiscall");
+    uint8_t stale_code[] = {0x68,0x34,0x12,0xdc,0xfe,0xb9,0,0,0,0,0xb8,0,0,0,0,0xff,0xd0,0x83,0xc4,0x04,0xc3};
+    auto receiver = address(&call), target = table[2];
+    std::memcpy(stale_code + 6, &receiver, 4); std::memcpy(stale_code + 11, &target, 4);
+    auto stale = static_cast<uint8_t*>(xp_alloc(sizeof stale_code));
+    std::memcpy(stale, stale_code, sizeof stale_code); xp_code(stale, sizeof stale_code);
+    uint32_t narrow;
+    require(xp_call(address(stale), &narrow, 0) && narrow == 42, "zero-argument thiscall ignores unrelated high stack word");
+
+    NativeStack stack;
+    auto original = *reinterpret_cast<uint32_t**>(&stack);
+    std::array<uint32_t, 5> alias_table;
+    std::copy(original - 2, original + 3, alias_table.begin());
+    alias_table[3] = target;
+    *reinterpret_cast<uint32_t**>(&stack) = alias_table.data() + 2;
+    xpk_to_guest("XpkStackFixture *", &stack);
+    auto stack_receiver = address(&stack);
+    for (int i = 0; i < 2; ++i) {
+        require(xp_call_ex(target, 0xfedc5678, &result, 1, &stack_receiver) && result == 62, "shared target uses stack vtable adapter");
+        require(xp_call_ex(target, receiver, &result, 0, nullptr) && result == 42, "shared target retains ECX vtable adapter");
+    }
+    rejected_native(target, receiver, {stack_receiver}, ambiguous);
+    rejected_native(target, 0xfedc5678, {0xfedc1234}, unknown);
+    NativeCall unexposed;
+    require(xpk_to_host("XpkThiscallFixture *", address(&unexposed)) == &unexposed, "incoming native pointer retains identity");
+    rejected_native(target, address(&unexposed), {0xfedc1234}, unknown);
+
+    std::array<uint32_t, 6> duplicate_table;
+    std::copy(table - 2, table + 4, duplicate_table.begin());
+    duplicate_table[2] = target;
+    *reinterpret_cast<uint32_t**>(&call) = duplicate_table.data() + 2;
+    xpk_to_guest("XpkThiscallFixture *", &call);
+    rejected_native(target, receiver, {}, ambiguous);
+    *reinterpret_cast<uint32_t**>(&call) = table;
+    xpk_to_guest("XpkThiscallFixture *", &call);
+    *reinterpret_cast<uint32_t**>(&stack) = original;
+    xpk_to_guest("XpkStackFixture *", &stack);
+
+    guest_object guest(3);
+    auto proxy = static_cast<XpkThiscallFixture*>(xpk_to_host("XpkThiscallFixture *", address(&guest)));
+    require(xpk_to_guest("XpkThiscallFixture *", proxy) == address(&guest), "proxy unwrap precedes native registration");
+    rejected_native((*reinterpret_cast<uint32_t**>(proxy))[2], address(proxy), {}, unknown);
+    delete proxy;
+
+    alignas(NextNativeCall) uint8_t storage[sizeof(NextNativeCall)];
+    auto first = new (storage) NativeCall;
+    xpk_to_guest("XpkThiscallFixture *", first);
+    first->~NativeCall();
+    auto next = new (storage) NextNativeCall;
+    xpk_to_guest("XpkThiscallFixture *", next);
+    auto next_table = *reinterpret_cast<uint32_t**>(next);
+    require(xp_call_ex(next_table[2], address(next), &result, 0, nullptr) && result == 52, "typed re-exposure refreshes reused address and vtable");
+    uint32_t flags = 0;
+    require(xp_call_ex(next_table[0], address(next), &result, 1, &flags), "native nondeleting destructor");
+    rejected_native(next_table[2], address(next), {0xfedc1234}, unknown);
+    std::puts("PASS typed native provenance: pointer-first/zero-arg thiscall, stale/poison inputs, vtable/CC aliases, ambiguity, proxy unwrap and address reuse/destruction");
+}
 tTJSNativeClassMethodCallback nested_callback;
 bool catch_nested, nested_caught;
 void throw_engine(const tjs_char* message) { throw eTJSError(message); }
@@ -412,8 +507,10 @@ int main() {
         ttstr filename(u"entry");
         require(xp_call(**reinterpret_cast<uint32_t**>(lister), &result, 2, address(lister), address(&filename)), "concrete interface subobject call");
         std::puts("PASS generated marshaller ignores poisoned constructor storage and discovers concrete interface subobjects");
+        native_provenance();
 
         NativeCom native_com;
+        require(xpk_to_guest("IStream *", &native_com) == address(&native_com), "native COM typed exposure");
         char byte = 0; ULONG read_count = 99;
         auto read_target = (*reinterpret_cast<uint32_t**>(&native_com))[3];
         require(xp_call(read_target, &result, 4, address(&native_com), address(&byte), 1, address(&read_count)) && result == S_OK && byte == 'x' && read_count == 1, "native COM stdcall");
@@ -445,9 +542,15 @@ int main() {
         for (auto word : windows_stat) require(word == 0xcdcdcdcd, "failed native Stat output unchanged");
         require(xp_call(stat_target, &result, 3, address(&native_com), 0, 0) && static_cast<HRESULT>(result) == E_INVALIDARG, "null native Stat output");
         std::puts("PASS IStream Stat Windows/native layouts, all fields, canaries, null and failed outputs in both directions");
+        require(xp_call((*reinterpret_cast<uint32_t**>(&native_com))[2], &result, 1, address(&native_com)) && !result, "terminal native Release");
+        rejected_native(read_target, 0xfedc5678, {address(&native_com), 0, 0, 0}, "xpk: foreign call has no matching typed native provenance");
+        xpk_to_guest("IStream *", &native_com);
+        require(xp_call(read_target, &result, 4, address(&native_com), 0, 0, address(&read_count)) && read_count == 0, "typed re-exposure after terminal Release");
+        std::puts("PASS terminal native Release retires provenance before address re-exposure");
 
         dispatch.refs = 100;
         expected_dispatch = static_cast<iTJSDispatch2*>(xpk_to_host("iTJSDispatch2 *", address(&dispatch)));
+        require(xpk_to_guest("iTJSDispatch2 *", &dispatch) == address(&dispatch), "already guest-layout object is not registered as native");
         tTJSVariant_S shared{};
         shared.vt = tvtObject;
         shared.Object = {reinterpret_cast<iTJSDispatch2*>(address(&dispatch)), reinterpret_cast<iTJSDispatch2*>(address(&dispatch))};
@@ -510,6 +613,7 @@ int main() {
         std::puts("PASS typed export rejects all SDK-absent graphics callbacks, permits null/native callbacks and recovers");
 
         NativeDispatch native_dispatch;
+        xpk_to_guest("iTJSDispatch2 *", &native_dispatch);
         auto native_table = *reinterpret_cast<uint32_t**>(&native_dispatch);
         auto out_dispatch = reinterpret_cast<iTJSDispatch2*>(1);
         native_dispatch.failed = true;

@@ -172,14 +172,27 @@ nonzero, even if native code catches it. Only the outermost return consumes the 
 nested aborts retain the original C++ type/message and the next call starts cleanly.
 
 Native objects cross as raw host pointers, including pointers inside shared variants and closures.
-On a foreign target's first call xpk walks Itanium RTTI from offset-to-top, choosing the most
-derived generated interface at the same subobject address. It resolves the unique MSVC slot
-index whose host vtable entry equals the target; the generated adapter invokes the native virtual
-method rather than calling that vtable entry. Targets cache the adapter and this source in a hash
-map. A stack this must be at least 0x10000; otherwise thiscall uses `xp_guest_ecx()` (notably deleting
-destructors). Missing/duplicate slots and convention mismatches abort loudly. Interface discovery,
-proxy/callback creation and cache insertion allocate only on first use; typed argument enter/leave
-and warm export/virtual/callback calls need no bridge heap allocation or runtime signature parsing.
+Typed outbound crossings (`to_pointer<I*>`, `xpk_to_guest`, outputs, proxy/callback arguments and
+objects inside converted variants/closures) establish native provenance. Proxies unwrap to their
+guest pointers before registration; already guest-layout objects also bypass registration (including
+aliased shared values converted more than once). At this known-native crossing only, xpk walks Itanium RTTI
+from offset-to-top and enumerates generated public interface subobjects, choosing the most derived
+generated interface at each address. It precomputes adapters by immutable native vtable identity,
+interface and target, bounded by both the native vtable and MSVC slot counts. An adapter invokes
+the native virtual method rather than calling the host entry at the guest's MSVC slot index.
+
+Foreign dispatch treats stack `args[0]` and `xp_guest_ecx()` only as integer provenance keys.
+Only a stack cdecl/stdcall or ECX thiscall candidate is eligible; exactly one method/source must
+match. Unknown receivers, duplicate matching slots and ambiguous sources abort without probing
+unknown pointers. There is no numeric pointer heuristic or target-only cache. The warmed path
+uses receiver and per-layout target hash lookups, without RTTI, allocation or signature parsing.
+Typed re-exposure checks the vtable and replaces stale subobject registrations when it changes;
+generated destruction/Destruct and count-returning terminal Release remove the object's records.
+Incoming native lookups do not grant provenance. Never-exposed raw pointers discovered only in
+shared memory are unsupported and fail clearly: expose a known typed interface first. Destruction
+outside the bridge is not observable; native owners must re-expose replacement objects before use.
+Interface discovery, proxy/callback creation and layout insertion allocate only on first use;
+typed argument enter/leave and warm export/virtual/callback calls need no bridge heap allocation.
 
 ## Reproducing the bridge tests
 

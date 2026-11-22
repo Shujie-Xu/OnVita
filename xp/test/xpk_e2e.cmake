@@ -24,12 +24,12 @@ function(xpk_e2e_targets)
     target_compile_definitions(xpk_tjs PUBLIC TJS_NO_REGEXP)
     target_compile_options(xpk_tjs PRIVATE -include "${CMAKE_CURRENT_BINARY_DIR}/xpk_tjs_compat.h")
     target_include_directories(xpk_tjs PUBLIC "${XPK_ENGINE_SOURCE}/tjs2" "${CMAKE_CURRENT_BINARY_DIR}")
-    set(fixtures xpk_host_stubs.inc xpk_host_exports.inc xpk_guest_stream.inc)
+    set(fixtures xpk_host_stubs.inc xpk_host_exports.inc xpk_guest_stream.inc xpk_native_interfaces.inc)
     list(TRANSFORM fixtures PREPEND "${CMAKE_CURRENT_BINARY_DIR}/")
     add_custom_command(OUTPUT ${fixtures}
         COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/test/xpk_e2e.py" fixtures
             "${XPK_STUBS}" "${XPK_SDK_CORE_HEADER}" "${CMAKE_CURRENT_BINARY_DIR}"
-        DEPENDS test/xpk_e2e.py tools/xpk_generate.py "${XPK_STUBS}" "${XPK_SDK_CORE_HEADER}" VERBATIM)
+        DEPENDS test/xpk_e2e.py test/xpk_native.h tools/xpk_generate.py "${XPK_STUBS}" "${XPK_SDK_CORE_HEADER}" VERBATIM)
     add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/xpk_plugin.dll"
         COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/test/xpk_e2e.py" plugin
             "${XPK_CLANG}" "${XPK_LLD}" "${XPK_SDK_ROOT}/plugins/win32" "${CMAKE_CURRENT_BINARY_DIR}"
@@ -40,11 +40,13 @@ function(xpk_e2e_targets)
     add_dependencies(xpk_e2e xpk_plugin)
     target_include_directories(xpk_e2e PRIVATE $<TARGET_PROPERTY:xpk,INCLUDE_DIRECTORIES>)
     target_link_libraries(xpk_e2e PRIVATE xpk xpk_tjs)
-    add_executable(xpk_test test/xpk.cpp)
+    add_executable(xpk_test test/xpk.cpp src/xpk.cpp ${fixtures})
     add_dependencies(xpk_test xpk_tables)
     target_compile_features(xpk_test PRIVATE cxx_std_17)
+    target_compile_options(xpk_test PRIVATE ${XP_ARM} -include "${CMAKE_CURRENT_SOURCE_DIR}/test/xpk_native.h")
+    target_compile_definitions(xpk_test PRIVATE XPK_INTERFACE_TABLE="xpk_native_interfaces.inc")
     target_include_directories(xpk_test PRIVATE $<TARGET_PROPERTY:xpk,INCLUDE_DIRECTORIES>)
-    target_link_libraries(xpk_test PRIVATE xpk xpk_tjs)
+    target_link_libraries(xpk_test PRIVATE xp xpk_tjs)
     enable_testing()
     add_test(NAME xpk_e2e COMMAND xpk_e2e "${CMAKE_CURRENT_BINARY_DIR}/xpk_plugin.dll")
 endfunction()

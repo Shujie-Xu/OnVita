@@ -113,8 +113,9 @@ class GenerateTests(unittest.TestCase):
                 template<class T> constexpr size_t slots = (sizeof(T) + 3) / 4;
                 template<class T> struct thunk { static uint64_t invoke(uint32_t*, void*) { return 0; } };
                 enum class convention { cdecl, stdcall, thiscall };
-                struct virtual_slot { uint64_t (*invoke)(uint32_t*, void*); void* function; convention abi; size_t words; };
-                struct interface_descriptor { const std::type_info* type; const virtual_slot* slots; size_t count; };
+                enum class native_lifetime { none, destroy, release };
+                struct virtual_slot { uint64_t (*invoke)(uint32_t*, void*); void* function; convention abi; size_t words; native_lifetime lifetime; };
+                struct interface_descriptor { const std::type_info* type; const virtual_slot* slots; size_t count, native_count; };
                 """ + native_text + "\n#define XPK_INTERFACE_METHODS\n" + generated + """
                 int main() {
                     Base object;

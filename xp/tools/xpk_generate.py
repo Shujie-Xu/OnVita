@@ -267,12 +267,15 @@ def generate_interfaces(rows):
         lines.append(f'const virtual_slot slots_{row["name"]}[] = {{')
         for slot, method in enumerate(row["slots"]):
             types = " + ".join("slots<" + t + ">" for t, _ in method["params"]) or "0"
-            lines.append(f'{{&thunk<decltype(&method_{row["name"]}_{slot})>::invoke, reinterpret_cast<void*>(&method_{row["name"]}_{slot}), convention::{method["convention"]}, {types}}},')
+            lifetime = ("destroy" if method["destructor"] or method["name"] == "Destruct" else
+                        "release" if method["name"] == "Release" and method["result"] not in ("void", "tjs_error") else "none")
+            lines.append(f'{{&thunk<decltype(&method_{row["name"]}_{slot})>::invoke, reinterpret_cast<void*>(&method_{row["name"]}_{slot}), convention::{method["convention"]}, {types}, native_lifetime::{lifetime}}},')
         lines.append("};")
     lines.append("const interface_descriptor interface_descriptors[] = {")
     for row in rows:
         name = native_name(row["name"])
-        lines.append(f'{{&typeid({name}), slots_{row["name"]}, {len(row["slots"])}}},')
+        native_count = len(row["native"]) + sum(m["destructor"] for m in row["native"])
+        lines.append(f'{{&typeid({name}), slots_{row["name"]}, {len(row["slots"])}, {native_count}}},')
     lines += ["};", "#endif"]
     return "\n".join(lines) + "\n"
 

@@ -32,6 +32,9 @@
 #ifdef XPK_EXPORT_HEADER
 #include XPK_EXPORT_HEADER
 #endif
+#ifndef XPK_INTERFACE_TABLE
+#define XPK_INTERFACE_TABLE "xpk_interfaces.inc"
+#endif
 
 using namespace TJS;
 #ifndef _WIN32
@@ -93,8 +96,15 @@ void (*rethrow_hook)() = nullptr;
 template<class T> struct interface_type { static constexpr int id = -1; };
 template<class T> struct proxy;
 #define XPK_INTERFACE_DECLS
-#include "xpk_interfaces.inc"
+#include XPK_INTERFACE_TABLE
 #undef XPK_INTERFACE_DECLS
+template<class T> constexpr bool native_interface_pointer = false
+#define XPK_INTERFACE_BASE(I) || std::is_convertible_v<T, const I*>
+#define XPK_INTERFACE_BASES
+#include XPK_INTERFACE_TABLE
+#undef XPK_INTERFACE_BASES
+#undef XPK_INTERFACE_BASE
+;
 struct proxy_state {
     uint32_t guest;
     int interface;
@@ -149,12 +159,17 @@ template<class T> T from_pointer(uint32_t address) {
         return reinterpret_cast<T>(address);
     }
 }
+void register_native(void* object);
+void forget_native(void* object);
 template<class T> uint32_t to_pointer(T value) {
     if constexpr (callback<T>) {
         if (auto guest = callback_bridge<T>::unwrap(value)) return guest;
     } else {
         auto found = reverse_proxies.find(const_cast<void*>(static_cast<const void*>(value)));
         if (found != reverse_proxies.end()) return found->second->guest;
+        if constexpr (native_interface_pointer<T>)
+            if (value && !xp_is_guest_code(**reinterpret_cast<const uintptr_t* const*>(value)))
+                register_native(const_cast<void*>(static_cast<const void*>(value)));
     }
     return reinterpret_cast<uint32_t>(value);
 }
@@ -271,7 +286,7 @@ uint64_t guest_frame(uint32_t address, uint32_t ecx, const uint32_t* words, size
 }
 
 template<class T> void write(uint32_t*& frame, T& value) {
-    if constexpr (std::is_reference_v<T>) *frame = reinterpret_cast<uint32_t>(&value);
+    if constexpr (std::is_reference_v<T>) *frame = to_pointer(&value);
     else if constexpr (std::is_pointer_v<T>) *frame = to_pointer(value);
     else std::memcpy(frame, &value, sizeof value);
     frame += slots<T>;
@@ -432,7 +447,7 @@ HRESULT native_stat(IStream* stream, STATSTG* output, DWORD flags) {
 }
 
 #define XPK_INTERFACE_PROXIES
-#include "xpk_interfaces.inc"
+#include XPK_INTERFACE_TABLE
 #undef XPK_INTERFACE_PROXIES
 
 void transition_handler(iTVPBaseTransHandler*& output, const tTVPTransUpdateType* type) {
@@ -510,67 +525,116 @@ template<class R, class... A, bool Constructs> struct thunk<R(*)(A...), Construc
 };
 
 enum class convention { cdecl, stdcall, thiscall };
-struct virtual_slot { xp_host_fn invoke; void* function; convention abi; size_t words; };
-struct interface_descriptor { const std::type_info* type; const virtual_slot* slots; size_t count; };
+enum class native_lifetime { none, destroy, release };
+struct virtual_slot { xp_host_fn invoke; void* function; convention abi; size_t words; native_lifetime lifetime; };
+struct interface_descriptor { const std::type_info* type; const virtual_slot* slots; size_t count, native_count; };
 #define XPK_INTERFACE_METHODS
-#include "xpk_interfaces.inc"
+#include XPK_INTERFACE_TABLE
 #undef XPK_INTERFACE_METHODS
 
-void find_interface(const __cxxabiv1::__class_type_info* type, char* object, char* wanted,
-                    int depth, int& best_depth, const interface_descriptor*& found) {
-    if (object == wanted) for (const auto& item : interface_descriptors) {
-        if (item.type == type && depth <= best_depth) {
-            if (depth == best_depth && found != &item) throw std::runtime_error("xpk: ambiguous native interface");
-            best_depth = depth; found = &item;
+struct native_method { const virtual_slot* slot = nullptr; bool ambiguous = false; };
+struct native_methods { native_method stack, ecx; };
+struct native_layout {
+    const uintptr_t* vtable;
+    const interface_descriptor* interface;
+    std::unordered_map<uint32_t, native_methods> targets;
+};
+struct native_receiver { uint32_t top; const native_layout* layout; int depth; };
+std::unordered_map<uint64_t, native_layout> native_layouts;
+std::unordered_map<uint32_t, native_receiver> native_receivers;
+
+const native_layout* layout_for(const uintptr_t* table, const interface_descriptor* interface) {
+    uint64_t key = (uint64_t(reinterpret_cast<uint32_t>(table)) << 32) | uint32_t(interface - interface_descriptors);
+    auto found = native_layouts.find(key);
+    if (found != native_layouts.end()) return &found->second;
+    native_layout layout{table, interface, {}};
+    for (size_t k = 0; k < std::min(interface->count, interface->native_count); ++k) {
+        const auto& slot = interface->slots[k];
+        auto& target = layout.targets[table[k]];
+        auto& method = slot.abi == convention::thiscall ? target.ecx : target.stack;
+        if (method.slot) method.ambiguous = true;
+        else method.slot = &slot;
+    }
+    return &native_layouts.emplace(key, std::move(layout)).first->second;
+}
+void forget_top(uint32_t top) {
+    for (auto it = native_receivers.begin(); it != native_receivers.end();)
+        if (it->second.top == top) it = native_receivers.erase(it);
+        else ++it;
+}
+void forget_native(void* object) {
+    auto found = native_receivers.find(reinterpret_cast<uint32_t>(object));
+    if (found != native_receivers.end()) forget_top(found->second.top);
+}
+void register_interfaces(const __cxxabiv1::__class_type_info* type, char* object, uint32_t top, int depth) {
+    for (const auto& interface : interface_descriptors) if (interface.type == type) {
+        uint32_t address = reinterpret_cast<uint32_t>(object);
+        auto found = native_receivers.find(address);
+        if (found != native_receivers.end() && found->second.top != top) {
+            forget_top(found->second.top);
+            found = native_receivers.end();
         }
+        if (found != native_receivers.end() && found->second.depth == depth && found->second.layout->interface != &interface)
+            throw std::runtime_error("xpk: ambiguous native interface provenance");
+        if (found == native_receivers.end() || depth < found->second.depth)
+            native_receivers.insert_or_assign(address, native_receiver{top, layout_for(*reinterpret_cast<const uintptr_t* const*>(object), &interface), depth});
     }
     if (auto single = dynamic_cast<const __cxxabiv1::__si_class_type_info*>(type))
-        find_interface(single->__base_type, object, wanted, depth + 1, best_depth, found);
+        register_interfaces(single->__base_type, object, top, depth + 1);
     else if (auto multiple = dynamic_cast<const __cxxabiv1::__vmi_class_type_info*>(type)) {
         for (unsigned i = 0; i < multiple->__base_count; ++i) {
             const auto& base = multiple->__base_info[i];
             if (!base.__is_public_p()) continue;
             ptrdiff_t offset = base.__offset();
             if (base.__is_virtual_p()) offset = *reinterpret_cast<const ptrdiff_t*>(*reinterpret_cast<const char* const*>(object) + offset);
-            find_interface(base.__base_type, object + offset, wanted, depth + 1, best_depth, found);
+            register_interfaces(base.__base_type, object + offset, top, depth + 1);
         }
     }
 }
-struct resolved_target { const virtual_slot* slot; bool ecx; };
-std::unordered_map<uint32_t, resolved_target> foreign_targets;
-resolved_target resolve_target(uint32_t target, uint32_t* args) {
-    bool ecx = args[0] < 0x10000;
-    uint32_t self = ecx ? xp_guest_ecx() : args[0];
-    if (self < 0x10000) throw std::runtime_error("xpk: foreign call has no native this pointer");
-    auto table = *reinterpret_cast<const uintptr_t* const*>(self);
+void register_native(void* object) {
+    auto table = *reinterpret_cast<const uintptr_t* const*>(object);
+    auto found = native_receivers.find(reinterpret_cast<uint32_t>(object));
+    if (found != native_receivers.end() && found->second.layout->vtable == table) return;
+    forget_native(object);
+    auto top = static_cast<char*>(object) + static_cast<ptrdiff_t>(table[-2]);
+    uint32_t address = reinterpret_cast<uint32_t>(top);
+    forget_top(address);
     auto type = reinterpret_cast<const __cxxabiv1::__class_type_info*>(table[-1]);
-    const interface_descriptor* interface = nullptr;
-    int depth = INT32_MAX;
-    find_interface(type, reinterpret_cast<char*>(self) + static_cast<ptrdiff_t>(table[-2]), reinterpret_cast<char*>(self), 0, depth, interface);
-    if (!interface) throw std::runtime_error("xpk: no generated interface for native subobject");
-    const virtual_slot* method = nullptr;
-    for (size_t k = 0; k < interface->count; ++k) if (table[k] == target) {
-        if (method) throw std::runtime_error("xpk: duplicate native vtable target in MSVC slots");
-        method = &interface->slots[k];
-    }
-    if (!method) throw std::runtime_error("xpk: native target missing from generated MSVC slots");
-    if ((method->abi == convention::thiscall) != ecx) throw std::runtime_error("xpk: native slot convention does not match this source");
-    return {method, ecx};
+    try {
+        register_interfaces(type, top, address, 0);
+        if (native_receivers.find(reinterpret_cast<uint32_t>(object)) == native_receivers.end())
+            throw std::runtime_error("xpk: typed native pointer has no generated interface provenance");
+    } catch (...) { forget_top(address); throw; }
+}
+native_method native_candidate(uint32_t receiver, uint32_t target, bool ecx) {
+    auto found = native_receivers.find(receiver);
+    if (found == native_receivers.end()) return {};
+    const auto& targets = found->second.layout->targets;
+    auto method = targets.find(target);
+    if (method == targets.end()) return {};
+    return ecx ? method->second.ecx : method->second.stack;
 }
 int foreign_dispatch(uint32_t target, uint32_t* args, uint64_t* result) noexcept {
     try {
-        auto found = foreign_targets.find(target);
-        if (found == foreign_targets.end()) found = foreign_targets.emplace(target, resolve_target(target, args)).first;
-        const auto& resolved = found->second;
-        const auto& method = *resolved.slot;
-        if (resolved.ecx) {
-            // A thiscall needs one extra word; the generated maximum bounds every native frame.
+        uint32_t receiver = xp_guest_ecx();
+        auto stack = native_candidate(args[0], target, false);
+        auto ecx = native_candidate(receiver, target, true);
+        if (stack.ambiguous || ecx.ambiguous || (stack.slot && ecx.slot))
+            throw std::runtime_error("xpk: ambiguous native call provenance");
+        const auto* selected = ecx.slot ? ecx.slot : stack.slot;
+        if (!selected) throw std::runtime_error("xpk: foreign call has no matching typed native provenance");
+        const auto& method = *selected;
+        uint32_t self = ecx.slot ? receiver : args[0];
+        if (method.lifetime == native_lifetime::destroy) forget_native(reinterpret_cast<void*>(self));
+        if (ecx.slot) {
             std::array<uint32_t, native_frame_words + 1> frame;
-            frame[0] = xp_guest_ecx();
+            frame[0] = self;
             std::memcpy(frame.data() + 1, args, method.words * 4);
             *result = method.invoke(frame.data(), method.function);
         } else *result = method.invoke(args, method.function);
-        return method.abi == convention::cdecl ? 0 : method.words + (resolved.ecx ? 0 : 1);
+        if (method.lifetime == native_lifetime::release && !pending && static_cast<uint32_t>(*result) == 0)
+            forget_native(reinterpret_cast<void*>(self));
+        return method.abi == convention::cdecl ? 0 : method.words + (ecx.slot ? 0 : 1);
     } catch (const std::exception& error) { park_exception(); xp_fail(error.what()); return -1; }
     catch (...) { park_exception(); xp_fail("xpk: native virtual call failed"); return -1; }
 }
@@ -693,7 +757,7 @@ bool xpk_converts(const char* type) {
     auto key = type_key(type);
 #define XPK_INTERFACE_REGISTRY
 #define XPK_INTERFACE_ENTRY(name, I) if (key == name "*" || key == "const" name "*") return true;
-#include "xpk_interfaces.inc"
+#include XPK_INTERFACE_TABLE
 #undef XPK_INTERFACE_ENTRY
 #undef XPK_INTERFACE_REGISTRY
 #define XPK_CALLBACK(name, T, words) if (key == name) return true;
@@ -708,7 +772,7 @@ void* xpk_to_host(const char* type, uint32_t value) {
     auto key = type_key(type);
 #define XPK_INTERFACE_REGISTRY
 #define XPK_INTERFACE_ENTRY(name, I) if (key == name "*" || key == "const" name "*") return from_pointer<I*>(value);
-#include "xpk_interfaces.inc"
+#include XPK_INTERFACE_TABLE
 #undef XPK_INTERFACE_ENTRY
 #undef XPK_INTERFACE_REGISTRY
 #define XPK_CALLBACK(name, T, words) if (key == name) return xp_is_guest_code(value) ? callback_host<T>(value, words) : reinterpret_cast<void*>(value);
@@ -723,6 +787,11 @@ uint32_t xpk_to_guest(const char* type, void* value) {
     auto found = reverse_proxies.find(value);
     if (found != reverse_proxies.end()) return found->second->guest;
     auto key = type_key(type);
+#define XPK_INTERFACE_REGISTRY
+#define XPK_INTERFACE_ENTRY(name, I) if (key == name "*" || key == "const" name "*") return to_pointer(reinterpret_cast<I*>(value));
+#include XPK_INTERFACE_TABLE
+#undef XPK_INTERFACE_ENTRY
+#undef XPK_INTERFACE_REGISTRY
 #define XPK_CALLBACK(name, T, words) if (key == name) return callback_guest<T>(value);
 #include "xpk_callbacks.inc"
 #undef XPK_CALLBACK
