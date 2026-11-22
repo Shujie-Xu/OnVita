@@ -63,6 +63,31 @@ static uint32_t heap_alloc(uint32_t id, uint32_t flags, uint32_t size) {
 
 void* xp_alloc(uint32_t size) { return (void*)(uintptr_t)heap_alloc(PROCESS_HEAP, ZERO_MEMORY, size); }
 
+#ifdef __linux__
+void* xp_host_code(const void* code, size_t size) {
+    static uint8_t* next;
+    static size_t remaining;
+    if (!code || !size || size > SIZE_MAX - 15) return NULL;
+    size_t aligned = (size + 15) & ~(size_t)15;
+    pthread_mutex_lock(&memory_lock);
+    if (aligned > remaining) {
+        size_t chunk = aligned > 65536 ? aligned : 65536;
+        void* block = mmap(NULL, chunk, PROT_READ | PROT_WRITE | PROT_EXEC,
+                           MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (block == MAP_FAILED) { pthread_mutex_unlock(&memory_lock); return NULL; }
+        next = block;
+        remaining = chunk;
+    }
+    void* result = next;
+    memcpy(result, code, size);
+    __builtin___clear_cache((char*)result, (char*)result + size);
+    next += aligned;
+    remaining -= aligned;
+    pthread_mutex_unlock(&memory_lock);
+    return result;
+}
+#endif
+
 static uint32_t heap_free(uint32_t id, void* ptr) {
     pthread_mutex_lock(&memory_lock);
     heap* h = find_heap(id);

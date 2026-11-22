@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <pthread.h>
+#include <string.h>
 #include <psp2/kernel/sysmem.h>
 
 enum { EXEC_BYTES = 8 << 20 };
@@ -13,6 +14,8 @@ static pthread_mutex_t exec_lock = PTHREAD_MUTEX_INITIALIZER;
 static __thread int open_depth;
 
 void* xp_exec_alloc(size_t size) {
+    if (size > SIZE_MAX - 15) return NULL;
+    size = (size + 15) & ~(size_t)15;
     pthread_mutex_lock(&exec_lock);
     if (!exec_base) {
         SceUID block = sceKernelAllocMemBlockForVM("x86 translation", EXEC_BYTES);
@@ -36,6 +39,21 @@ void xp_exec_sync(void* start, void* end) {
 
 static void exec_open(void) { if (open_depth++ == 0) sceKernelOpenVMDomain(); }
 static void exec_close(void) { if (--open_depth == 0) sceKernelCloseVMDomain(); }
+
+void* xp_host_code(const void* code, size_t size) {
+    static pthread_mutex_t host_code_lock = PTHREAD_MUTEX_INITIALIZER;
+    if (!code || !size || size > SIZE_MAX - 15) return NULL;
+    pthread_mutex_lock(&host_code_lock);
+    void* result = xp_exec_alloc(size);
+    if (result) {
+        exec_open();
+        memcpy(result, code, size);
+        exec_close();
+        xp_exec_sync(result, (uint8_t*)result + size);
+    }
+    pthread_mutex_unlock(&host_code_lock);
+    return result;
+}
 
 void* __real_CreateEmptyBlock(void* block, uintptr_t addr);
 void* __real_FillBlock(void* block, uintptr_t addr);
