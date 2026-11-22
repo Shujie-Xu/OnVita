@@ -71,7 +71,8 @@ static int test_direct_input(void) {
     return 0;
 }
 
-static int test_xinput(int connected) {
+static int test_xinput(XINPUT_STATE* host_pad) {
+    int connected = host_pad != NULL;
     static const char* dlls[] = {"xinput1_1.dll", "xinput1_2.dll", "xinput1_3.dll", "xinput1_4.dll", "xinput9_1_0.dll"};
     DWORD packet_number = 19;
     for (unsigned i = 0; i < sizeof dlls / sizeof *dlls; ++i) {
@@ -100,7 +101,7 @@ static int test_xinput(int connected) {
             CHECK(caps(0, XINPUT_FLAG_GAMEPAD, &info) == ERROR_DEVICE_NOT_CONNECTED);
         } else {
             CHECK(read(0, &state) == ERROR_SUCCESS && state.dwPacketNumber == packet_number);
-            CHECK(state.Gamepad.wButtons == XINPUT_GAMEPAD_A && state.Gamepad.sThumbLX == 12345);
+            CHECK(state.Gamepad.wButtons == host_pad->Gamepad.wButtons && state.Gamepad.sThumbLX == 12345);
             CHECK(state.Gamepad.sThumbRY == -321 && !state.Gamepad.bLeftTrigger);
             CHECK(caps(0, XINPUT_FLAG_GAMEPAD, &info) == ERROR_SUCCESS);
             CHECK(info.Type == XINPUT_DEVTYPE_GAMEPAD && info.SubType == XINPUT_DEVSUBTYPE_GAMEPAD);
@@ -118,12 +119,16 @@ static int test_xinput(int connected) {
             CHECK(read(0, &state) == ERROR_SUCCESS && !state.Gamepad.wButtons && !state.Gamepad.sThumbLX);
             CHECK(state.dwPacketNumber != packet_number);
             DWORD disabled_packet = state.dwPacketNumber;
+            host_pad->Gamepad.wButtons = 0;
+            ++host_pad->dwPacketNumber;
             CHECK(read(0, &state) == ERROR_SUCCESS && state.dwPacketNumber == disabled_packet);
             CHECK(key(0, 0, &stroke) == ERROR_EMPTY);
             XINPUT_VIBRATION queued = {300, 400};
             CHECK(set(0, &queued) == ERROR_SUCCESS);
             enable(TRUE);
-            CHECK(read(0, &state) == ERROR_SUCCESS && state.Gamepad.wButtons == XINPUT_GAMEPAD_A);
+            CHECK(key(0, 0, &stroke) == ERROR_SUCCESS && stroke.VirtualKey == VK_PAD_A);
+            CHECK(stroke.Flags == XINPUT_KEYSTROKE_KEYUP);
+            CHECK(read(0, &state) == ERROR_SUCCESS && !state.Gamepad.wButtons && state.Gamepad.sThumbLX == 12345);
             CHECK(state.dwPacketNumber != disabled_packet);
             packet_number = state.dwPacketNumber;
         }
@@ -149,10 +154,10 @@ static int test_xinput(int connected) {
     return 0;
 }
 
-__declspec(dllexport) int xp_input(int connected) {
+__declspec(dllexport) int xp_input(XINPUT_STATE* host_pad) {
     CHECK(!LoadLibraryA("wintrust.dll") && GetLastError() == ERROR_MOD_NOT_FOUND);
     CHECK(!GetModuleHandleW(L"wintrust.dll") && GetLastError() == ERROR_MOD_NOT_FOUND);
     CHECK(!GetProcAddress(NULL, "WinVerifyTrust") && GetLastError() == ERROR_INVALID_HANDLE);
     int line = test_direct_input();
-    return line ? line : test_xinput(connected);
+    return line ? line : test_xinput(host_pad);
 }

@@ -28,7 +28,8 @@ static struct {
     vibration motors;
     int disabled;
     uint32_t packet, packet_offset;
-    uint32_t keys, repeat_at[32];
+    uint32_t keys; // Delivered key-downs, retained while input is disabled.
+    uint32_t repeat_at[32];
 } pad = {.lock = PTHREAD_MUTEX_INITIALIZER};
 
 void xp_set_xinput(xp_xinput_poll poll, xp_xinput_vibrate vibrate, void* user) {
@@ -87,10 +88,7 @@ FN(XInputEnable) {
     int disabled = !A(0);
     if (disabled != pad.disabled) {
         pad.disabled = disabled;
-        if (disabled) {
-            pad.keys = 0;
-            ++pad.packet;
-        }
+        if (disabled) ++pad.packet;
         xp_xinput_state state;
         if (poll_pad(0, &state)) {
             // Make the neutral-to-live transition visible to packet-number users.
