@@ -3,6 +3,8 @@
 #define COBJMACROS
 #include <windows.h>
 #include <dinput.h>
+#include <dinputd.h>
+#include <wbemcli.h>
 #include <xinput.h>
 
 #define CHECK(expr) do { if (!(expr)) return __LINE__; } while (0)
@@ -35,6 +37,54 @@ static BOOL CALLBACK enum_semantics(const DIDEVICEINSTANCEW* info, IDirectInputD
     return enum_w(info, context);
 }
 
+static BOOL CALLBACK enum_types(const WCHAR* type, void* context) {
+    (void)type;
+    ++*(int*)context;
+    return DIENUM_CONTINUE;
+}
+
+static int test_joy_config(IDirectInput8A* ansi, IUnknown* identity) {
+    IDirectInputJoyConfig8 *joy = NULL, *other = NULL;
+    IUnknown* unknown = NULL;
+    IDirectInput8A* back = NULL;
+    CHECK(ansi->lpVtbl->QueryInterface(ansi, &IID_IDirectInputJoyConfig8, (void**)&joy) == S_OK && joy);
+    CHECK(IDirectInputJoyConfig8_QueryInterface(joy, &IID_IUnknown, (void**)&unknown) == S_OK && unknown == identity);
+    CHECK(IDirectInputJoyConfig8_QueryInterface(joy, &IID_IDirectInput8A, (void**)&back) == S_OK && back == ansi);
+    CHECK(IUnknown_QueryInterface(unknown, &IID_IDirectInputJoyConfig8, (void**)&other) == S_OK && other == joy);
+    ULONG refs = IDirectInputJoyConfig8_Release(other);
+    CHECK(ansi->lpVtbl->Release(back) == refs - 1 && IUnknown_Release(unknown) == refs - 2);
+    CHECK(IDirectInputJoyConfig8_AddRef(joy) == refs - 1 && IDirectInputJoyConfig8_Release(joy) == refs - 2);
+
+    int types = 0;
+    DIJOYTYPEINFO type = {.dwSize = sizeof type};
+    DIJOYCONFIG config = {.dwSize = sizeof config};
+    DIJOYUSERVALUES user = {.dwSize = sizeof user};
+    HKEY key = HKEY_CURRENT_USER;
+    CHECK(IDirectInputJoyConfig8_SetCooperativeLevel(joy, GetDesktopWindow(), DISCL_EXCLUSIVE | DISCL_BACKGROUND) == DI_OK);
+    CHECK(IDirectInputJoyConfig8_SetConfig(joy, 0, &config, DIJC_GAIN) == DIERR_NOTACQUIRED);
+    CHECK(IDirectInputJoyConfig8_OpenTypeKey(joy, L"Missing", KEY_WRITE, &key) == DIERR_NOTACQUIRED && !key);
+    CHECK(IDirectInputJoyConfig8_Acquire(joy) == DI_OK);
+    CHECK(IDirectInputJoyConfig8_SendNotify(joy) == DI_OK);
+    CHECK(IDirectInputJoyConfig8_EnumTypes(joy, enum_types, &types) == DI_OK && !types);
+    CHECK(IDirectInputJoyConfig8_GetTypeInfo(joy, L"Missing", &type, DITC_DISPLAYNAME) == DIERR_NOTFOUND);
+    CHECK(IDirectInputJoyConfig8_SetTypeInfo(joy, L"Missing", &type, DITC_DISPLAYNAME, NULL) == DIERR_READONLY);
+    CHECK(IDirectInputJoyConfig8_DeleteType(joy, L"Missing") == DIERR_INVALIDPARAM);
+    CHECK(IDirectInputJoyConfig8_GetConfig(joy, 0, &config, DIJC_REGHWCONFIGTYPE) == DIERR_NOMOREITEMS);
+    CHECK(IDirectInputJoyConfig8_SetConfig(joy, 0, &config, DIJC_GAIN) == DIERR_INVALIDPARAM);
+    CHECK(IDirectInputJoyConfig8_DeleteConfig(joy, 0) == DIERR_INVALIDPARAM);
+    CHECK(IDirectInputJoyConfig8_GetUserValues(joy, &user, DIJU_USERVALUES) == DIERR_INVALIDPARAM);
+    CHECK(IDirectInputJoyConfig8_SetUserValues(joy, &user, DIJU_USERVALUES) == DIERR_INVALIDPARAM);
+    CHECK(IDirectInputJoyConfig8_AddNewHardware(joy, NULL, &GUID_MediaClass) == DIERR_CANCELLED);
+    key = HKEY_CURRENT_USER;
+    CHECK(IDirectInputJoyConfig8_OpenTypeKey(joy, L"Missing", KEY_WRITE, &key) == DIERR_NOTFOUND && !key);
+    key = HKEY_CURRENT_USER;
+    CHECK(IDirectInputJoyConfig8_OpenAppStatusKey(joy, &key) == DIERR_NOTFOUND && !key);
+    CHECK(IDirectInputJoyConfig8_Unacquire(joy) == DI_OK);
+    CHECK(IDirectInputJoyConfig8_DeleteConfig(joy, 0) == DIERR_NOTACQUIRED);
+    CHECK(IDirectInputJoyConfig8_Release(joy) == refs - 3);
+    return 0;
+}
+
 static int test_direct_input(void) {
     HMODULE dll = LoadLibraryA("dinput8.dll");
     CHECK(dll && GetModuleHandleW(L"DINPUT8.DLL") == dll);
@@ -48,6 +98,8 @@ static int test_direct_input(void) {
     CHECK(ansi->lpVtbl->QueryInterface(ansi, &IID_IDirectInput8W, (void**)&wide) == S_OK && wide);
     CHECK(ansi->lpVtbl->QueryInterface(ansi, &IID_IUnknown, (void**)&unknown) == S_OK);
     CHECK(wide->lpVtbl->QueryInterface(wide, &IID_IUnknown, (void**)&other) == S_OK && unknown == other);
+    int line = test_joy_config(ansi, unknown);
+    if (line) return line;
     CHECK(IUnknown_Release(other) == 3 && IUnknown_Release(unknown) == 2);
     CHECK(wide->lpVtbl->AddRef(wide) == 3 && wide->lpVtbl->Release(wide) == 2);
     void* unsupported = ansi;
@@ -158,6 +210,9 @@ __declspec(dllexport) int xp_input(XINPUT_STATE* host_pad) {
     CHECK(!LoadLibraryA("wintrust.dll") && GetLastError() == ERROR_MOD_NOT_FOUND);
     CHECK(!GetModuleHandleW(L"wintrust.dll") && GetLastError() == ERROR_MOD_NOT_FOUND);
     CHECK(!GetProcAddress(NULL, "WinVerifyTrust") && GetLastError() == ERROR_INVALID_HANDLE);
+    IWbemLocator* locator = (void*)1;
+    CHECK(CoCreateInstance(&CLSID_WbemLocator, NULL, CLSCTX_INPROC_SERVER, &IID_IWbemLocator,
+                           (void**)&locator) == REGDB_E_CLASSNOTREG && !locator);
     int line = test_direct_input();
     return line ? line : test_xinput(host_pad);
 }

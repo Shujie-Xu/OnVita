@@ -221,12 +221,14 @@ enum {
     E_NOTIMPL = 0x80004001, E_NOINTERFACE = 0x80004002, E_POINTER = 0x80004003,
     E_OUTOFMEMORY = 0x8007000e, E_INVALIDARG = 0x80070057, DIERR_NOAGGREGATION = 0x80040110,
     DIERR_DEVICENOTREG = 0x80040154, DIERR_NOTFOUND = 0x80070002, DIERR_NOTINITIALIZED = 0x80070015,
-    DIERR_OLDDIRECTINPUTVERSION = 0x8007047e, DIERR_BETADIRECTINPUTVERSION = 0x80070481
+    DIERR_NOTACQUIRED = 0x8007000c, DIERR_NOMOREITEMS = 0x80070103, DIERR_READONLY = 0x80070005,
+    DIERR_CANCELLED = 0x80040401, DIERR_OLDDIRECTINPUTVERSION = 0x8007047e, DIERR_BETADIRECTINPUTVERSION = 0x80070481
 };
-enum { INPUT_ANSI, INPUT_WIDE, INPUT_UNKNOWN };
+enum { INPUT_ANSI, INPUT_WIDE, INPUT_JOY, INPUT_UNKNOWN };
 static const uint32_t input_iids[][4] = {
     [INPUT_ANSI]    = {0xbf798030, 0x4da2483a, 0x645d99aa, 0x009736ed},
     [INPUT_WIDE]    = {0xbf798031, 0x4da2483a, 0x645d99aa, 0x009736ed},
+    [INPUT_JOY]     = {0xeb0d7dfa, 0x4f271990, 0xf2edd6b4, 0x4ca4c4ee},
     [INPUT_UNKNOWN] = {0, 0, 0x000000c0, 0x46000000}
 };
 
@@ -235,8 +237,9 @@ typedef struct {
     struct direct_input* owner;
 } input_interface;
 typedef struct direct_input {
-    input_interface interfaces[2];
+    input_interface interfaces[INPUT_UNKNOWN];
     uint32_t refs;
+    int joy_acquired;
 } direct_input;
 
 FN(input_add_ref) {
@@ -264,8 +267,8 @@ FN(input_query_interface) {
     int iid = input_iid(P(1));
     if (iid < 0) return E_NOINTERFACE;
     direct_input* input = ((input_interface*)P(0))->owner;
-    // Both A/W interfaces share one IUnknown identity and reference count.
-    *out = GUEST(&input->interfaces[iid == INPUT_WIDE]);
+    // The ANSI interface is the canonical IUnknown for all three interfaces.
+    *out = GUEST(&input->interfaces[iid == INPUT_UNKNOWN ? INPUT_ANSI : iid]);
     input_add_ref(args, NULL);
     return 0;
 }
@@ -293,9 +296,53 @@ static uint32_t input_version(uint32_t instance, uint32_t version) {
 
 FN(input_initialize) { return input_version(A(1), A(2)); }
 
+FN(joy_acquire) {
+    direct_input* input = ((input_interface*)P(0))->owner;
+    __atomic_store_n(&input->joy_acquired, 1, __ATOMIC_RELAXED);
+    return 0;
+}
+FN(joy_unacquire) {
+    direct_input* input = ((input_interface*)P(0))->owner;
+    __atomic_store_n(&input->joy_acquired, 0, __ATOMIC_RELAXED);
+    return 0;
+}
+static int joy_acquired(const input_interface* iface) {
+    return __atomic_load_n(&iface->owner->joy_acquired, __ATOMIC_RELAXED);
+}
+
+FN(joy_noop) { return 0; }
+FN(joy_enum_types) { return P(1) ? 0 : E_INVALIDARG; }
+FN(joy_get_type_info) { return P(1) && P(2) ? DIERR_NOTFOUND : E_INVALIDARG; }
+FN(joy_get_config) { return P(2) ? DIERR_NOMOREITEMS : E_INVALIDARG; }
+FN(joy_get_user_values) { return E_INVALIDARG; }
+// The type store is read-only and there are no joystick or user records to update.
+FN(joy_set_type_info) {
+    if (!P(1) || !P(2)) return E_INVALIDARG;
+    return joy_acquired(P(0)) ? DIERR_READONLY : DIERR_NOTACQUIRED;
+}
+FN(joy_update_config) { return joy_acquired(P(0)) ? E_INVALIDARG : DIERR_NOTACQUIRED; }
+FN(joy_add_hardware) { return P(2) ? DIERR_CANCELLED : E_INVALIDARG; }
+
+FN(joy_open_type_key) {
+    if (!P(3)) return E_INVALIDARG;
+    *(uint32_t*)P(3) = 0;
+    if (!P(1)) return E_INVALIDARG;
+    // KEY_SET_VALUE | KEY_CREATE_SUB_KEY | KEY_CREATE_LINK | DELETE | WRITE_DAC |
+    // WRITE_OWNER | GENERIC_WRITE | GENERIC_ALL.
+    const uint32_t write_access = 0x500d0026u;
+    return (A(2) & write_access) && !joy_acquired(P(0)) ? DIERR_NOTACQUIRED : DIERR_NOTFOUND;
+}
+FN(joy_open_app_status_key) {
+    if (!P(1)) return E_INVALIDARG;
+    *(uint32_t*)P(1) = 0;
+    return DIERR_NOTFOUND;
+}
+
 static uint32_t input_vtable[11];
-static void init_input_vtable(void) {
-    static const xp_win_api methods[] = {
+static uint32_t joy_vtable[19];
+
+static void init_input_vtables(void) {
+    static const xp_win_api input_methods[] = {
         ALIAS(QueryInterface, input_query_interface, 3), ALIAS(AddRef, input_add_ref, 1),
         ALIAS(Release, input_release, 1), ALIAS(CreateDevice, input_create_device, 4),
         ALIAS(EnumDevices, input_enum_devices, 5), ALIAS(GetDeviceStatus, input_device_status, 2),
@@ -303,10 +350,25 @@ static void init_input_vtable(void) {
         ALIAS(FindDevice, input_find_device, 4), ALIAS(EnumDevicesBySemantics, input_enum_semantics, 6),
         ALIAS(ConfigureDevices, input_configure_devices, 5)
     };
-    _Static_assert(sizeof methods / sizeof *methods == sizeof input_vtable / sizeof *input_vtable,
+    static const xp_win_api joy_methods[] = {
+        ALIAS(Acquire, joy_acquire, 1), ALIAS(Unacquire, joy_unacquire, 1),
+        ALIAS(SetCooperativeLevel, joy_noop, 3), ALIAS(SendNotify, joy_noop, 1),
+        ALIAS(EnumTypes, joy_enum_types, 3), ALIAS(GetTypeInfo, joy_get_type_info, 4),
+        ALIAS(SetTypeInfo, joy_set_type_info, 5), ALIAS(DeleteType, joy_update_config, 2),
+        ALIAS(GetConfig, joy_get_config, 4), ALIAS(SetConfig, joy_update_config, 4),
+        ALIAS(DeleteConfig, joy_update_config, 2), ALIAS(GetUserValues, joy_get_user_values, 3),
+        ALIAS(SetUserValues, joy_update_config, 3), ALIAS(AddNewHardware, joy_add_hardware, 3),
+        ALIAS(OpenTypeKey, joy_open_type_key, 4), ALIAS(OpenAppStatusKey, joy_open_app_status_key, 2)
+    };
+    _Static_assert(sizeof input_methods / sizeof *input_methods == sizeof input_vtable / sizeof *input_vtable,
                    "IDirectInput8 vtable");
-    for (unsigned i = 0; i < sizeof input_vtable / sizeof *input_vtable; ++i)
-        input_vtable[i] = xp_host(methods[i].name, methods[i].fn, NULL, methods[i].nargs, XP_STDCALL);
+    _Static_assert(3 + sizeof joy_methods / sizeof *joy_methods == sizeof joy_vtable / sizeof *joy_vtable,
+                   "IDirectInputJoyConfig8 vtable");
+    for (unsigned i = 0; i < sizeof input_methods / sizeof *input_methods; ++i)
+        input_vtable[i] = xp_host(input_methods[i].name, input_methods[i].fn, NULL, input_methods[i].nargs, XP_STDCALL);
+    memcpy(joy_vtable, input_vtable, 3 * sizeof *input_vtable);
+    for (unsigned i = 0; i < sizeof joy_methods / sizeof *joy_methods; ++i)
+        joy_vtable[3 + i] = xp_host(joy_methods[i].name, joy_methods[i].fn, NULL, joy_methods[i].nargs, XP_STDCALL);
 }
 
 FN(DirectInput8Create) {
@@ -315,15 +377,15 @@ FN(DirectInput8Create) {
     *out = 0;
     if (!P(2)) return E_POINTER;
     int iid = input_iid(P(2));
-    if (iid < 0 || iid == INPUT_UNKNOWN) return E_NOINTERFACE;
+    if (iid != INPUT_ANSI && iid != INPUT_WIDE) return E_NOINTERFACE;
     if (P(4)) return DIERR_NOAGGREGATION;
     uint32_t status = input_version(A(0), A(1));
     if (status) return status;
     direct_input* input = malloc(sizeof *input);
     if (!input) return E_OUTOFMEMORY;
     static pthread_once_t once = PTHREAD_ONCE_INIT;
-    pthread_once(&once, init_input_vtable);
-    *input = (direct_input){{{input_vtable, input}, {input_vtable, input}}, 1};
+    pthread_once(&once, init_input_vtables);
+    *input = (direct_input){.interfaces = {{input_vtable, input}, {input_vtable, input}, {joy_vtable, input}}, .refs = 1};
     *out = GUEST(&input->interfaces[iid]);
     return 0;
 }

@@ -45,7 +45,8 @@ add_custom_command(OUTPUT ${FIXTURES}/xp_static.dll
     COMMAND ${MINGW_CXX} -shared -static -O2 -o ${FIXTURES}/xp_static.dll ${SOURCES}/plugin_static.cpp
     DEPENDS plugin_static.cpp VERBATIM)
 add_custom_command(OUTPUT ${FIXTURES}/xp_input.dll
-    COMMAND ${MINGW_CC} -shared -O2 -o ${FIXTURES}/xp_input.dll ${SOURCES}/plugin_input.c -ldxguid -luuid
+    COMMAND ${MINGW_CC} -shared -O2 -o ${FIXTURES}/xp_input.dll ${SOURCES}/plugin_input.c
+            -ldxguid -luuid -lole32 -lwbemuuid
     DEPENDS plugin_input.c VERBATIM)
 add_custom_target(win32_fixtures DEPENDS ${FIXTURES}/xp_c.dll ${FIXTURES}/xp_dep.dll
                                          ${FIXTURES}/xp_static.dll ${FIXTURES}/xp_input.dll)
