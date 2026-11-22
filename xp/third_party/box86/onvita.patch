@@ -38,7 +38,11 @@
              if((skip=sigsetjmp(emu->jmpbuf, 1))) 
 --- a/src/custommem.c
 +++ b/src/custommem.c
-@@ -542,7 +542,12 @@
+@@ -5 +5,3 @@
++#ifndef __vita__  // OnVita: VitaSDK does not provide dlfcn.h
+ #include <dlfcn.h>
++#endif
+@@ -542,7 +544,12 @@
              }
              mprotect(p, allocsize, PROT_READ | PROT_WRITE | PROT_EXEC);
              #else
@@ -51,7 +55,7 @@
              if(p==MAP_FAILED) {
                  dynarec_log(LOG_INFO, "Cannot create dynamic map of %zu bytes (%s)\n", allocsize, strerror(errno));
                  return 0;
-@@ -1180,9 +1185,11 @@
+@@ -1180,9 +1187,11 @@
      if(inited) // already initialized
          return;
      inited = 1;
@@ -87,10 +91,19 @@
  
  #endif //__DYNAREC_ARM_H_
 \ No newline at end of file
+--- a/src/emu/x86run_private.c
++++ b/src/emu/x86run_private.c
+@@ -1,5 +1,7 @@
+ #define _GNU_SOURCE         /* See feature_test_macros(7) */
++#ifndef __vita__  // OnVita: compat.h supplies dladdr
+ #include <dlfcn.h>
++#endif
+ #include <stdint.h>
+ #include <stdio.h>
+ #include <stdlib.h>
 --- a/src/dynarec/dynablock.c
 +++ b/src/dynarec/dynablock.c
-@@ -262,7 +262,8 @@ static dynablock_t* internalDBGetBlock(x86emu_t* emu, uintptr_t addr, uintptr_t
- 
+@@ -263,6 +263,7 @@ static dynablock_t* internalDBGetBlock(x86emu_t* emu, uintptr_t addr, uintptr_t
  dynablock_t* DBGetBlock(x86emu_t* emu, uintptr_t addr, int create)
  {
 -    if(isInHotPage(addr))

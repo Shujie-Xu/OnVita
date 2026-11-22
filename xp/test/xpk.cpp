@@ -13,7 +13,7 @@ struct guest_object {
     explicit guest_object(size_t count) {
         auto slots = static_cast<uint32_t*>(xp_alloc(count * 4));
         std::fill(slots, slots + count, blob({0x31,0xc0,0xc3}));
-        xp_code(slots, count * 4); table = address(slots);
+        table = address(slots);
     }
     uint32_t& slot(size_t i) { return reinterpret_cast<uint32_t*>(table)[i]; }
 };
@@ -112,6 +112,7 @@ int main() {
         std::puts("PASS storage register/unregister drops proxy without adopting plugin reference");
 
         guest_object event(1);
+        require(!xp_is_guest_code(event.table), "non-code guest vtable");
         event.slot(0) = blob({0x8b,0x4c,0x24,0x04,0x8b,0x44,0x24,0x08,0x89,0x41,0x08,
                              0x8b,0x44,0x24,0x0c,0x89,0x41,0x0c,0xc3});
         auto callback = static_cast<tTVPContinuousEventCallbackIntf*>(xpk_to_host("tTVPContinuousEventCallbackIntf *", address(&event)));
@@ -264,7 +265,7 @@ int main() {
         catch (const std::runtime_error& error) { require(!std::strcmp(error.what(),"captured owner error"), "captured exception hook"); }
         xpk_set_rethrow_hook(nullptr); xp_foreign(reject);
         try { callback->OnContinuousCallback(0); throw std::runtime_error("missing abort"); }
-        catch (const std::runtime_error& error) { require(std::strstr(error.what(),"not guest code"), "generic abort error"); }
+        catch (const std::runtime_error& error) { require(!std::strcmp(error.what(),"xpk: test abort"), "generic abort error"); }
         guest_object broken_stream(6);
         broken_stream.slot(5) = 0x1234;
         auto broken = static_cast<tTJSBinaryStream*>(xpk_to_host("tTJSBinaryStream *", address(&broken_stream)));
@@ -273,7 +274,7 @@ int main() {
         require(xpk_proxy_count() + 1 == before_delete, "failed destructor detaches proxy");
         bool deferred = false;
         try { xpk_rethrow(); }
-        catch (const std::runtime_error& error) { deferred = std::strstr(error.what(), "not guest code"); }
+        catch (const std::runtime_error& error) { deferred = !std::strcmp(error.what(), "xpk: test abort"); }
         require(deferred, "noexcept destructor captures failure");
         xpk_rethrow();
         std::puts("PASS owner abort propagation and captured-exception rethrow hook");

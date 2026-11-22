@@ -10,15 +10,16 @@ x86 emulator, so the native engine can use them unmodified instead of needing a 
 | `tools/xpk_generate.py` | SDK interface/callback discovery and typed proxy generation. |
 | `src/xp_core.c` | Emulator set-up, traps from guest code into host functions, calls into guest code. |
 | `src/xp_pe.c` | PE loader: sections, relocations, imports, exports. |
-| `src/xp_win32.c` | The Win32 functions plugins import. |
+| `src/xp_win32.c` | System DLL resolution and process services. The other Win32 service tables live in `src/xp_*.c`. |
 | `src/xp_box86.c` | Settings and hooks the vendored box86 sources expect. |
 | `src/vita/` | Vita only: executable memory for translated code, and the Linux bits box86 assumes. |
 | `third_party/box86/` | Interpreter and ARM dynarec from box86 (MIT); see its README for the exact subset and patch. |
-| `test/` | Foreign-call regressions, xpk tests, MSVC plugin/mock host, and compute benchmark. |
+| `test/` | Synthetic Win32 DLL fixtures/runner, foreign-call and xpk tests, MSVC plugin/mock host, and compute benchmark. |
 
 ## Building
 
-The target must be 32-bit. On ARM the box86 dynarec is built in; on x86 only the interpreter.
+The target must be 32-bit. On ARM the box86 dynarec is built in. The x86 target uses the interpreter.
+Python 3 generates the code-page and Unicode tables at build time.
 
 ```sh
 # x86 desktop (interpreter)
@@ -27,11 +28,32 @@ cmake -S . -B build-host -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_C_FLAGS="-m32
 ARM="-marm -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard"
 cmake -S . -B build-arm -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=arm \
       -DCMAKE_C_COMPILER=arm-linux-gnueabihf-gcc -DCMAKE_ASM_COMPILER=arm-linux-gnueabihf-gcc \
-      -DCMAKE_C_FLAGS="$ARM" -DCMAKE_ASM_FLAGS="$ARM"
+      -DCMAKE_C_FLAGS="$ARM" -DCMAKE_ASM_FLAGS="$ARM" \
+      -DCMAKE_CROSSCOMPILING_EMULATOR="qemu-arm;-cpu;cortex-a9;-L;/usr/arm-linux-gnueabihf"
 # Vita (dynarec)
 cmake -S . -B build-vita -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_TOOLCHAIN_FILE=$VITASDK/share/vita.toolchain.cmake \
       -DCMAKE_C_FLAGS="$ARM" -DCMAKE_ASM_FLAGS="$ARM"
 ```
+
+On either Linux target, install i686 MinGW-w64 GCC, G++, and binutils to build the fixtures, then run
+`cmake --build build-host` and `ctest --test-dir build-host --output-on-failure` (or use `build-arm`).
+The MinGW C fixture links to MSVCRT. The C++ fixture links libstdc++ and libgcc statically.
+With clang and lld-link installed, set `-DXP_XWIN_ROOT=/path/to/splat` to also build the Microsoft
+x86 `/MT` fixture using the CRT and SDK libraries extracted by xwin. The DLLs are generated locally
+from source. `-DXP_BUILD_WIN32_TESTS=OFF` disables fixture builds.
+
+## Win32 compatibility
+
+`xp_load_file` registers a PE DLL, resolves named and ordinal imports from guest DLLs, runs PE TLS
+callbacks and `DllMain`, and pins the result. `xp_load` keeps the caller-supplied resolver and leaves
+process attach to its caller. Missing static imports get a trap naming the DLL and symbol.
+
+The runtime implements a subset of Win32. The registry is process-local, no Windows UI or console
+is attached, and COM class activation reports class-not-registered. The default ANSI and OEM code
+pages are 1252 and 437. Code-page conversion also accepts CP932, CP936, and UTF-8. String ordering
+and locale data cover a subset of Windows NLS behavior. Vita uses aligned host memory for virtual
+allocations. Page protections are reported through the guest API and have limited host enforcement.
+The wait APIs support synchronous waits. APC delivery and overlapped file I/O are unavailable.
 
 ## Measured overhead
 
@@ -50,11 +72,13 @@ Timings under qemu-arm or Vita3K do not predict these.
 ## Engine integration
 
 `xp_foreign` retains the owner's `int handler(target, args, result)` ABI: return the number of
-stack arguments popped, or -1. `xp_return_real` sets x87 ST0; `xp_is_guest_code` queries the fixed
-64-range registry. Failures unwind to the outermost `xp_call`. Both the ARM dynarec and desktop
-interpreter route native targets through that same handler. `xp_call_ex` adds only an argument
-array, explicit ECX, and an EDX:EAX result, for thiscall virtuals/deleting destructors and 64-bit
-stream results. ARM libraries retain `-marm`.
+stack arguments popped, or -1. `xp_return_real` sets x87 ST0; `xp_is_guest_code` queries the
+thread-safe guest-range registry. Calls use per-thread emulator/TLS state and numbered return
+traps; failures unwind to the outermost call on that thread. `xp_call`, `xp_callv` and `xp_call_ex`
+share one call routine. `xp_call_ex` supplies explicit ECX and an EDX:EAX result for thiscall
+virtuals/deleting destructors and 64-bit stream results. Both the ARM dynarec and desktop
+interpreter route native targets through the same handler; interpreter checks occur only at entry
+and CALL/JMP/RET targets, not per instruction. ARM libraries retain `-marm`.
 
 The engine owns **guest-to-host** marshalling: V2Link/exporter, exports, native dispatch and
 IStream. xpk owns only **host-to-guest** calls. At initialized interface/callback crossings use
@@ -133,6 +157,7 @@ shim. Guest C++ exception unwinding is not implemented; native TVPThrowException
 eTJSError and script try/catch is tested. TJS2 copyright belongs to W.Dee and contributors and
 the fetched upstream licenses apply; `test/xpk_tjs.patch` contains standalone build fixes.
 
-Compared with v1, the runtime no longer adds xp_return_pop/xp_return_float/xp_ecx, cached foreign
-traps, per-level aborts, or a dynamic code registry. The production bridge has no export thunks,
+Compared with v1, the bridge no longer adds xp_return_pop/xp_return_float/xp_ecx, cached foreign
+traps or per-level aborts. Thread state and guest-code range tracking belong to the runtime.
+The production bridge has no export thunks,
 QueryFunctions/exporter, guest-to-host RTTI dispatch, scanline façade or xpk_report target.

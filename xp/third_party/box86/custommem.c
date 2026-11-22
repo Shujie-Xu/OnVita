@@ -2,7 +2,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef __vita__  // OnVita: VitaSDK does not provide dlfcn.h
 #include <dlfcn.h>
+#endif
 #include <signal.h>
 #include <errno.h>
 

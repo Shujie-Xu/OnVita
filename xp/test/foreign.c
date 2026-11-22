@@ -4,7 +4,7 @@
 #include <string.h>
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); exit(1); } } while (0)
-static uint32_t integer = 0x12345678, real = 0x12345680, nested = 0x12345690, short_target;
+static uint32_t integer = 0x12345678, real = 0x12345680, nested = 0x12345690, reentrant = 0x123456b0, short_target, method;
 static int calls;
 static uint32_t code(const unsigned char* bytes, size_t count) {
     void* p = xp_alloc(count); memcpy(p, bytes, count); xp_code(p, count); return (uint32_t)(uintptr_t)p;
@@ -13,6 +13,11 @@ static int foreign(uint32_t target, uint32_t* args, uint64_t* result) {
     ++calls;
     if (target == integer || target == short_target) { *result = UINT64_C(0x1234567800000000) | args[0]; return 1; }
     if (target == real) { xp_return_real(1.5); return 0; }
+    if (target == reentrant) {
+        CHECK(xp_call_ex(method, 42, result, 1, args));
+        CHECK(*result == UINT64_C(0x123456780000002a));
+        return 1;
+    }
     if (target == nested) {
         uint32_t value;
         CHECK(!xp_call(0x123456a0, &value, 0));
@@ -26,9 +31,15 @@ int main(void) {
     uint32_t arg = 7; uint64_t wide;
     CHECK(xp_call_ex(integer, 0, &wide, 1, &arg) && wide == UINT64_C(0x1234567800000007));
     const unsigned char ecx[] = {0x89,0xc8,0xba,0x78,0x56,0x34,0x12,0xc2,0x04,0};
-    uint32_t method = code(ecx, sizeof ecx);
+    method = code(ecx, sizeof ecx);
     CHECK(xp_call_ex(method, 42, &wide, 1, &arg) && wide == UINT64_C(0x123456780000002a));
     puts("PASS owner foreign popped-argument ABI, explicit ECX and EDX:EAX result");
+    unsigned char nested_ecx[] = {0x6a,7,0xb8,0,0,0,0,0xff,0xd0,0x89,0xc8,0xc3};
+    memcpy(nested_ecx + 3, &reentrant, 4);
+    CHECK(xp_call_ex(code(nested_ecx, sizeof nested_ecx), 77, &wide, 0, NULL) &&
+          wide == UINT64_C(0x123456780000004d));
+    CHECK(!xp_call_ex(method, 42, &wide, -1, NULL));
+    puts("PASS nested xp_call_ex preserves ECX through numbered return traps");
     unsigned char call[] = {0x6a,7,0xb8,0,0,0,0,0xff,0xd0,0xc3};
     memcpy(call + 3, &integer, 4);
     uint32_t entry = code(call, sizeof call), result;

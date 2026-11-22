@@ -1,5 +1,7 @@
 #define _GNU_SOURCE         /* See feature_test_macros(7) */
+#ifndef __vita__  // OnVita: compat.h supplies dladdr
 #include <dlfcn.h>
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

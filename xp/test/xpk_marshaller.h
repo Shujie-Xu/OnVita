@@ -135,11 +135,11 @@ uint32_t stream_for_guest(tTJSBinaryStream* value);
 template<class T> uint32_t interface_result(T value) {
     using I = std::remove_cv_t<std::remove_pointer_t<T>>;
     if constexpr (std::is_same_v<I, tTJSBinaryStream>) {
-        if (value && !xp_is_guest_code(*reinterpret_cast<const uint32_t*>(value))) return stream_for_guest(const_cast<I*>(value));
+        if (value && !xp_is_guest_code(**reinterpret_cast<const uint32_t* const*>(value))) return stream_for_guest(const_cast<I*>(value));
     }
     if constexpr (interface_type<I>::id >= 0) {
         auto guest = xpk_to_guest(interface_type<I>::name, const_cast<I*>(value));
-        if (value && guest == reinterpret_cast<uint32_t>(value) && !xp_is_guest_code(*reinterpret_cast<const uint32_t*>(value))) remember_native(value);
+        if (value && guest == reinterpret_cast<uint32_t>(value) && !xp_is_guest_code(**reinterpret_cast<const uint32_t* const*>(value))) remember_native(value);
         return guest;
     }
     if constexpr (polymorphic<I>::value) {

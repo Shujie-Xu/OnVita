@@ -107,7 +107,7 @@ template<class T> T from_pointer(uint32_t address) {
     else {
         using I = std::remove_cv_t<std::remove_pointer_t<T>>;
         if constexpr (interface_type<I>::id >= 0) {
-            if (address && xp_is_guest_code(*reinterpret_cast<const uint32_t*>(address)))
+            if (address && xp_is_guest_code(**reinterpret_cast<const uint32_t* const*>(address)))
                 return create_proxy<I>(address);
         }
         return reinterpret_cast<T>(address);
@@ -327,7 +327,7 @@ void transition_handler(iTVPBaseTransHandler*& output, const tTVPTransUpdateType
         }
     } catch (...) {
         auto table = *reinterpret_cast<const uint32_t* const*>(raw);
-        if (xp_is_guest_code(reinterpret_cast<uintptr_t>(table)))
+        if (xp_is_guest_code(table[0]))
             guest_frame(table[1], 0, &address, 1);
         else raw->Release();
         throw;
