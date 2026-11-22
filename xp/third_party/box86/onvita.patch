@@ -1,47 +1,15 @@
---- a/src/dynarec/dynablock.c
-+++ b/src/dynarec/dynablock.c
-@@ -177,13 +177,13 @@
- }
- 
- //TODO: move this to dynrec_arm.c and track allocated structure to avoid memory leak
--#ifdef ANDROID
-+#if defined(ANDROID) || defined(__vita__)  // OnVita
- #define JUMPBUFF sigjmp_buf
- #else
- #define JUMPBUFF struct __jmp_buf_tag
- #endif
- static __thread JUMPBUFF dynarec_jmpbuf;
--#ifdef ANDROID
-+#if defined(ANDROID) || defined(__vita__)  // OnVita
- #define DYN_JMPBUF dynarec_jmpbuf
- #else
- #define DYN_JMPBUF &dynarec_jmpbuf
---- a/src/dynarec/dynarec.c
-+++ b/src/dynarec/dynarec.c
-@@ -86,7 +86,7 @@
- }
- #endif
- 
--#ifdef ANDROID
-+#if defined(ANDROID) || defined(__vita__)  // OnVita
- #define JUMPBUFF sigjmp_buf
- #else
- #define JUMPBUFF struct __jmp_buf_tag
-@@ -150,7 +150,7 @@
-             emu->jmpbuf = jmpbuf;
-             emu->old_savedsp = emu->xSPSave;
-             emu->flags.jmpbuf_ready = 1;
--            #ifdef ANDROID
-+            #if defined(ANDROID) || defined(__vita__)  // OnVita
-             if((skip=sigsetjmp(*(JUMPBUFF*)emu->jmpbuf, 1))) 
-             #else
-             if((skip=sigsetjmp(emu->jmpbuf, 1))) 
 --- a/src/custommem.c
 +++ b/src/custommem.c
-@@ -5 +5,3 @@
+@@ -2,7 +2,9 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
 +#ifndef __vita__  // OnVita: VitaSDK does not provide dlfcn.h
  #include <dlfcn.h>
 +#endif
+ #include <signal.h>
+ #include <errno.h>
+ 
 @@ -542,7 +544,12 @@
              }
              mprotect(p, allocsize, PROT_READ | PROT_WRITE | PROT_EXEC);
@@ -68,6 +36,450 @@
  #ifdef DYNAREC
  #ifdef ARM
      for(int i=0; i<(1<<JMPTABL_SHIFT); ++i)
+--- a/src/dynarec/dynablock.c
++++ b/src/dynarec/dynablock.c
+@@ -177,13 +177,13 @@
+ }
+ 
+ //TODO: move this to dynrec_arm.c and track allocated structure to avoid memory leak
+-#ifdef ANDROID
++#if defined(ANDROID) || defined(__vita__)  // OnVita
+ #define JUMPBUFF sigjmp_buf
+ #else
+ #define JUMPBUFF struct __jmp_buf_tag
+ #endif
+ static __thread JUMPBUFF dynarec_jmpbuf;
+-#ifdef ANDROID
++#if defined(ANDROID) || defined(__vita__)  // OnVita
+ #define DYN_JMPBUF dynarec_jmpbuf
+ #else
+ #define DYN_JMPBUF &dynarec_jmpbuf
+@@ -262,7 +262,8 @@
+ 
+ dynablock_t* DBGetBlock(x86emu_t* emu, uintptr_t addr, int create)
+ {
+-    if(isInHotPage(addr))
++    extern int xp_is_guest_code(uintptr_t address);  // OnVita: host code is called, never translated
++    if(isInHotPage(addr) || !xp_is_guest_code(addr))
+         return NULL;
+     dynablock_t *db = internalDBGetBlock(emu, addr, addr, create, 1);
+     if(db && db->done && db->block && getNeedTest(addr)) {
+--- a/src/dynarec/dynarec.c
++++ b/src/dynarec/dynarec.c
+@@ -86,7 +86,7 @@
+ }
+ #endif
+ 
+-#ifdef ANDROID
++#if defined(ANDROID) || defined(__vita__)  // OnVita
+ #define JUMPBUFF sigjmp_buf
+ #else
+ #define JUMPBUFF struct __jmp_buf_tag
+@@ -150,13 +150,15 @@
+             emu->jmpbuf = jmpbuf;
+             emu->old_savedsp = emu->xSPSave;
+             emu->flags.jmpbuf_ready = 1;
+-            #ifdef ANDROID
++            #if defined(ANDROID) || defined(__vita__)  // OnVita
+             if((skip=sigsetjmp(*(JUMPBUFF*)emu->jmpbuf, 1))) 
+             #else
+             if((skip=sigsetjmp(emu->jmpbuf, 1))) 
+             #endif
+             {
+                 printf_log(LOG_DEBUG, "Setjmp DynaRun\n");
++                if(emu->quit)   // OnVita: xp_fail leaves translated code through here
++                    break;
+                 #ifdef DYNAREC
+                 if(box86_dynarec_test) {
+                     if(emu->test.clean)
+@@ -183,6 +185,8 @@
+                 dynarec_log(LOG_DEBUG, "%04d|Running Interpreter @%p, emu=%p\n", GetTID(), (void*)R_EIP, emu);
+                 if(box86_dynarec_test)
+                     emu->test.clean = 0;
++                extern int xp_left_guest_code(void);  // OnVita: a call into host code
++                if(!xp_left_guest_code())
+                 Run(emu, 1);
+             } else {
+                 dynarec_log(LOG_DEBUG, "%04d|Running DynaRec Block @%p (%p) of %d x86 insts (hash=0x%x) emu=%p\n", GetTID(), (void*)R_EIP, block->block, block->isize, block->hash, emu);
+--- a/src/dynarec/dynarec_arm_00.c
++++ b/src/dynarec/dynarec_arm_00.c
+@@ -1715,13 +1715,7 @@
+                     jump_to_epilog(dyn, 0, xEIP, ninst);
+                 }
+             } else {
+-                INST_NAME("INT 3");
+-                // check if TRAP signal is handled
+-                LDR_IMM9(x1, xEmu, offsetof(x86emu_t, context));
+-                MOV32(x2, offsetof(box86context_t, signals[SIGTRAP]));
+-                LDR_REG_LSL_IMM5(x3, x1, x2, 0);
+-                CMPS_IMM8(x3, 0);
+-                B_NEXT(cEQ);
++                INST_NAME("INT 3");     // OnVita: always raised, there are no guest signal handlers
+                 STM(xEmu, (1<<xEAX)|(1<<xEBX)|(1<<xECX)|(1<<xEDX)|(1<<xESI)|(1<<xEDI)|(1<<xESP)|(1<<xEBP)|(1<<xEIP)|(1<<xFlags));
+                 MOV32(xEIP, addr);
+                 STR_IMM9(xEIP, xEmu, offsetof(x86emu_t, ip));
+@@ -2522,6 +2516,7 @@
+                         B_NEXT(cEQ);    // end of loop
+                         SMREAD();
+                         GETDIR(x3, 1);
++                        B_MARK(cNE);    // OnVita: the dword loop only copies upward
+                         SUBS_REG_LSL_IMM5(x2, xEDI, xESI, 0);
+                         SUBS_IMM8(x2, x2, 4);
+                         B_MARK(cCC);
+--- a/src/dynarec/dynarec_arm_0f.c
++++ b/src/dynarec/dynarec_arm_0f.c
+@@ -94,9 +94,10 @@
+                     INST_NAME("FAKE xgetbv");
+                     addr = fakeed(dyn, addr, ninst, nextop);
+                     SETFLAGS(X_ALL, SF_SET_NODF);    // Hack to set flags in "don't care" state
+-                    //CALL(arm_ud, -1, 0);
+                     SKIPTEST(x1, x14);
+-                    UDF(0);
++                    MOV32(xEIP, ip);    // OnVita: no SIGILL handler, call into the emulator instead of UDF
++                    STR_IMM9(xEIP, xEmu, offsetof(x86emu_t, ip));
++                    CALL(arm_ud, -1, 0);
+                     break;
+                 case 0xE0:
+                 case 0xE1:
+@@ -148,9 +149,10 @@
+         case 0x0B:
+             INST_NAME("UD2");
+             SETFLAGS(X_ALL, SF_SET_NODF);    // Hack to set flags in "don't care" state
+-            //CALL(arm_ud, -1, 0);
+             SKIPTEST(x1, x14);
+-            UDF(0);
++            MOV32(xEIP, ip);    // OnVita: no SIGILL handler, call into the emulator instead of UDF
++            STR_IMM9(xEIP, xEmu, offsetof(x86emu_t, ip));
++            CALL(arm_ud, -1, 0);
+             break;
+ 
+         case 0x0D:
+@@ -2455,10 +2457,7 @@
+             GETEM(d1);
+             q0 = fpu_get_scratch_quad(dyn);
+             VMOVD(q0, d1);
+-            VMOVD(q0+1, d1);
+-            VQMOVN_S64(q0, q0); // 2*d1 in 32bits now
+-            VMOVD(q0+1, q0);
+-            VQMOVN_S32(q0, q0); // 4*d1 in 16bits now
++            PACKED_SHIFT_COUNT(q0, q0);  // OnVita
+             VNEGN_16(q0, q0);   // because we want SHR and not SHL
+             VSHL_U16(d0, d0, q0);
+             break;
+@@ -2469,8 +2468,7 @@
+             GETEM(d1);
+             q0 = fpu_get_scratch_quad(dyn);
+             VMOVD(q0, d1);
+-            VMOVD(q0+1, d1);
+-            VQMOVN_S64(q0, q0); // 2*d1 in 32bits now
++            PACKED_SHIFT_COUNT(q0, q0);  // OnVita
+             VNEGN_32(q0, q0);   // because we want SHR and not SHL
+             VSHL_U32(d0, d0, q0);
+             break;
+@@ -2481,8 +2479,7 @@
+             GETEM(d1);
+             q0 = fpu_get_scratch_quad(dyn);
+             VMOVD(q0, d1);
+-            VEOR(q0+1, q0+1, q0+1);
+-            VQMOVN_S64(q0, q0); // d1 is 32bits now
++            PACKED_SHIFT_COUNT(q0, q0);  // OnVita
+             VNEGN_32(q0, q0);   // because we want SHR and not SHL, and there is no neg in S64
+             VSHL_U64(d0, d0, q0);
+             break;
+@@ -2596,10 +2593,7 @@
+             GETEM(d1);
+             v0 = fpu_get_scratch_quad(dyn);
+             VMOVD(v0, d1);
+-            VMOVD(v0+1, d1);
+-            VQMOVN_S64(v0, v0); // 2*d1 in 32bits now
+-            VMOVD(v0+1, v0);
+-            VQMOVN_S32(v0, v0); // 4*d1 in 16bits now
++            PACKED_SHIFT_COUNT(v0, v0);  // OnVita
+             VNEGN_16(v0, v0);   // because we want SHR and not SHL
+             VSHL_S16(d0, d0, v0);
+             break;
+@@ -2610,8 +2604,7 @@
+             GETEM(d1);
+             v0 = fpu_get_scratch_quad(dyn);
+             VMOVD(v0, d1);
+-            VMOVD(v0+1, d1);
+-            VQMOVN_S64(v0, v0); // 2*q1 in 32bits now
++            PACKED_SHIFT_COUNT(v0, v0);  // OnVita
+             VNEGN_32(v0, v0);   // because we want SHR and not SHL
+             VSHL_S32(d0, d0, v0);
+             break;
+@@ -2724,10 +2717,7 @@
+             GETEM(d1);
+             q0 = fpu_get_scratch_quad(dyn);
+             VMOVD(q0, d1);
+-            VMOVD(q0+1, d1);
+-            VQMOVN_S64(q0, q0); // 2*d1 in 32bits now
+-            VMOVD(q0+1, q0);
+-            VQMOVN_S32(q0, q0); // 4*d1 in 16bits now
++            PACKED_SHIFT_COUNT(q0, q0);  // OnVita
+             VSHL_U16(d0, d0, q0);
+             break;
+         case 0xF2:
+@@ -2737,8 +2727,7 @@
+             GETEM(d1);
+             q0 = fpu_get_scratch_quad(dyn);
+             VMOVD(q0, d1);
+-            VMOVD(q0+1, d1);
+-            VQMOVN_S64(q0, q0); // 2*d1 in 32bits now
++            PACKED_SHIFT_COUNT(q0, q0);  // OnVita
+             VSHL_U32(d0, d0, q0);
+             break;
+         case 0xF3:
+@@ -2746,7 +2735,10 @@
+             nextop = F8;
+             GETGM(d0);
+             GETEM(d1);
+-            VSHL_U64(d0, d0, d1);   // no need to transform here
++            q0 = fpu_get_scratch_quad(dyn);
++            VMOVD(q0, d1);
++            PACKED_SHIFT_COUNT(q0, q0);  // OnVita
++            VSHL_U64(d0, d0, q0);
+             break;
+         case 0xF4:
+             INST_NAME("PMULUDQ Gm, Em");
+--- a/src/dynarec/dynarec_arm_660f.c
++++ b/src/dynarec/dynarec_arm_660f.c
+@@ -173,8 +173,8 @@
+                 VMOVD(v0+1, v1+1);
+             } else {
+                 SMREAD();
+-                addr = geted(dyn, addr, ninst, nextop, &ed, x1, &fixedaddress, 1023-4, 3, 0, NULL);
+-                VLDR_64(v0+1, ed, fixedaddress+4);
++                addr = geted(dyn, addr, ninst, nextop, &ed, x1, &fixedaddress, 1023-8, 3, 0, NULL);
++                VLDR_64(v0+1, ed, fixedaddress+8);  // OnVita: the high qword is at +8
+             }
+             break;
+         case 0x16:
+@@ -2316,10 +2316,7 @@
+             GETGX(q0, 1);
+             GETEX(q1, 0);
+             v0 = fpu_get_scratch_quad(dyn);
+-            VQMOVN_S64(v0, q1);
+-            VQMOVN_S32(v0, v0);
+-            VQMOVN_S16(v0, v0);
+-            VDUPQ_8(v0, v0, 0); // only 8 bits are taken
++            PACKED_SHIFT_COUNT(v0, q1);  // OnVita
+             VNEGNQ_8(v0, v0);   // because we want SHR and not SHL
+             VSHLQ_U16(q0, q0, v0);
+             break;
+@@ -2329,10 +2326,7 @@
+             GETGX(q0, 1);
+             GETEX(q1, 0);
+             v0 = fpu_get_scratch_quad(dyn);
+-            VQMOVN_S64(v0, q1);
+-            VQMOVN_S32(v0, v0);
+-            VQMOVN_S16(v0, v0);
+-            VDUPQ_8(v0, v0, 0); // only 8 bits are taken
++            PACKED_SHIFT_COUNT(v0, q1);  // OnVita
+             VNEGNQ_8(v0, v0);   // because we want SHR and not SHL
+             VSHLQ_U32(q0, q0, v0);
+             break;
+@@ -2342,10 +2336,7 @@
+             GETGX(q0, 1);
+             GETEX(q1, 0);
+             v0 = fpu_get_scratch_quad(dyn);
+-            VQMOVN_S64(v0, q1);
+-            VQMOVN_S32(v0, v0);
+-            VQMOVN_S16(v0, v0);
+-            VDUPQ_8(v0, v0, 0); // only 8 bits are taken
++            PACKED_SHIFT_COUNT(v0, q1);  // OnVita
+             VNEGNQ_8(v0, v0);   // because we want SHR and not SHL
+             VSHLQ_U64(q0, q0, v0);
+             break;
+@@ -2489,10 +2480,7 @@
+             GETGX(q0, 1);
+             GETEX(q1, 0);
+             v0 = fpu_get_scratch_quad(dyn);
+-            VQMOVN_S64(v0, q1);
+-            VQMOVN_S32(v0, v0);
+-            VQMOVN_S16(v0, v0);
+-            VDUPQ_8(v0, v0, 0); // only 8 bits are taken
++            PACKED_SHIFT_COUNT(v0, q1);  // OnVita
+             VNEGNQ_8(v0, v0);   // because we want SHR and not SHL
+             VSHLQ_S16(q0, q0, v0);
+             break;
+@@ -2502,10 +2490,7 @@
+             GETGX(q0, 1);
+             GETEX(q1, 0);
+             v0 = fpu_get_scratch_quad(dyn);
+-            VQMOVN_S64(v0, q1);
+-            VQMOVN_S32(v0, v0);
+-            VQMOVN_S16(v0, v0);
+-            VDUPQ_8(v0, v0, 0); // only 8 bits are taken
++            PACKED_SHIFT_COUNT(v0, q1);  // OnVita
+             VNEGNQ_8(v0, v0);   // because we want SHR and not SHL
+             VSHLQ_S32(q0, q0, v0);
+             break;
+@@ -2636,10 +2621,7 @@
+             GETGX(q0, 1);
+             GETEX(q1, 0);
+             v0 = fpu_get_scratch_quad(dyn);
+-            VQMOVN_S64(v0, q1);
+-            VQMOVN_S32(v0, v0);
+-            VQMOVN_S16(v0, v0);
+-            VDUPQ_8(v0, v0, 0); // only 8 bits are taken
++            PACKED_SHIFT_COUNT(v0, q1);  // OnVita
+             VSHLQ_U16(q0, q0, v0);
+             break;
+         case 0xF2:
+@@ -2648,10 +2630,7 @@
+             GETGX(q0, 1);
+             GETEX(q1, 0);
+             v0 = fpu_get_scratch_quad(dyn);
+-            VQMOVN_S64(v0, q1);
+-            VQMOVN_S32(v0, v0);
+-            VQMOVN_S16(v0, v0);
+-            VDUPQ_8(v0, v0, 0); // only 8 bits are taken
++            PACKED_SHIFT_COUNT(v0, q1);  // OnVita
+             VSHLQ_U32(q0, q0, v0);
+             break;
+         case 0xF3:
+@@ -2660,10 +2639,7 @@
+             GETGX(q0, 1);
+             GETEX(q1, 0);
+             v0 = fpu_get_scratch_quad(dyn);
+-            VQMOVN_S64(v0, q1);
+-            VQMOVN_S32(v0, v0);
+-            VQMOVN_S16(v0, v0);
+-            VDUPQ_8(v0, v0, 0); // only 8 bits are taken
++            PACKED_SHIFT_COUNT(v0, q1);  // OnVita
+             VSHLQ_U64(q0, q0, v0);
+             break;
+         case 0xF4:
+--- a/src/dynarec/dynarec_arm_emit_math.c
++++ b/src/dynarec/dynarec_arm_emit_math.c
+@@ -1446,8 +1446,8 @@
+     }
+     IFX(X_AF) {
+         if(c>=0 && c<256) {
+-            AND_IMM8(s4, s3, c);                // s4 = ~op1 & op2
+-            ORR_IMM8(s3, s3, c, 0);             // s3 = ~op1 | op2
++            ORR_IMM8(s3, s4, c, 0);             // s3 = ~op1 | op2 (OnVita: s3 held the carry, ~op1 is in s4)
++            AND_IMM8(s4, s4, c);                // s4 = ~op1 & op2
+         } else {
+             ORR_REG_LSL_IMM5(s3, s4, s3, 0);
+             PUSH(xSP, 1<<s3);
+--- a/src/dynarec/dynarec_arm_emit_shift.c
++++ b/src/dynarec/dynarec_arm_emit_shift.c
+@@ -535,8 +535,12 @@
+         SET_DFNONE(s4);
+     }
+     IFX(X_CF) {
+-        MOV_REG_ASR_IMM5(s3, s1, c-1);
+-        BFI(xFlags, s3, 0, 1);
++        if(c==1) {  // OnVita: an ASR #0 encoding shifts by 32
++            BFI(xFlags, s1, 0, 1);
++        } else {
++            MOV_REG_ASR_IMM5(s3, s1, c-1);
++            BFI(xFlags, s3, 0, 1);
++        }
+     }
+     MOV_REG_ASR_IMM5(s1, s1, c);
+     IFX(X_PEND) {
+@@ -810,8 +814,12 @@
+         SET_DFNONE(s4);
+     }
+     IFX(X_CF) {
+-        MOV_REG_ASR_IMM5(s3, s1, c-1);
+-        BFI(xFlags, s3, 0, 1);
++        if(c==1) {  // OnVita: an ASR #0 encoding shifts by 32
++            BFI(xFlags, s1, 0, 1);
++        } else {
++            MOV_REG_ASR_IMM5(s3, s1, c-1);
++            BFI(xFlags, s3, 0, 1);
++        }
+     }
+     MOV_REG_ASR_IMM5(s1, s1, c);
+     IFX(X_PEND | X_ZF) {
+--- a/src/dynarec/dynarec_arm_functions.c
++++ b/src/dynarec/dynarec_arm_functions.c
+@@ -79,24 +79,7 @@
+ }
+ void arm_fprem(x86emu_t* emu)
+ {
+-    int e0, e1;
+-    int64_t ll;
+-    frexp(ST0.d, &e0);
+-    frexp(ST1.d, &e1);
+-    int32_t tmp32s = e0 - e1;
+-    if(tmp32s<64)
+-    {
+-        ll = (int64_t)floor(ST0.d/ST1.d);
+-        ST0.d = ST0.d - (ST1.d*ll);
+-        emu->sw.f.F87_C2 = 0;
+-        emu->sw.f.F87_C1 = (ll&1)?1:0;
+-        emu->sw.f.F87_C3 = (ll&2)?1:0;
+-        emu->sw.f.F87_C0 = (ll&4)?1:0;
+-    } else {
+-        ll = (int64_t)(floor((ST0.d/ST1.d))/exp2(tmp32s - 32));
+-        ST0.d = ST0.d - ST1.d*ll*exp2(tmp32s - 32);
+-        emu->sw.f.F87_C2 = 1;
+-    }
++    fpu_fprem(emu, 0);  // OnVita
+ }
+ void arm_frndint(x86emu_t* emu)
+ {
+@@ -214,24 +197,7 @@
+ 
+ void arm_fprem1(x86emu_t* emu)
+ {
+-    int e0, e1;
+-    int64_t ll;
+-    frexp(ST0.d, &e0);
+-    frexp(ST1.d, &e1);
+-    int32_t tmp32s = e0 - e1;
+-    if(tmp32s<64)
+-    {
+-        ll = (int64_t)round(ST0.d/ST1.d);
+-        ST0.d = ST0.d - (ST1.d*ll);
+-        emu->sw.f.F87_C2 = 0;
+-        emu->sw.f.F87_C1 = (ll&1)?1:0;
+-        emu->sw.f.F87_C3 = (ll&2)?1:0;
+-        emu->sw.f.F87_C0 = (ll&4)?1:0;
+-    } else {
+-        ll = (int64_t)(trunc((ST0.d/ST1.d))/exp2(tmp32s - 32));
+-        ST0.d = ST0.d - ST1.d*ll*exp2(tmp32s - 32);
+-        emu->sw.f.F87_C2 = 1;
+-    }
++    fpu_fprem(emu, 1);  // OnVita
+ }
+ 
+ static uint8_t ff_mult(uint8_t a, uint8_t b)
+--- a/src/dynarec/dynarec_arm_helper.h
++++ b/src/dynarec/dynarec_arm_helper.h
+@@ -245,6 +245,16 @@
+     MOVW(r, A);                             \
+     RSB_COND_IMM8(cNE, r, r, 0)
+ 
++// OnVita: x86 packed shifts count with the whole unsigned low qword of Q, NEON with the signed low byte of each
++// lane: saturate the count to 127 and put it in every byte of quad scratch D.
++#define PACKED_SHIFT_COUNT(D, Q)    \
++    VQMOVN_U64(D, Q);               \
++    VQMOVN_U32(D, D);               \
++    VQMOVN_U16(D, D);               \
++    VMOV_8((D)+1, 127);             \
++    VMIN_U8(D, D, (D)+1);           \
++    VDUPQ_8(D, D, 0)
++
+ // CALL will use x14 for the call address. Return value can be put in ret (unless ret is -1)
+ // R0 will not be pushed/popd if ret is -2
+ #define CALL(F, ret, M) call_c(dyn, ninst, F, x14, ret, M, 1)
+--- a/src/dynarec/dynarec_arm_pass.c
++++ b/src/dynarec/dynarec_arm_pass.c
+@@ -277,7 +277,7 @@
+         #if STEP == 0
+         memset(&dyn->insts[ninst], 0, sizeof(instruction_arm_t));
+         if((ok>0) && (((box86_dynarec_bigblock<stopblock) && !isJumpTableDefault((void*)addr)) 
+-            || (addr>=box86_nodynarec_start && addr<box86_nodynarec_end)))
++            || (addr>=box86_nodynarec_start && addr<box86_nodynarec_end) || ninst==MAX_INSTS))  // OnVita: cap
+         #else
+         if((ok>0) && (ninst==dyn->size))
+         #endif
 --- a/src/emu/x86emu_private.h
 +++ b/src/emu/x86emu_private.h
 @@ -42,7 +42,7 @@
@@ -79,18 +491,420 @@
  #include <setjmp.h>
  #define JUMPBUFF sigjmp_buf
  #else
---- a/src/include/dynarec_arm.h
-+++ b/src/include/dynarec_arm.h
-@@ -9,7 +9,7 @@
+@@ -116,7 +116,8 @@
+ #define EMUTYPE_SIGNAL  2
  
- void addInst(instsize_t* insts, size_t* size, int x86_size, int arm_size);
+ //#define INTR_RAISE_DIV0(emu) {emu->error |= ERR_DIVBY0; emu->quit=1;}
+-#define INTR_RAISE_DIV0(emu) {emu->error |= ERR_DIVBY0;} // should rise a SIGFPE and not quit
++void emit_div0(x86emu_t* emu, void* addr, int code);
++#define INTR_RAISE_DIV0(emu) {emu->error |= ERR_DIVBY0; emit_div0(emu, (void*)R_EIP, 0);}  // OnVita: raise it
  
--void CancelBlock();
-+void CancelBlock(int need_lock);
- void* FillBlock(dynablock_t* block, uintptr_t addr);
+ void applyFlushTo0(x86emu_t* emu);
  
- #endif //__DYNAREC_ARM_H_
-\ No newline at end of file
+--- a/src/emu/x86primop.c
++++ b/src/emu/x86primop.c
+@@ -192,6 +192,7 @@
+ 
+ 	RESET_FLAGS(emu);
+ 
++	if (!base) { INTR_RAISE_DIV0(emu); return d; }  // OnVita: AAM 0 is a divide error
+ 	h = (uint16_t)(d / base);
+ 	l = (uint16_t)(d % base);
+ 	l |= (uint16_t)(h << 8);
+@@ -200,7 +201,7 @@
+ 	CLEAR_FLAG(F_AF);
+ 	CLEAR_FLAG(F_OF);
+ 	CONDITIONAL_SET_FLAG(l & 0x80, F_SF);
+-	CONDITIONAL_SET_FLAG(l == 0, F_ZF);
++	CONDITIONAL_SET_FLAG((l & 0xff) == 0, F_ZF);	// OnVita: from AL only
+ 	CONDITIONAL_SET_FLAG(PARITY(l & 0xff), F_PF);
+     return l;
+ }
+@@ -861,6 +862,7 @@
+ uint16_t shld16 (x86emu_t *emu, uint16_t d, uint16_t fill, uint8_t s)
+ {
+ 	unsigned int cnt, res, cf;
++	if(!(s&0x1f)) return d;	// OnVita: a zero count keeps the flags
+ 	RESET_FLAGS(emu);
+ 
+ 	s = s&0x1f;
+@@ -903,6 +905,7 @@
+ uint32_t shld32 (x86emu_t *emu, uint32_t d, uint32_t fill, uint8_t s)
+ {
+ 	unsigned int cnt, res, cf;
++	if(!(s&0x1f)) return d;	// OnVita: a zero count keeps the flags
+ 	RESET_FLAGS(emu);
+ 
+ 	s = s&0x1f;
+@@ -932,6 +935,7 @@
+ uint16_t shrd16 (x86emu_t *emu, uint16_t d, uint16_t fill, uint8_t s)
+ {
+ 	unsigned int cnt, res, cf;
++	if(!(s&0x1f)) return d;	// OnVita: a zero count keeps the flags
+ 	RESET_FLAGS(emu);
+ 
+ 	s = s&0x1f;
+@@ -980,6 +984,7 @@
+ uint32_t shrd32 (x86emu_t *emu, uint32_t d, uint32_t fill, uint8_t s)
+ {
+ 	unsigned int cnt, res, cf;
++	if(!(s&0x1f)) return d;	// OnVita: a zero count keeps the flags
+ 	RESET_FLAGS(emu);
+ 
+ 	s = s&0x1f;
+@@ -1154,7 +1159,7 @@
+ 	div_t p = div(dvd, (int8_t)s);
+ 	quot = p.quot;
+ 	mod = p.rem;
+-	if (abs(quot) > 0x7f) {
++	if (quot > 0x7f || quot < -0x80) {  // OnVita: -0x80 fits
+ 		INTR_RAISE_DIV0(emu);
+ 		return;
+ 	}
+@@ -1178,7 +1183,7 @@
+ 	div_t p = div(dvd, (int16_t)s);
+ 	quot = p.quot;
+ 	mod = p.rem;
+-	if (abs(quot) > 0x7fff) {
++	if (quot > 0x7fff || quot < -0x8000) {  // OnVita: -0x8000 fits
+ 		INTR_RAISE_DIV0(emu);
+ 		return;
+ 	}
+@@ -1208,7 +1213,7 @@
+ 	lldiv_t p = lldiv(dvd, (int32_t)s);
+ 	quot = p.quot;
+ 	mod = p.rem;
+-	if (llabs(quot) > 0x7fffffff) {
++	if (quot > 0x7fffffff || quot < -0x80000000LL) {  // OnVita: -0x80000000 fits
+ 		INTR_RAISE_DIV0(emu);
+ 		return;
+ 	}
+--- a/src/emu/x86primop.h
++++ b/src/emu/x86primop.h
+@@ -296,6 +296,7 @@
+ ****************************************************************************/
+ static inline uint8_t shl8(x86emu_t *emu, uint8_t d, uint8_t s)
+ {
++	if(!(s&0x1f)) return d;	// OnVita: a zero count keeps the flags
+ 	emu->df = d_shl8;
+ 	emu->op1 = d;
+ 
+@@ -312,6 +313,7 @@
+ ****************************************************************************/
+ static inline uint16_t shl16(x86emu_t *emu, uint16_t d, uint8_t s)
+ {
++	if(!(s&0x1f)) return d;	// OnVita: a zero count keeps the flags
+ 	emu->df = d_shl16;
+ 	emu->op1 = d;
+ 
+@@ -327,6 +329,7 @@
+ ****************************************************************************/
+ static inline uint32_t shl32(x86emu_t *emu, uint32_t d, uint8_t s)
+ {
++	if(!(s&0x1f)) return d;	// OnVita: a zero count keeps the flags
+ 	emu->df = d_shl32;
+ 	emu->op1 = d;
+ 
+@@ -343,6 +346,7 @@
+ ****************************************************************************/
+ static inline uint8_t shr8(x86emu_t *emu, uint8_t d, uint8_t s)
+ {
++	if(!(s&0x1f)) return d;	// OnVita: a zero count keeps the flags
+ 	emu->df = d_shr8;
+ 	emu->op1 = d;
+ 
+@@ -359,6 +363,7 @@
+ ****************************************************************************/
+ static inline uint16_t shr16(x86emu_t *emu, uint16_t d, uint8_t s)
+ {
++	if(!(s&0x1f)) return d;	// OnVita: a zero count keeps the flags
+ 	emu->df = d_shr16;
+ 	emu->op1 = d;
+ 
+@@ -375,6 +380,7 @@
+ ****************************************************************************/
+ static inline uint32_t shr32(x86emu_t *emu, uint32_t d, uint8_t s)
+ {
++	if(!(s&0x1f)) return d;	// OnVita: a zero count keeps the flags
+ 	RESET_FLAGS(emu);	// TODO: Defered this one?
+ 
+ 	emu->df = d_shr32;
+@@ -393,6 +399,7 @@
+ ****************************************************************************/
+ static inline uint8_t sar8(x86emu_t *emu, uint8_t d, uint8_t s)
+ {
++	if(!(s&0x1f)) return d;	// OnVita: a zero count keeps the flags
+ 	emu->df = d_sar8;
+ 	emu->op1 = d;
+ 
+@@ -409,6 +416,7 @@
+ ****************************************************************************/
+ static inline uint16_t sar16(x86emu_t *emu, uint16_t d, uint8_t s)
+ {
++	if(!(s&0x1f)) return d;	// OnVita: a zero count keeps the flags
+ 	emu->df = d_sar16;
+ 	emu->op1 = d;
+ 
+@@ -425,6 +433,7 @@
+ ****************************************************************************/
+ static inline uint32_t sar32(x86emu_t *emu, uint32_t d, uint8_t s)
+ {
++	if(!(s&0x1f)) return d;	// OnVita: a zero count keeps the flags
+ 	emu->df = d_sar32;
+ 	emu->op1 = d;
+ 
+--- a/src/emu/x86run.c
++++ b/src/emu/x86run.c
+@@ -29,6 +29,13 @@
+ 
+ int my_setcontext(x86emu_t* emu, void* ucp);
+ 
++#ifndef TEST_INTERPRETER  // OnVita: control-transfer targets outside guest code go to the host
++extern int xp_left_guest_code(void);
++#define XP_TARGET() do { R_EIP = addr; while(xp_left_guest_code()) { addr = R_EIP; if(emu->quit) goto fini; } } while(0)
++#else
++#define XP_TARGET()
++#endif
++
+ #ifdef TEST_INTERPRETER
+ int RunTest(x86test_t *test)
+ #else
+@@ -77,6 +84,7 @@
+     printf_log(LOG_DEBUG, "Run X86 (%p), RIP=%p, Stack=%p\n", emu, (void*)addr, (void*)R_ESP);
+ 
+ x86emurun:
++    XP_TARGET();
+ #ifndef TEST_INTERPRETER
+     while(1) 
+ #endif
+@@ -713,6 +721,7 @@
+                 ++tf_next;
+             break;
+         case 0x9E:                      /* SAHF */
++            CHECK_FLAGS(emu);   // OnVita: OF comes from the deferred flags
+             tmp8u = emu->regs[_AX].byte[1];
+             CONDITIONAL_SET_FLAG(tmp8u&0x01, F_CF);
+             CONDITIONAL_SET_FLAG(tmp8u&0x04, F_PF);
+@@ -1034,10 +1043,12 @@
+             tmp16u = F16;
+             addr = Pop(emu);
+             R_ESP += tmp16u;
++            XP_TARGET();
+             STEP2;
+             break;
+         case 0xC3:                      /* RET */
+             addr = Pop(emu);
++            XP_TARGET();
+             STEP2;
+             break;
+         case 0xC4:                      /* LES Gd,Ed */
+@@ -1102,6 +1113,7 @@
+             emu->segs_serial[_CS] = 0;
+             R_ESP += tmp16u;
+             // need to check status of CS register!
++            XP_TARGET();
+             STEP2;
+             break;
+         case 0xCB:                      /* FAR RET */
+@@ -1109,6 +1121,7 @@
+             emu->segs[_CS] = Pop(emu);    // no check, no use....
+             emu->segs_serial[_CS] = 0;
+             // need to check status of CS register!
++            XP_TARGET();
+             STEP2;
+             break;
+         case 0xCC:                      /* INT 3 */
+@@ -1158,6 +1171,7 @@
+             emu->segs_serial[_CS] = 0;
+             emu->eflags.x32 = ((Pop(emu) & 0x3F7FD7)/* & (0xffff-40)*/ ) | 0x2; // mask off res2 and res3 and on res1
+             RESET_FLAGS(emu);
++            XP_TARGET();
+             break;
+         case 0xD0:                      /* GRP2 Eb,1 */
+         case 0xD2:                      /* GRP2 Eb,CL */
+@@ -1368,19 +1382,20 @@
+             tmp32s = F32S; // call is relative
+             Push(emu, addr);
+             addr += tmp32s;
+-            addr = (uintptr_t)getAlternate((void*)addr);
++            XP_TARGET();
+             STEP2;
+             break;
+         case 0xE9:                      /* JMP Id */
+             tmp32s = F32S; // jmp is relative
+             addr += tmp32s;
+-            addr = (uintptr_t)getAlternate((void*)addr);
++            XP_TARGET();
+             STEP2;
+             break;
+ 
+         case 0xEB:                      /* JMP Ib */
+             tmp32s = F8S; // jump is relative
+             addr += tmp32s;
++            XP_TARGET();
+             STEP2;
+             break;
+         case 0xEC:                      /* IN AL, DX */
+@@ -1543,9 +1558,10 @@
+                     break;
+                 case 2:                 /* CALL NEAR Ed */
+                     GET_ED_;
+-                    tmp32u = (uintptr_t)getAlternate((void*)ED->dword[0]);
++                    tmp32u = ED->dword[0];
+                     Push(emu, addr);
+                     addr = tmp32u;
++                    XP_TARGET();
+                     STEP2;
+                     break;
+                 case 3:                 /* CALL FAR Ed */
+@@ -1560,14 +1576,15 @@
+                         GET_ED_;
+                         Push(emu, R_CS);
+                         Push(emu, addr);
+-                        addr = (uintptr_t)getAlternate((void*)ED->dword[0]);
++                        addr = ED->dword[0];
+                         R_CS = (ED+1)->word[0];
+                         goto fini;  // in case there is a change of CS
+                     }
+                     break;
+                 case 4:                 /* JMP NEAR Ed */
+                     GET_ED_;
+-                    addr = (uintptr_t)getAlternate((void*)ED->dword[0]);
++                    addr = ED->dword[0];
++                    XP_TARGET();
+                     STEP2;
+                     break;
+                 case 5:                 /* JMP FAR Ed */
+@@ -1580,8 +1597,9 @@
+                         goto fini;
+                     } else {
+                         GET_ED_;
+-                        addr = (uintptr_t)getAlternate((void*)ED->dword[0]);
++                        addr = ED->dword[0];
+                         R_CS = (ED+1)->word[0];
++                        XP_TARGET();
+                         STEP2;
+                     }
+                     break;
+--- a/src/emu/x86run0f.c
++++ b/src/emu/x86run0f.c
+@@ -440,6 +440,12 @@
+                         }
+                     }
+                     break;
++                case 0x0A:  /* PSIGND Gm, Em */  // OnVita: was missing
++                    nextop = F8;
++                    GET_EM;
++                    for (int i=0; i<2; ++i)
++                        GM.sd[i] = EM->sd[i] < 0 ? -GM.sd[i] : EM->sd[i] ? GM.sd[i] : 0;
++                    break;
+                 case 0x0B:  /* PMULHRSW Gm, Em */
+                     nextop = F8;
+                     GET_EM;
+@@ -715,7 +721,7 @@
+             nextop = F8;
+             GET_EX;
+             for(int i=0; i<4; ++i) {
+-                if (isnan(GX.f[i]) || isnan(EX->f[i]) || isless(EX->f[i], GX.f[i]))
++                if (isnan(GX.f[i]) || isnan(EX->f[i]) || islessequal(EX->f[i], GX.f[i]))  // OnVita: equal picks the source
+                     GX.f[i] = EX->f[i];
+             }
+             break;
+@@ -729,7 +735,7 @@
+             nextop = F8;
+             GET_EX;
+             for(int i=0; i<4; ++i) {
+-                if (isnan(GX.f[i]) || isnan(EX->f[i]) || isgreater(EX->f[i], GX.f[i]))
++                if (isnan(GX.f[i]) || isnan(EX->f[i]) || isgreaterequal(EX->f[i], GX.f[i]))  // OnVita
+                     GX.f[i] = EX->f[i];
+             }
+             break;
+@@ -879,6 +885,7 @@
+                     break;
+                 case 4:                 /* PSRAW Em, Ib */
+                     tmp8u = F8;
++                    if(tmp8u>15) tmp8u=15;  // OnVita: larger counts fill with the sign
+                     for (int i=0; i<4; ++i) EM->sw[i] >>= tmp8u;
+                     break;
+                 case 6:                 /* PSLLW Em, Ib */
+@@ -905,6 +912,7 @@
+                     break;
+                 case 4:                 /* PSRAD Em, Ib */
+                     tmp8u = F8;
++                    if(tmp8u>31) tmp8u=31;  // OnVita: larger counts fill with the sign
+                     for (int i=0; i<2; ++i) EM->sd[i] >>= tmp8u;
+                     break;
+                 case 6:                 /* PSLLD Em, Ib */
+--- a/src/emu/x86run660f.c
++++ b/src/emu/x86run660f.c
+@@ -296,11 +296,11 @@
+     case 0x2C:                      /* CVTTPD2PI Gm, Ex */
+         nextop = F8;
+         GET_EX;
+-        if(!isfinite(EX->d[0]) || EX->d[0]>(double)0x7fffffff || EX->d[0]<-(double)0x80000000U)
++        if(!isfinite(EX->d[0]) || EX->d[0]>=2147483648.0 || EX->d[0]<=-2147483649.0)  /* OnVita: truncated range */
+             GM.ud[0] = 0x80000000;
+         else
+             GM.sd[0] = EX->d[0];
+-        if(!isfinite(EX->d[1]) || EX->d[1]>(double)0x7fffffff || EX->d[1]<-(double)0x80000000U)
++        if(!isfinite(EX->d[1]) || EX->d[1]>=2147483648.0 || EX->d[1]<=-2147483649.0)  /* OnVita: truncated range */
+             GM.ud[1] = 0x80000000;
+         else
+             GM.sd[1] = EX->d[1];
+@@ -1290,9 +1290,9 @@
+     case 0x5D:                      /* MINPD Gx, Ex */
+         nextop = F8;
+         GET_EX;
+-        if (isnan(GX.d[0]) || isnan(EX->d[0]) || isless(EX->d[0], GX.d[0]))
++        if (isnan(GX.d[0]) || isnan(EX->d[0]) || islessequal(EX->d[0], GX.d[0]))  // OnVita: equal picks the source
+             GX.d[0] = EX->d[0];
+-        if (isnan(GX.d[1]) || isnan(EX->d[1]) || isless(EX->d[1], GX.d[1]))
++        if (isnan(GX.d[1]) || isnan(EX->d[1]) || islessequal(EX->d[1], GX.d[1]))  // OnVita
+             GX.d[1] = EX->d[1];
+         break;
+     case 0x5E:                      /* DIVPD Gx, Ex */
+@@ -1312,9 +1312,9 @@
+     case 0x5F:                      /* MAXPD Gx, Ex */
+         nextop = F8;
+         GET_EX;
+-        if (isnan(GX.d[0]) || isnan(EX->d[0]) || isgreater(EX->d[0], GX.d[0]))
++        if (isnan(GX.d[0]) || isnan(EX->d[0]) || isgreaterequal(EX->d[0], GX.d[0]))  // OnVita
+             GX.d[0] = EX->d[0];
+-        if (isnan(GX.d[1]) || isnan(EX->d[1]) || isgreater(EX->d[1], GX.d[1]))
++        if (isnan(GX.d[1]) || isnan(EX->d[1]) || isgreaterequal(EX->d[1], GX.d[1]))  // OnVita
+             GX.d[1] = EX->d[1];
+         break;
+ 
+@@ -1480,6 +1480,7 @@
+                 break;
+             case 4:                 /* PSRAW Ex, Ib */
+                 tmp8u = F8;
++                if(tmp8u>15) tmp8u=15;  // OnVita: larger counts fill with the sign
+                 for (int i=0; i<8; ++i) EX->sw[i] >>= tmp8u;
+                 break;
+             case 6:                 /* PSLLW Ex, Ib */
+@@ -1506,6 +1507,7 @@
+                 break;
+             case 4:                 /* PSRAD Ex, Ib */
+                 tmp8u = F8;
++                if(tmp8u>31) tmp8u=31;  // OnVita: larger counts fill with the sign
+                 for (int i=0; i<4; ++i) EX->sd[i] >>= tmp8u;
+                 break;
+             case 6:                 /* PSLLD Ex, Ib */
+@@ -2106,11 +2108,11 @@
+     case 0xE6:  /* CVTTPD2DQ Gx, Ex */
+         nextop = F8;
+         GET_EX;
+-        if(isnan(EX->d[0]) || isinf(EX->d[0]) || EX->d[0]>(double)0x7fffffff || EX->d[0]<-(double)0x80000000U)
++        if(isnan(EX->d[0]) || isinf(EX->d[0]) || EX->d[0]>=2147483648.0 || EX->d[0]<=-2147483649.0)  /* OnVita: truncated range */
+             GX.sd[0] = 0x80000000;
+         else
+             GX.sd[0] = EX->d[0];
+-        if(isnan(EX->d[1]) || isinf(EX->d[1]) || EX->d[1]>(double)0x7fffffff || EX->d[1]<-(double)0x80000000U)
++        if(isnan(EX->d[1]) || isinf(EX->d[1]) || EX->d[1]>=2147483648.0 || EX->d[1]<=-2147483649.0)  /* OnVita: truncated range */
+             GX.sd[1] = 0x80000000;
+         else
+             GX.sd[1] = EX->d[1];
 --- a/src/emu/x86run_private.c
 +++ b/src/emu/x86run_private.c
 @@ -1,5 +1,7 @@
@@ -101,72 +915,216 @@
  #include <stdint.h>
  #include <stdio.h>
  #include <stdlib.h>
---- a/src/dynarec/dynablock.c
-+++ b/src/dynarec/dynablock.c
-@@ -263,6 +263,7 @@ static dynablock_t* internalDBGetBlock(x86emu_t* emu, uintptr_t addr, uintptr_t
- dynablock_t* DBGetBlock(x86emu_t* emu, uintptr_t addr, int create)
- {
--    if(isInHotPage(addr))
-+    extern int xp_is_guest_code(uintptr_t address);  // OnVita: host code is called, never translated
-+    if(isInHotPage(addr) || !xp_is_guest_code(addr))
-         return NULL;
-     dynablock_t *db = internalDBGetBlock(emu, addr, addr, create, 1);
-     if(db && db->done && db->block && getNeedTest(addr)) {
---- a/src/dynarec/dynarec.c
-+++ b/src/dynarec/dynarec.c
-@@ -183,6 +183,8 @@ int DynaRun(x86emu_t* emu)
-                 dynarec_log(LOG_DEBUG, "%04d|Running Interpreter @%p, emu=%p\n", GetTID(), (void*)R_EIP, emu);
-                 if(box86_dynarec_test)
-                     emu->test.clean = 0;
-+                extern int xp_left_guest_code(void);  // OnVita: a call into host code
-+                if(!xp_left_guest_code())
-                 Run(emu, 1);
-             } else {
-                 dynarec_log(LOG_DEBUG, "%04d|Running DynaRec Block @%p (%p) of %d x86 insts (hash=0x%x) emu=%p\n", GetTID(), (void*)R_EIP, block->block, block->isize, block->hash, emu);
---- a/src/emu/x86run.c
-+++ b/src/emu/x86run.c
-@@ -30,0 +31,7 @@
+--- a/src/emu/x86rund9.c
++++ b/src/emu/x86rund9.c
+@@ -162,47 +162,10 @@
+             break;
+ 
+         case 0xF8:  /* FPREM */
+-            {
+-                int e0, e1;
+-                frexp(ST0.d, &e0);
+-                frexp(ST1.d, &e1);
+-                tmp32s = e0 - e1;
+-            }
+-            if(tmp32s<64)
+-            {
+-                ll = (int64_t)floor(ST0.d/ST1.d);
+-                ST0.d = ST0.d - (ST1.d*ll);
+-                emu->sw.f.F87_C2 = 0;
+-                emu->sw.f.F87_C1 = (ll&1)?1:0;
+-                emu->sw.f.F87_C3 = (ll&2)?1:0;
+-                emu->sw.f.F87_C0 = (ll&4)?1:0;
+-            } else {
+-                ll = (int64_t)(floor((ST0.d/ST1.d))/exp2(tmp32s - 32));
+-                ST0.d = ST0.d - ST1.d*ll*exp2(tmp32s - 32);
+-                emu->sw.f.F87_C2 = 1;
+-            }
++            fpu_fprem(emu, 0);  // OnVita
+             break;
+         case 0xF5:  /* FPREM1 */
+-            // get exponant(ST(0))-exponant(ST(1)) in temp32s
+-            {
+-                int e0, e1;
+-                frexp(ST0.d, &e0);
+-                frexp(ST1.d, &e1);
+-                tmp32s = e0 - e1;
+-            }
+-            if(tmp32s<64)
+-            {
+-                ll = (int64_t)round(ST0.d/ST1.d);
+-                ST0.d = ST0.d - (ST1.d*ll);
+-                emu->sw.f.F87_C2 = 0;
+-                emu->sw.f.F87_C1 = (ll&1)?1:0;
+-                emu->sw.f.F87_C3 = (ll&2)?1:0;
+-                emu->sw.f.F87_C0 = (ll&4)?1:0;
+-            } else {
+-                ll = (int64_t)(trunc((ST0.d/ST1.d))/exp2(tmp32s - 32));
+-                ST0.d = ST0.d - ST1.d*ll*exp2(tmp32s - 32);
+-                emu->sw.f.F87_C2 = 1;
+-            }
++            fpu_fprem(emu, 1);  // OnVita
+             break;
+         case 0xF6:  /* FDECSTP */
+             emu->top=(emu->top-1)&7;    // this will probably break a few things
+--- a/src/emu/x86rundb.c
++++ b/src/emu/x86rundb.c
+@@ -137,7 +137,7 @@
+                 break;
+             case 1: /* FISTTP Ed, ST0 */
+                 GET_ED;
+-                if(isgreater(ST0.d, (double)0x7fffffff) || isless(ST0.d, -(double)0x80000000U) || !isfinite(ST0.d))
++                if(ST0.d>=2147483648.0 || ST0.d<=-2147483649.0 /* OnVita: truncated range */ || !isfinite(ST0.d))
+                     tmp32s = 0x80000000;
+                 else
+                     tmp32s = ST0.d; // TODO: Handling of FPU Exception
+@@ -146,7 +146,7 @@
+                 break;
+             case 2: /* FIST Ed, ST0 */
+                 GET_ED;
+-                if(isgreater(ST0.d, (double)0x7fffffff) || isless(ST0.d, -(double)0x80000000U) || !isfinite(ST0.d))
++                if(isgreater(fpu_round(emu, ST0.d), (double)0x7fffffff) || isless(fpu_round(emu, ST0.d), -(double)0x80000000U) /* OnVita: range after rounding */ || !isfinite(ST0.d))
+                     ED->sdword[0] = 0x80000000;
+                 else {
+                     volatile int32_t tmp = fpu_round(emu, ST0.d);    // tmp to avoid BUS ERROR
+@@ -155,7 +155,7 @@
+                 break;
+             case 3: /* FISTP Ed, ST0 */
+                 GET_ED;
+-                if(isgreater(ST0.d, (double)0x7fffffff) || isless(ST0.d, -(double)0x80000000U) || !isfinite(ST0.d))
++                if(isgreater(fpu_round(emu, ST0.d), (double)0x7fffffff) || isless(fpu_round(emu, ST0.d), -(double)0x80000000U) /* OnVita: range after rounding */ || !isfinite(ST0.d))
+                     ED->sdword[0] = 0x80000000;
+                 else {
+                     volatile int32_t tmp = fpu_round(emu, ST0.d);    // tmp to avoid BUS ERROR
+--- a/src/emu/x86rundd.c
++++ b/src/emu/x86rundd.c
+@@ -132,7 +132,7 @@
+                     if(STll(0).sref==ST(0).sq)
+                         *(int64_t*)ED = STll(0).sq;
+                     else {
+-                        if(isgreater(ST0.d, (double)0x7fffffffffffffffLL) || isless(ST0.d, -(double)0x8000000000000000LL) || !isfinite(ST0.d))
++                        if(ST0.d>=9223372036854775808.0 || ST0.d<-9223372036854775808.0 /* OnVita: truncated range */ || !isfinite(ST0.d))
+                             *(uint64_t*)ED = 0x8000000000000000LL;
+                         else
+                             *(int64_t*)ED = ST0.d;
+@@ -142,7 +142,7 @@
+                     if(STll(0).sref==ST(0).sq)
+                         i64 = STll(0).sq;
+                     else {
+-                        if(isgreater(ST0.d, (double)0x7fffffffffffffffLL) || isless(ST0.d, -(double)0x8000000000000000LL) || !isfinite(ST0.d))
++                        if(ST0.d>=9223372036854775808.0 || ST0.d<-9223372036854775808.0 /* OnVita: truncated range */ || !isfinite(ST0.d))
+                             i64 = 0x8000000000000000LL;
+                         else
+                             i64 = ST0.d;
+--- a/src/emu/x86runde.c
++++ b/src/emu/x86runde.c
+@@ -143,6 +143,12 @@
+                 GET_EW;
+                 ST0.d *= EW->sword[0];
+                 break;
++            case 2:     /* FICOM ST0, Ew int */  // OnVita: was missing
++            case 3:     /* FICOMP ST0, Ew int */
++                GET_EW;
++                fpu_fcom(emu, EW->sword[0]);
++                if((nextop>>3)&1) fpu_do_pop(emu);
++                break;
+             case 4:     /* FISUB ST0, Ew int */
+                 GET_EW;
+                 ST0.d -= EW->sword[0];
+--- a/src/emu/x86rundf.c
++++ b/src/emu/x86rundf.c
+@@ -182,7 +182,7 @@
+                     memcpy(ED, &STll(0).sq, sizeof(int64_t));
+                 else {
+                     int64_t i64;
+-                    if(isgreater(ST0.d, (double)0x7fffffffffffffffLL) || isless(ST0.d, -(double)0x8000000000000000LL) || !isfinite(ST0.d))
++                    if(isgreaterequal(fpu_round(emu, ST0.d), 9223372036854775808.0) || isless(fpu_round(emu, ST0.d), -9223372036854775808.0) /* OnVita: range after rounding */ || !isfinite(ST0.d))
+                         i64 = 0x8000000000000000LL;
+                     else
+                         i64 = fpu_round(emu, ST0.d);
+@@ -192,7 +192,7 @@
+                 if(STll(0).sref==ST(0).sq)
+                     *(int64_t*)ED = STll(0).sq;
+                 else {
+-                    if(isgreater(ST0.d, (double)0x7fffffffffffffffLL) || isless(ST0.d, -(double)0x8000000000000000LL) || !isfinite(ST0.d))
++                    if(isgreaterequal(fpu_round(emu, ST0.d), 9223372036854775808.0) || isless(fpu_round(emu, ST0.d), -9223372036854775808.0) /* OnVita: range after rounding */ || !isfinite(ST0.d))
+                         *(int64_t*)ED = 0x8000000000000000LL;
+                     else
+                         *(int64_t*)ED = fpu_round(emu, ST0.d);
+--- a/src/emu/x86runf20f.c
++++ b/src/emu/x86runf20f.c
+@@ -77,7 +77,7 @@
+     case 0x2C:  /* CVTTSD2SI Gd, Ex */
+         nextop = F8;
+         GET_EX;
+-        if(!isfinite(EX->d[0]) || EX->d[0]>(double)0x7fffffff || EX->d[0]<-(double)0x80000000U)
++        if(!isfinite(EX->d[0]) || EX->d[0]>=2147483648.0 || EX->d[0]<=-2147483649.0)  // OnVita: truncated range
+             GD.dword[0] = 0x80000000;
+         else
+             GD.sdword[0] = EX->d[0];
+--- a/src/emu/x87emu_private.c
++++ b/src/emu/x87emu_private.c
+@@ -328,6 +328,19 @@
+     memcpy(&emu->xmm[0], &p->XmmRegisters[0], sizeof(emu->xmm));
+ }
+ 
++// OnVita: FPREM/FPREM1 as one exact, complete reduction (C2 = 0) with the low quotient bits in C0, C3, C1.
++void fpu_fprem(x86emu_t* emu, int nearest) {
++    int q;
++    double r = remquo(ST0.d, ST1.d, &q);
++    unsigned bits = q < 0 ? -q : q;
++    if (!nearest) { double t = fmod(ST0.d, ST1.d); if (t != r) --bits; r = t; }
++    ST0.d = r;
++    emu->sw.f.F87_C2 = 0;
++    emu->sw.f.F87_C1 = bits & 1;
++    emu->sw.f.F87_C3 = bits >> 1 & 1;
++    emu->sw.f.F87_C0 = bits >> 2 & 1;
++}
 +
-+#ifndef TEST_INTERPRETER
-+extern int xp_left_guest_code(void);
-+#define XP_TARGET() do { R_EIP = addr; while(xp_left_guest_code()) { addr = R_EIP; if(emu->quit) goto fini; } } while(0)
-+#else
-+#define XP_TARGET()
-+#endif
-@@ -79,0 +87 @@
-+    XP_TARGET();
-@@ -1036,0 +1045 @@
-+            XP_TARGET();
-@@ -1040,0 +1050 @@
-+            XP_TARGET();
-@@ -1104,0 +1115 @@
-+            XP_TARGET();
-@@ -1111,0 +1123 @@
-+            XP_TARGET();
-@@ -1160,0 +1173 @@
-+            XP_TARGET();
-@@ -1371 +1384 @@
--            addr = (uintptr_t)getAlternate((void*)addr);
-+            XP_TARGET();
-@@ -1377 +1390 @@
--            addr = (uintptr_t)getAlternate((void*)addr);
-+            XP_TARGET();
-@@ -1383,0 +1397 @@
-+            XP_TARGET();
-@@ -1546 +1560 @@
--                    tmp32u = (uintptr_t)getAlternate((void*)ED->dword[0]);
-+                    tmp32u = ED->dword[0];
-@@ -1548,0 +1563 @@
-+                    XP_TARGET();
-@@ -1563 +1578 @@
--                        addr = (uintptr_t)getAlternate((void*)ED->dword[0]);
-+                        addr = ED->dword[0];
-@@ -1570 +1585,2 @@
--                    addr = (uintptr_t)getAlternate((void*)ED->dword[0]);
-+                    addr = ED->dword[0];
-+                    XP_TARGET();
-@@ -1583 +1599 @@
--                        addr = (uintptr_t)getAlternate((void*)ED->dword[0]);
-+                        addr = ED->dword[0];
-@@ -1584,0 +1601 @@
-+                        XP_TARGET();
+ void fpu_fxam(x86emu_t* emu) {
+     emu->sw.f.F87_C1 = (ST0.ud[1]&0x80000000)?1:0;
+     if((emu->fpu_stack<=0) || (emu->fpu_tags&0b11)) {
+@@ -361,15 +374,7 @@
+         emu->sw.f.F87_C0 = 0;
+         return;
+     }
+-    if((ST0.ud[1]&0x7FF00000)==0)
+-    {
+-        // denormals
+-        emu->sw.f.F87_C3 = 1;
+-        emu->sw.f.F87_C2 = 1;
+-        emu->sw.f.F87_C0 = 0;
+-        return;
+-    }
+-    // normal...
++    // normal: OnVita, a double denormal is a normal number in the 80-bit format
+     emu->sw.f.F87_C3 = 0;
+     emu->sw.f.F87_C2 = 1;
+     emu->sw.f.F87_C0 = 0;
+--- a/src/emu/x87emu_private.h
++++ b/src/emu/x87emu_private.h
+@@ -144,6 +144,7 @@
+ }
+ 
+ void fpu_fxam(x86emu_t* emu);
++void fpu_fprem(x86emu_t* emu, int nearest);  // OnVita
+ 
+ static inline void fpu_ftst(x86emu_t* emu) {
+     emu->sw.f.F87_C1 = 0;
+--- a/src/include/dynarec_arm.h
++++ b/src/include/dynarec_arm.h
+@@ -5,11 +5,11 @@
+ typedef struct x86emu_s x86emu_t;
+ typedef struct instsize_s instsize_t;
+ 
+-#define MAX_INSTS   32760
++#define MAX_INSTS   2048    // OnVita: was 32760, 7 MB of static pass state; blocks stop at this size
+ 
+ void addInst(instsize_t* insts, size_t* size, int x86_size, int arm_size);
+ 
+-void CancelBlock();
++void CancelBlock(int need_lock);
+ void* FillBlock(dynablock_t* block, uintptr_t addr);
+ 
+ #endif //__DYNAREC_ARM_H_
+\ No newline at end of file

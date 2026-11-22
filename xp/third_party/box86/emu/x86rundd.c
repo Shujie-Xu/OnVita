@@ -132,7 +132,7 @@ uintptr_t RunDD(x86emu_t *emu, uintptr_t addr)
                     if(STll(0).sref==ST(0).sq)
                         *(int64_t*)ED = STll(0).sq;
                     else {
-                        if(isgreater(ST0.d, (double)0x7fffffffffffffffLL) || isless(ST0.d, -(double)0x8000000000000000LL) || !isfinite(ST0.d))
+                        if(ST0.d>=9223372036854775808.0 || ST0.d<-9223372036854775808.0 /* OnVita: truncated range */ || !isfinite(ST0.d))
                             *(uint64_t*)ED = 0x8000000000000000LL;
                         else
                             *(int64_t*)ED = ST0.d;
@@ -142,7 +142,7 @@ uintptr_t RunDD(x86emu_t *emu, uintptr_t addr)
                     if(STll(0).sref==ST(0).sq)
                         i64 = STll(0).sq;
                     else {
-                        if(isgreater(ST0.d, (double)0x7fffffffffffffffLL) || isless(ST0.d, -(double)0x8000000000000000LL) || !isfinite(ST0.d))
+                        if(ST0.d>=9223372036854775808.0 || ST0.d<-9223372036854775808.0 /* OnVita: truncated range */ || !isfinite(ST0.d))
                             i64 = 0x8000000000000000LL;
                         else
                             i64 = ST0.d;

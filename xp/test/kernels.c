@@ -1,6 +1,9 @@
 // Workloads shaped like what plugin DLLs do in their hot loops. Built twice: natively, and as an
 // x86 blob run by the interpreter. No library calls, no writable globals.
 #include <stdint.h>
+#ifdef __SSE2__
+#include <emmintrin.h>
+#endif
 
 // Alpha blend, as in layer compositing and software sprite drawing.
 static uint32_t blend(uint32_t* dst, const uint32_t* src, int n, int passes) {
@@ -73,11 +76,33 @@ static uint32_t synthesis(float* work, int n, int passes) {
     return sum;
 }
 
+// Volume-scaled mix of two 16-bit streams with saturation, as in an audio mixer; the SSE2 build uses the packed
+// instructions such a mixer is hand-written with.
+static uint32_t mix(int16_t* dst, const int16_t* src, int n, int passes) {
+    uint32_t sum = 0;
+    for (int p = 0; p < passes; ++p) {
+        int i = 0;
+#ifdef __SSE2__
+        for (; i + 8 <= n; i += 8) {
+            __m128i s = _mm_mulhi_epi16(_mm_loadu_si128((const __m128i*)(src + i)), _mm_set1_epi16(11585));
+            _mm_storeu_si128((__m128i*)(dst + i), _mm_adds_epi16(_mm_loadu_si128((const __m128i*)(dst + i)), s));
+        }
+#endif
+        for (; i < n; ++i) {
+            int v = dst[i] + (src[i] * 11585 >> 16);
+            dst[i] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+        }
+        for (i = 0; i < n; i += 64) sum += (uint16_t)dst[i];
+    }
+    return sum;
+}
+
 uint32_t k_run(int which, void* a, void* b, int n, int passes) {
     switch (which) {
         case 0: return blend(a, b, n, passes);
         case 1: return affine(a, b, n, passes);
         case 2: return biquad(a, n, passes);
+        case 3: return mix(a, b, n, passes);
         default: return synthesis(a, n, passes);
     }
 }

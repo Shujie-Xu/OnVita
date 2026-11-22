@@ -137,7 +137,7 @@ uintptr_t RunDB(x86emu_t *emu, uintptr_t addr)
                 break;
             case 1: /* FISTTP Ed, ST0 */
                 GET_ED;
-                if(isgreater(ST0.d, (double)0x7fffffff) || isless(ST0.d, -(double)0x80000000U) || !isfinite(ST0.d))
+                if(ST0.d>=2147483648.0 || ST0.d<=-2147483649.0 /* OnVita: truncated range */ || !isfinite(ST0.d))
                     tmp32s = 0x80000000;
                 else
                     tmp32s = ST0.d; // TODO: Handling of FPU Exception
@@ -146,7 +146,7 @@ uintptr_t RunDB(x86emu_t *emu, uintptr_t addr)
                 break;
             case 2: /* FIST Ed, ST0 */
                 GET_ED;
-                if(isgreater(ST0.d, (double)0x7fffffff) || isless(ST0.d, -(double)0x80000000U) || !isfinite(ST0.d))
+                if(isgreater(fpu_round(emu, ST0.d), (double)0x7fffffff) || isless(fpu_round(emu, ST0.d), -(double)0x80000000U) /* OnVita: range after rounding */ || !isfinite(ST0.d))
                     ED->sdword[0] = 0x80000000;
                 else {
                     volatile int32_t tmp = fpu_round(emu, ST0.d);    // tmp to avoid BUS ERROR
@@ -155,7 +155,7 @@ uintptr_t RunDB(x86emu_t *emu, uintptr_t addr)
                 break;
             case 3: /* FISTP Ed, ST0 */
                 GET_ED;
-                if(isgreater(ST0.d, (double)0x7fffffff) || isless(ST0.d, -(double)0x80000000U) || !isfinite(ST0.d))
+                if(isgreater(fpu_round(emu, ST0.d), (double)0x7fffffff) || isless(fpu_round(emu, ST0.d), -(double)0x80000000U) /* OnVita: range after rounding */ || !isfinite(ST0.d))
                     ED->sdword[0] = 0x80000000;
                 else {
                     volatile int32_t tmp = fpu_round(emu, ST0.d);    // tmp to avoid BUS ERROR

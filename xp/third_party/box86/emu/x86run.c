@@ -29,7 +29,7 @@
 
 int my_setcontext(x86emu_t* emu, void* ucp);
 
-#ifndef TEST_INTERPRETER
+#ifndef TEST_INTERPRETER  // OnVita: control-transfer targets outside guest code go to the host
 extern int xp_left_guest_code(void);
 #define XP_TARGET() do { R_EIP = addr; while(xp_left_guest_code()) { addr = R_EIP; if(emu->quit) goto fini; } } while(0)
 #else
@@ -721,6 +721,7 @@ x86emurun:
                 ++tf_next;
             break;
         case 0x9E:                      /* SAHF */
+            CHECK_FLAGS(emu);   // OnVita: OF comes from the deferred flags
             tmp8u = emu->regs[_AX].byte[1];
             CONDITIONAL_SET_FLAG(tmp8u&0x01, F_CF);
             CONDITIONAL_SET_FLAG(tmp8u&0x04, F_PF);

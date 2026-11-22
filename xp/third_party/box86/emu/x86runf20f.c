@@ -77,7 +77,7 @@ uintptr_t RunF20F(x86emu_t *emu, uintptr_t addr, int *step)
     case 0x2C:  /* CVTTSD2SI Gd, Ex */
         nextop = F8;
         GET_EX;
-        if(!isfinite(EX->d[0]) || EX->d[0]>(double)0x7fffffff || EX->d[0]<-(double)0x80000000U)
+        if(!isfinite(EX->d[0]) || EX->d[0]>=2147483648.0 || EX->d[0]<=-2147483649.0)  // OnVita: truncated range
             GD.dword[0] = 0x80000000;
         else
             GD.sdword[0] = EX->d[0];
