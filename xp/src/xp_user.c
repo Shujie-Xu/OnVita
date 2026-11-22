@@ -77,6 +77,7 @@ typedef struct timer {
     struct timer* next;
     uint32_t hwnd, id, period, proc;
     uint64_t due;
+    int announced;
 } timer;
 typedef struct queue {
     struct queue* next;
@@ -1222,7 +1223,7 @@ FN(SetTimer) {
     }
     int ok = t != NULL;
     if (t) {
-        *t = (timer){t->next, hwnd, id, period, A(3), ms_now() + period};
+        *t = (timer){t->next, hwnd, id, period, A(3), ms_now() + period, 0};
         pthread_cond_broadcast(&changed);
     }
     pthread_mutex_unlock(&lock);
@@ -1247,6 +1248,18 @@ FN(KillTimer) {
 static int matches(uint32_t window, uint32_t msg, uint32_t filter, uint32_t min, uint32_t max) {
     return msg == WM_QUIT || (((!min && !max) || (msg >= min && msg <= max)) &&
            (!filter || (filter == UINT32_MAX ? !window : filter == window || is_child(filter, window))));
+}
+
+static uint32_t timer_status(queue* q, uint64_t now, uint64_t* next) {
+    uint32_t status = 0;
+    for (timer* t = q->timers; t; t = t->next) {
+        if (t->due <= now) {
+            if (!t->announced) q->changed |= QS_TIMER;
+            t->announced = 1;
+            status = QS_TIMER;
+        } else if (next && t->due < *next) *next = t->due;
+    }
+    return status;
 }
 
 static int take_message(queue* q, message* out, uint32_t filter, uint32_t min, uint32_t max,
@@ -1281,9 +1294,11 @@ static int take_message(queue* q, message* out, uint32_t filter, uint32_t min, u
     timer* t = *next;
     *deadline = t->due;
     if (t->due > now) return 0;
-    q->changed |= QS_TIMER;
     *out = (message){t->hwnd, WM_TIMER, t->id, t->proc, now, cursor};
-    if (remove) t->due = now + t->period;
+    if (remove) {
+        t->due = now + t->period;
+        t->announced = 0;
+    }
     return 1;
 }
 
@@ -1316,6 +1331,10 @@ static uint32_t poll_message(uint32_t* args, int blocking) {
         pump_sent(q);
         message out;
         uint64_t deadline = UINT64_MAX;
+        if (mask & QS_TIMER) timer_status(q, ms_now(), NULL);
+        uint32_t inspected = mask | QS_SENDMESSAGE;
+        if ((mask & QS_POSTMESSAGE) && !A(1) && !A(2) && !A(3)) inspected |= QS_ALLPOSTMESSAGE;
+        q->changed &= ~inspected;
         if (take_message(q, &out, A(1), A(2), A(3), mask, blocking || (A(4) & 1), &deadline)) {
             memcpy(P(0), &out, sizeof out);
             result = !blocking || out.msg != WM_QUIT;
@@ -1345,10 +1364,7 @@ FN(GetMessageExtraInfo) { return 0; } // Posted and synthetic events carry no ex
 
 static uint32_t queue_status(queue* q, uint64_t now, uint64_t* next) {
     uint32_t status = (q->head ? QS_POSTMESSAGE | QS_ALLPOSTMESSAGE : 0) | (q->sends ? QS_SENDMESSAGE : 0);
-    for (timer* t = q->timers; t; t = t->next) {
-        if (t->due <= now) status |= QS_TIMER;
-        else if (t->due < *next) *next = t->due;
-    }
+    status |= timer_status(q, now, next);
     for (window* w = windows; w; w = w->next) if (w->thread == q->thread && w->dirty) { status |= QS_PAINT; break; }
     return status;
 }
@@ -1360,7 +1376,7 @@ FN(GetQueueStatus) {
     uint32_t result = 0;
     if (q) {
         uint32_t status = queue_status(q, ms_now(), &next);
-        result = ((status & A(0)) << 16) | (q->changed & A(0));
+        result = ((status & A(0)) << 16) | (q->changed & status & A(0));
         q->changed &= ~A(0);
     }
     pthread_mutex_unlock(&lock);
@@ -1376,7 +1392,8 @@ FN(MsgWaitForMultipleObjects) {
     uint32_t result;
     for (;;) {
         uint64_t now = ms_now(), next = end;
-        int ready = !!(queue_status(q, now, &next) & A(4));
+        uint32_t status = queue_status(q, now, &next);
+        int ready = !!(status & q->changed & A(4));
         result = 258;
         if (A(0) && (!A(2) || ready)) result = xp_wait_for(A(0), P(1), !!A(2), 0);
         if (result != 258) {
