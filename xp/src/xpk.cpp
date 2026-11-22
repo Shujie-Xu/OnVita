@@ -115,7 +115,6 @@ struct proxy_state {
     void* native;
     void (*dispose)(proxy_state*);
     std::atomic<uint32_t> references{0};
-    std::atomic<bool> terminal{false};
     bool retired = false;
     proxy_state(uint32_t g, int i, void* n, void(*d)(proxy_state*)) : guest(g), interface(i), native(n), dispose(d) {}
 };
@@ -335,15 +334,18 @@ template<class R, class... A> R proxy_call(proxy_state* state, size_t slot, bool
 
 void proxy_lifetime(proxy_state* state, bool add, bool destruct, uint32_t result, bool local) {
     if (add) { ++state->references; return; }
+    bool last = destruct;
     if (!destruct) {
-        if (!local && result == 0) state->terminal = true;
-        auto count = state->references.load();
-        while (count && !state->references.compare_exchange_weak(count, count - 1)) {}
-        if (count > 1 || (!local && !state->terminal.load())) return;
+        if (local) {
+            auto count = state->references.load();
+            while (count && !state->references.compare_exchange_weak(count, count - 1)) {}
+            last = count <= 1;
+        } else last = result == 0;
     }
+    if (!last) return;
     {
         std::unique_lock lock(registry_mutex);
-        if (state->retired || (!destruct && state->references.load())) return;
+        if (state->retired || (local && !destruct && state->references.load())) return;
         detach_proxy(state);
     }
     state->dispose(state);

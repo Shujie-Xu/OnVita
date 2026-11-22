@@ -453,6 +453,25 @@ int main(int argc, char** argv) {
         require(!xpk_to_host("iTVPStorageMedia *", 0) && !xpk_to_guest("iTVPStorageMedia *", nullptr), "null");
         std::puts("PASS storage register/unregister drops proxy without adopting plugin reference");
 
+        guest_object counted(14);
+        counted.slot(1) = xp_host("counted.AddRef", ref_call, &counted, 1, XP_STDCALL);
+        auto zero_release = blob({0x31,0xc0,0xc2,4,0});
+        counted.slot(2) = zero_release;
+        auto counted_proxy = static_cast<IStream*>(xpk_to_host("IStream *", address(&counted)));
+        require(counted_proxy->AddRef() == 2 && counted_proxy->AddRef() == 3, "forwarded count-returning AddRefs");
+        require(counted_proxy->Release() == 0 && xpk_proxy_count() == baseline,
+                "guest count zero retires proxy despite forwarded AddRefs");
+        counted_proxy = static_cast<IStream*>(xpk_to_host("IStream *", address(&counted)));
+        require(xpk_proxy_count() == baseline + 1 &&
+                counted_proxy == xpk_to_host("IStream *", address(&counted)) &&
+                xpk_to_guest("IStream *", counted_proxy) == address(&counted), "retired proxy identity is recreated");
+        counted.slot(2) = blob({0xb8,1,0,0,0,0xc2,4,0});
+        require(counted_proxy->Release() == 1 && xpk_proxy_count() == baseline + 1,
+                "nonzero guest count preserves borrowed proxy");
+        counted.slot(2) = zero_release;
+        require(counted_proxy->Release() == 0 && xpk_proxy_count() == baseline, "recreated proxy retires at guest count zero");
+        std::puts("PASS count-returning Release zero overrides forwarded AddRefs; identity recreation and nonzero Release");
+
         guest_object event(1);
         require(!xp_is_guest_code(event.table), "non-code guest vtable");
         event.slot(0) = blob({0x8b,0x4c,0x24,0x04,0x8b,0x44,0x24,0x08,0x89,0x41,0x08,
