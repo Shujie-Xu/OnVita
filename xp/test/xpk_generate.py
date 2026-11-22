@@ -1,0 +1,183 @@
+import hashlib
+import importlib.util
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+import zlib
+
+spec = importlib.util.spec_from_file_location("generator", Path(__file__).parents[1] / "tools/xpk_generate.py")
+generator = importlib.util.module_from_spec(spec)
+sys.dont_write_bytecode = True
+spec.loader.exec_module(generator)
+
+
+def fixture(rows):
+    names = ["TVP_Stub_" + hashlib.md5(sig.encode()).hexdigest() for sig, _, _ in rows]
+    data = zlib.compress(b"".join(sig.encode() + b"\0" for sig, _, _ in rows))
+    declarations = "\n".join(f"static {ret} __stdcall {name}({args}) {{}}"
+                             for name, (_, ret, args) in zip(names, rows))
+    return (declarations + "\nstatic unsigned char compressed_functable[] = {" +
+            ",".join(hex(n) for n in data) + "};\nstatic void* func_ptrs[] = {" +
+            ",".join(names) + "};\nconst int function_count = " + str(len(rows)) + ";")
+
+
+class GenerateTests(unittest.TestCase):
+    def test_transitive_interfaces_and_callbacks(self):
+        declarations = """
+            typedef iLeaf * (*MakeLeaf)();
+            class iRoot { virtual void TJS_INTF_METHOD Set(MakeLeaf make) = 0; };
+            class iLeaf { virtual iEnd * TJS_INTF_METHOD Get() = 0; };
+            class iEnd { virtual void TJS_INTF_METHOD Done() = 0; };
+            class Concrete : public iRoot {};
+        """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sdk, core = root / "sdk.h", root / "tjs.h"
+            sdk.write_text(declarations)
+            core.write_text("")
+            rows = generator.interface_table(sdk, core, [root], ["Concrete *"])
+            self.assertEqual([r["name"] for r in rows], ["iRoot", "iLeaf", "iEnd"])
+            self.assertIn('XPK_CALLBACK("MakeLeaf", MakeLeaf, (0))',
+                          generator.generate_callbacks(sdk, [root], ["MakeLeaf"]))
+
+    def test_callback_conventions_and_divergence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sdk = root / "sdk.h"
+            sdk.write_text("typedef void (CALL_CONVENTION *Filter)(void *info); typedef int (*Bad)(float x);")
+            engine = root / "engine"
+            engine.mkdir()
+            (engine / "native.h").write_text("typedef void (*Filter)(void *info, void *context);"
+                "typedef int (*Bad)(int x); typedef void (*Missing)();")
+            generated = generator.generate_callbacks(sdk, [engine], ["Filter", "Bad", "Missing"])
+            self.assertIn('XPK_CALLBACK("Filter", Filter, (slots<void *>))', generated)
+            self.assertIn('XPK_CALLBACK_MISSING("Bad", "callback signature divergence")', generated)
+            self.assertIn('XPK_CALLBACK_MISSING("Missing", "callback declaration absent from SDK")', generated)
+
+    def test_interface_empty_and_errors(self):
+        self.assertEqual(generator.parse_interface("Empty", {"Empty": ("", "")}), [])
+        with self.assertRaisesRegex(ValueError, "unterminated class"):
+            generator.class_sources("class Broken { virtual void f();")
+        with self.assertRaisesRegex(ValueError, "cyclic"):
+            generator.parse_interface("Loop", {"Loop": ("public Loop", "")})
+        with self.assertRaisesRegex(ValueError, "argument"):
+            generator.parse_interface("Bad", {"Bad": ("", "virtual void f(int) = 0;")})
+
+    def test_sdk_slots_against_clang_msvc(self):
+        sdk = Path(os.environ.get("XPK_SDK_HEADER", str(Path.home() /
+            "krkr2/kirikiri2/branches/2.32stable/kirikiri2/src/plugins/win32/tp_stub.h")))
+        core = sdk.parents[2] / "core/tjs2/tjs.h"
+        engine = Path(os.environ.get("XPK_ENGINE_SOURCE", str(Path.home() / "Kirikiroid2Yuri/src/core")))
+        source = (engine / "base/win32/FuncStubs.cpp").read_text()
+        types = [t for _, result, params, _ in generator.extract(source, []) for t in [result] + params]
+        rows = generator.interface_table(sdk, core, [engine], types)
+        self.assertEqual(len(rows), 14)
+        self.assertIn("tTVPContinuousEventCallbackIntf", {r["name"] for r in rows})
+        self.assertEqual([r["name"] for r in rows if r["facade"]], ["iTVPScanLineProvider"])
+        stream = generator.class_sources(generator.active_text(core.read_text(errors="replace")))["tTJSBinaryStream"]
+        program = ['#include <windows.h>', '#include <objidl.h>', '#undef LoadImage', f'#include "{sdk}"',
+                   "class tTJSBinaryStream {" + stream[1] + "};"]
+        fixtures = generator.class_sources("""
+            class Base { public: virtual int __cdecl a(int value) = 0;
+                virtual ~Base() {} virtual int over(int value) = 0;
+                virtual int middle() = 0; virtual int over(float value) = 0; };
+            class Child : public Base { public: virtual int over(int value) = 0;
+                virtual int tail(int value) = 0; virtual int tail(float value) = 0; };
+        """)
+        program.append("class Base { public: " + fixtures["Base"][1] + "};")
+        program.append("class Child : public Base { public: " + fixtures["Child"][1] + "};")
+        rows += [dict(name="Child", slots=generator.parse_interface("Child", fixtures))]
+        for row in rows:
+            name = row["name"]
+            program.append(f"struct Probe_{name} : {name} {{")
+            for method in row["slots"]:
+                if method["destructor"]:
+                    program.append(f"~Probe_{name}() override {{}}")
+                else:
+                    params = ", ".join(t + " " + n for t, n in method["params"])
+                    convention = "__cdecl " if method["convention"] == "cdecl" else ""
+                    const = " const" if method["const"] else ""
+                    body = "" if method["result"] == "void" else "return {};"
+                    program.append(f'{method["result"]} {convention}{method["name"]}({params}){const} override {{{body}}}')
+            program.append(f"}} probe_{name};")
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory, "slots.cpp")
+            source.write_text("\n".join(program))
+            result = subprocess.run(["clang++", "--target=i686-pc-windows-msvc", "-fgnuc-version=4.2.1",
+                "-D__i386__", "-D_X86_", "-msse2", "-std=c++17", "-fno-rtti", "-fno-exceptions",
+                "-isystem", "/usr/share/mingw-w64/include", "-Xclang", "-fdump-vtable-layouts",
+                "-c", str(source), "-o", str(Path(directory, "slots.obj"))], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        for row in rows:
+            name = row["name"]
+            dump = re.search(r"VFTable for [^\n]* in 'Probe_" + name + r"' \(\d+ entr(?:y|ies)\)\.\n(.*?)(?:\n\n|$)", result.stdout, re.S)
+            self.assertIsNotNone(dump, result.stdout)
+            actual = re.findall(r"\d+ \| .*?::(~?\w+)\(([^)]*)\)", dump[1])
+            self.assertEqual(["~" if n.startswith("~") else n for n, _ in actual], [m["name"] for m in row["slots"]])
+            if name == "Child":
+                self.assertEqual([(n, a) for n, a in actual if n in ("over", "tail")],
+                                 [("over", "float"), ("over", "int"), ("tail", "float"), ("tail", "int")])
+
+    def test_generic_facade_and_signature_divergence(self):
+        declarations = "\n".join("class " + name + " { virtual void TJS_INTF_METHOD Invoke() = 0; };"
+                                 for name in ("iTJSDispatch2", "iTJSNativeInstance"))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sdk, core = root / "sdk.h", root / "tjs.h"
+            sdk.write_text(declarations)
+            core.write_text("")
+            engine = root / "engine"
+            engine.mkdir()
+            native = engine / "native.h"
+            native.write_text(declarations.replace("class iTJSNativeInstance { virtual void TJS_INTF_METHOD Invoke",
+                                                  "class iTJSNativeInstance { virtual void TJS_INTF_METHOD Other"))
+            rows = generator.interface_table(sdk, core, [engine], ["iTJSDispatch2 *", "iTJSNativeInstance *"])
+            self.assertEqual([r["name"] for r in rows if r["facade"]], ["iTJSNativeInstance"])
+            self.assertIn("engine API divergence: iTJSNativeInstance::Invoke", generator.generate_interfaces(rows))
+            native.write_text(declarations.replace("virtual void", "virtual int", 1))
+            with self.assertRaisesRegex(ValueError, "signature divergence"):
+                generator.interface_table(sdk, core, [engine], ["iTJSDispatch2 *"])
+
+    def test_exact_types_order_and_defaults(self):
+        source = fixture([("one", "const Item &", "const Item & value, unsigned long count = 0"),
+                          ("two", "void", "")])
+        output = generator.generate(source, [])
+        self.assertIn('XPK_EXPORT("one", const Item &, (const Item &, unsigned long))', output)
+        self.assertIn('XPK_EXPORT("two", void, ())', output)
+        self.assertLess(output.index('"one"'), output.index('"two"'))
+
+    def test_empty(self):
+        self.assertEqual(generator.extract(fixture([]), []), [])
+
+    def test_stub_bodies(self):
+        source = fixture([("one", "int", "int value"), ("two", "void", "")])
+        expected = source.splitlines()[1]
+        self.assertEqual(generator.stub_bodies(source, ["two"]), expected + "\n")
+        with self.assertRaisesRegex(ValueError, "unknown stub"):
+            generator.stub_bodies(source, ["missing"])
+
+    def test_generic_missing_type(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "types.h").write_text("struct Present {}; // NotDeclared\n")
+            output = generator.generate(fixture([("known", "void", "Present * value"),
+                                                  ("missing", "void", "NotDeclared value")]), [directory])
+        self.assertIn('XPK_EXPORT("known", void, (Present *))', output)
+        self.assertIn('XPK_REJECTED("missing", void, (NotDeclared), "type absent from engine headers", "NotDeclared")', output)
+
+    def test_bad_order_and_corrupt_data(self):
+        source = fixture([("one", "int", "int value"), ("two", "void", "")])
+        first = "TVP_Stub_" + hashlib.md5(b"one").hexdigest()
+        second = "TVP_Stub_" + hashlib.md5(b"two").hexdigest()
+        broken = source.replace("{" + first + "," + second + "}", "{" + second + "," + first + "}")
+        with self.assertRaisesRegex(ValueError, "hash mismatch"):
+            generator.generate(broken, [])
+        with self.assertRaises(zlib.error):
+            generator.generate(source.replace("0x78", "0x00", 1), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
