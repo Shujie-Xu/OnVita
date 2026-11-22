@@ -16,8 +16,8 @@ uint32_t default_fs = 0x3b;
 FILE* ftrace;
 box86context_t* my_context;
 
-void* GetSegmentBase(uint32_t desc) { (void)desc; return xp_teb; }
-int GetTID(void) { return 1; }
+void* GetSegmentBase(uint32_t desc) { (void)desc; return xp_teb(); }
+int GetTID(void) { return (int)xp_thread_id(); }
 #ifndef DYNAREC
 int DynaRun(x86emu_t* emu) { return Run(emu, 0); }
 #endif

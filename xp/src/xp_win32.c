@@ -1,140 +1,288 @@
-// The slice of kernel32 that plugin DLLs and their C runtime start-up need.
-#include "xp.h"
+// Dispatch for synthetic Windows system DLLs and process-wide Win32 services.
+#include "xp_win32.h"
+#include <errno.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 
-#define A(i) (args[i])
-#define P(i) ((void*)(uintptr_t)args[i])
-#define FN(name) static uint64_t name(uint32_t* args, void* user)
-#define UNUSED (void)args; (void)user
+void xp_set_error(uint32_t error) { *(uint32_t*)(xp_teb() + 0x34) = error; }
+uint32_t xp_error(uint32_t error, uint32_t result) { xp_set_error(error); return result; }
 
-// ---- heap: every block carries its size so HeapSize and HeapReAlloc work ----
-typedef struct { uint32_t size, pad; } block;
-void* xp_alloc(uint32_t size) {
-    block* b = calloc(1, sizeof(block) + size);
-    if (!b) return NULL;
-    b->size = size;
-    return b + 1;
-}
-static void xp_free(void* p) { if (p) free((block*)p - 1); }
-FN(HeapAlloc) { UNUSED; return (uintptr_t)xp_alloc(A(2)); }
-FN(HeapFree) { UNUSED; xp_free(P(2)); return 1; }
-FN(HeapSize) { UNUSED; return ((block*)P(2) - 1)->size; }
-FN(HeapReAlloc) {
-    UNUSED;
-    void* q = xp_alloc(A(3));
-    uint32_t old = ((block*)P(2) - 1)->size;
-    if (q) { memcpy(q, P(2), old < A(3) ? old : A(3)); xp_free(P(2)); }
-    return (uintptr_t)q;
-}
-FN(VirtualAlloc) { UNUSED; return (uintptr_t)xp_alloc((A(1) + 0xfff) & ~0xfffu); }
-FN(VirtualFree) { UNUSED; if (A(2) & 0x8000) xp_free(P(0)); return 1; }
-
-// ---- thread local storage, single thread ----
-static uint32_t tls[64], tls_used = 1, last_error;
-FN(TlsAlloc) { UNUSED; return tls_used < 64 ? tls_used++ : 0xffffffff; }
-FN(TlsGetValue) { UNUSED; return A(0) < 64 ? tls[A(0)] : 0; }
-FN(TlsSetValue) { UNUSED; if (A(0) < 64) tls[A(0)] = A(1); return 1; }
-FN(GetLastError) { UNUSED; return last_error; }
-FN(SetLastError) { UNUSED; last_error = A(0); return 0; }
-FN(InterlockedIncrement) { UNUSED; return ++*(int32_t*)P(0); }
-FN(InterlockedDecrement) { UNUSED; return --*(int32_t*)P(0); }
-FN(InterlockedExchange) { UNUSED; uint32_t* p = P(0); uint32_t old = *p; *p = A(1); return old; }
-
-// ---- constants and no-ops ----
-FN(zero) { UNUSED; return 0; }
-FN(one) { UNUSED; return 1; }
-FN(identity) { UNUSED; return A(0); }
-FN(invalid_handle) { UNUSED; return 0xffffffff; }
-FN(fake_module) { UNUSED; return 0x7c800000; }
-FN(fake_heap) { UNUSED; return 0x1234; }
-FN(GetACP) { UNUSED; return 1252; }
-FN(GetOEMCP) { UNUSED; return 437; }
-FN(GetTickCount) { UNUSED; return (uint32_t)(clock() * 1000ull / CLOCKS_PER_SEC); }
-FN(QueryPerformanceCounter) { UNUSED; uint64_t v = (uint64_t)clock(); memcpy(P(0), &v, 8); return 1; }
-FN(GetSystemTimeAsFileTime) { UNUSED; uint64_t v = 0x01d6d5a000000000ull; memcpy(P(0), &v, 8); return 0; }
-FN(GetStartupInfo) { UNUSED; memset(P(0), 0, 68); *(uint32_t*)P(0) = 68; return 0; }
-FN(GetCPInfo) { UNUSED; uint8_t* p = P(1); memset(p, 0, 20); p[0] = 1; p[4] = '?'; return 1; }
-FN(GetCommandLineA) { UNUSED; return (uintptr_t)"game.exe"; }
-FN(GetModuleFileNameA) { UNUSED; strcpy(P(1), "C:\\game\\game.exe"); return 16; }
-FN(GetModuleFileNameW) {
-    UNUSED;
-    const char* s = "C:\\game\\game.exe"; uint16_t* out = P(1); uint32_t n = 0;
-    for (; s[n]; ++n) out[n] = (uint8_t)s[n];
-    out[n] = 0;
-    return n;
-}
-FN(GetEnvironmentStringsW) { UNUSED; return (uintptr_t)xp_alloc(8); }
-FN(FreeEnvironmentStringsW) { UNUSED; xp_free(P(0)); return 1; }
-FN(ExitProcess) { UNUSED; xp_fail("plugin called ExitProcess"); return 0; }
-FN(RaiseException) { UNUSED; xp_fail("plugin raised an exception"); return 0; }
-
-// ---- text: ASCII is enough for C runtime start-up ----
-static uint32_t wide_length(const uint16_t* s) { uint32_t n = 0; while (s[n]) ++n; return n; }
-FN(WideCharToMultiByte) {
-    UNUSED;
-    const uint16_t* src = P(2); uint32_t n = A(3) == 0xffffffff ? wide_length(src) + 1 : A(3);
-    if (!A(5)) return n;
-    char* dst = P(4);
-    for (uint32_t i = 0; i < n && i < A(5); ++i) dst[i] = src[i] < 0x80 ? (char)src[i] : '?';
-    return n < A(5) ? n : A(5);
-}
-FN(MultiByteToWideChar) {
-    UNUSED;
-    const uint8_t* src = P(2); uint32_t n = A(3) == 0xffffffff ? strlen((const char*)src) + 1 : A(3);
-    if (!A(5)) return n;
-    uint16_t* dst = P(4);
-    for (uint32_t i = 0; i < n && i < A(5); ++i) dst[i] = src[i];
-    return n < A(5) ? n : A(5);
-}
-FN(GetStringTypeW) { UNUSED; memset(P(3), 0, 2 * A(2)); return 1; }
-FN(LCMapStringW) {
-    UNUSED;
-    if (A(5)) memcpy(P(4), P(2), 2 * (A(3) < A(5) ? A(3) : A(5)));
-    return A(3);
+uint32_t xp_errno(int error) {
+    switch (error) {
+    case ENOENT: return WIN_FILE_NOT_FOUND;
+    case ENOTDIR: return WIN_PATH_NOT_FOUND;
+    case EACCES: case EPERM: case EROFS: return WIN_ACCESS_DENIED;
+    case EBADF: return WIN_INVALID_HANDLE;
+    case ENOMEM: return WIN_NOT_ENOUGH_MEMORY;
+    case EEXIST: return WIN_ALREADY_EXISTS;
+    case ENOSPC: return WIN_DISK_FULL;
+    case ENOTEMPTY: return WIN_DIR_NOT_EMPTY;
+    default: return WIN_INVALID_PARAMETER;
+    }
 }
 
-static const struct { const char* name; xp_host_fn fn; int nargs; } table[] = {
-    {"HeapAlloc", HeapAlloc, 3}, {"HeapFree", HeapFree, 3}, {"HeapSize", HeapSize, 3}, {"HeapReAlloc", HeapReAlloc, 4},
-    {"HeapCreate", fake_heap, 3}, {"HeapDestroy", one, 1}, {"GetProcessHeap", fake_heap, 0},
-    {"VirtualAlloc", VirtualAlloc, 4}, {"VirtualFree", VirtualFree, 3},
-    {"TlsAlloc", TlsAlloc, 0}, {"TlsFree", one, 1}, {"TlsGetValue", TlsGetValue, 1}, {"TlsSetValue", TlsSetValue, 2},
-    {"GetLastError", GetLastError, 0}, {"SetLastError", SetLastError, 1},
-    {"InterlockedIncrement", InterlockedIncrement, 1}, {"InterlockedDecrement", InterlockedDecrement, 1},
-    {"InterlockedExchange", InterlockedExchange, 2},
-    {"GetCurrentThreadId", one, 0}, {"GetCurrentProcessId", one, 0}, {"GetCurrentProcess", invalid_handle, 0},
-    {"GetCommandLineA", GetCommandLineA, 0}, {"GetModuleFileNameA", GetModuleFileNameA, 3},
-    {"GetModuleFileNameW", GetModuleFileNameW, 3}, {"GetModuleHandleW", fake_module, 1}, {"GetModuleHandleA", fake_module, 1},
-    {"GetModuleHandleExW", zero, 3}, {"GetProcAddress", zero, 2}, {"LoadLibraryA", zero, 1}, {"LoadLibraryW", zero, 1},
-    {"LoadLibraryExW", zero, 3}, {"SetHandleCount", identity, 1}, {"GetStdHandle", zero, 1}, {"GetFileType", zero, 1},
-    {"GetStartupInfoA", GetStartupInfo, 1}, {"GetStartupInfoW", GetStartupInfo, 1},
-    {"GetEnvironmentStringsW", GetEnvironmentStringsW, 0}, {"FreeEnvironmentStringsW", FreeEnvironmentStringsW, 1},
-    {"GetEnvironmentStrings", zero, 0}, {"FreeEnvironmentStringsA", one, 1},
-    {"WideCharToMultiByte", WideCharToMultiByte, 8}, {"MultiByteToWideChar", MultiByteToWideChar, 6},
-    {"GetACP", GetACP, 0}, {"GetOEMCP", GetOEMCP, 0}, {"IsValidCodePage", one, 1}, {"GetCPInfo", GetCPInfo, 2},
-    {"GetLocaleInfoA", zero, 4}, {"GetStringTypeW", GetStringTypeW, 4}, {"GetStringTypeA", zero, 5},
-    {"LCMapStringW", LCMapStringW, 6}, {"LCMapStringA", zero, 6},
-    {"InitializeCriticalSectionAndSpinCount", one, 2}, {"InitializeCriticalSection", zero, 1},
-    {"EnterCriticalSection", zero, 1}, {"LeaveCriticalSection", zero, 1}, {"DeleteCriticalSection", zero, 1},
-    {"QueryPerformanceCounter", QueryPerformanceCounter, 1}, {"GetTickCount", GetTickCount, 0},
-    {"GetSystemTimeAsFileTime", GetSystemTimeAsFileTime, 1}, {"IsDebuggerPresent", zero, 0},
-    {"SetUnhandledExceptionFilter", zero, 1}, {"UnhandledExceptionFilter", zero, 1}, {"Sleep", zero, 1},
-    {"ExitProcess", ExitProcess, 1}, {"TerminateProcess", ExitProcess, 2}, {"RaiseException", RaiseException, 4},
-    {"RtlUnwind", zero, 4}, {"WriteFile", one, 5}, {"EncodePointer", identity, 1}, {"DecodePointer", identity, 1},
-    {"IsProcessorFeaturePresent", zero, 1}, {"OutputDebugStringW", zero, 1}, {"FlushFileBuffers", one, 1},
-    {"GetConsoleCP", zero, 0}, {"GetConsoleMode", zero, 2}, {"SetStdHandle", one, 2}, {"SetFilePointerEx", zero, 5},
-    {"WriteConsoleW", zero, 5}, {"CloseHandle", one, 1}, {"CreateFileW", invalid_handle, 7},
+enum { HANDLE_BITS = 9, HANDLE_SLOTS = 1 << HANDLE_BITS };
+static struct { xp_handle* object; uint32_t generation; } handles[HANDLE_SLOTS];
+static pthread_mutex_t handle_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static uint32_t handle_insert(xp_handle* h) {
+    for (unsigned i = 0; i < HANDLE_SLOTS; ++i) {
+        if (handles[i].object) continue;
+        handles[i].generation = (handles[i].generation + 1) % (1 << (28 - HANDLE_BITS));
+        if (!handles[i].generation) handles[i].generation = 1;
+        handles[i].object = h;
+        ++h->refs;
+        uint32_t id = (handles[i].generation << HANDLE_BITS) | i;
+        return id;
+    }
+    return xp_error(WIN_NOT_ENOUGH_MEMORY, 0);
+}
+
+uint32_t xp_handle_new(xp_handle* h, unsigned type, void (*destroy)(xp_handle*)) {
+    pthread_mutex_lock(&handle_lock);
+    if (!h->refs || !h->type) { h->type = type; h->destroy = destroy; }
+    uint32_t id = handle_insert(h);
+    pthread_mutex_unlock(&handle_lock);
+    return id;
+}
+
+uint32_t xp_handle_named(const char* name, unsigned type, uint32_t* error) {
+    uint32_t id = 0;
+    *error = WIN_FILE_NOT_FOUND;
+    if (!name || !*name) return 0;
+    pthread_mutex_lock(&handle_lock);
+    for (unsigned i = 0; i < HANDLE_SLOTS; ++i) {
+        xp_handle* h = handles[i].object;
+        if (!h || !h->name || strcmp(h->name, name)) continue;
+        *error = WIN_INVALID_HANDLE;
+        if (h->type == type) {
+            id = handle_insert(h);
+            *error = id ? WIN_ALREADY_EXISTS : WIN_NOT_ENOUGH_MEMORY;
+        }
+        break;
+    }
+    pthread_mutex_unlock(&handle_lock);
+    return id;
+}
+
+static xp_handle* handle_find(uint32_t id, unsigned type) {
+    unsigned slot = id & (HANDLE_SLOTS - 1);
+    xp_handle* h = handles[slot].object;
+    if (!h || handles[slot].generation != id >> HANDLE_BITS || (type && h->type != type)) return NULL;
+    return h;
+}
+
+xp_handle* xp_handle_get(uint32_t id, unsigned type) {
+    pthread_mutex_lock(&handle_lock);
+    xp_handle* h = handle_find(id, type);
+    if (h) ++h->refs;
+    pthread_mutex_unlock(&handle_lock);
+    if (!h) xp_set_error(WIN_INVALID_HANDLE);
+    return h;
+}
+
+void xp_handle_put(xp_handle* h) {
+    pthread_mutex_lock(&handle_lock);
+    unsigned refs = --h->refs;
+    pthread_mutex_unlock(&handle_lock);
+    if (!refs) h->destroy(h);
+}
+
+int xp_handle_close(uint32_t id, unsigned type) {
+    pthread_mutex_lock(&handle_lock);
+    xp_handle* h = handle_find(id, type);
+    if (h && (type || (h->type != XP_FIND && h->type != XP_REGKEY))) handles[id & (HANDLE_SLOTS - 1)].object = NULL;
+    else h = NULL;
+    pthread_mutex_unlock(&handle_lock);
+    if (!h) return xp_error(WIN_INVALID_HANDLE, 0);
+    xp_handle_put(h);
+    return 1;
+}
+
+FN(CloseHandle) { return xp_handle_close(A(0), 0); }
+FN(DuplicateHandle) {
+    if (A(0) != UINT32_MAX || A(2) != UINT32_MAX || !P(3)) return xp_error(WIN_INVALID_PARAMETER, 0);
+    xp_handle* h = xp_handle_get(A(1), 0);
+    if (!h) return 0;
+    uint32_t duplicate = (h->type == XP_FIND || h->type == XP_REGKEY) ? xp_error(WIN_INVALID_HANDLE, 0) : xp_handle_new(h, h->type, h->destroy);
+    if (A(6) & 1) xp_handle_close(A(1), 0);
+    xp_handle_put(h);
+    if (!duplicate) return 0;
+    *(uint32_t*)P(3) = duplicate;
+    return 1;
+}
+
+uint64_t xp_ticks(void) {
+    struct timespec t = {0};
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+
+FN(GetLastError) { return *(uint32_t*)(xp_teb() + 0x34); }
+FN(SetLastError) { xp_set_error(A(0)); return 0; }
+FN(GetCurrentThreadId) { return xp_thread_id(); }
+FN(GetCurrentProcessId) { return 1; }
+FN(GetCurrentProcess) { return UINT32_MAX; }
+FN(GetCurrentThread) { return UINT32_MAX - 1; }
+FN(GetTickCount) { return (uint32_t)(xp_ticks() / 1000000); }
+FN(GetTickCount64) { return xp_ticks() / 1000000; }
+FN(QueryPerformanceCounter) { uint64_t count = xp_ticks(); memcpy(P(0), &count, 8); return 1; }
+FN(QueryPerformanceFrequency) { uint64_t rate = 1000000000; memcpy(P(0), &rate, 8); return 1; }
+FN(GetSystemTimeAsFileTime) {
+    struct timespec t = {0};
+    clock_gettime(CLOCK_REALTIME, &t);
+    uint64_t ticks = (t.tv_sec + INT64_C(11644473600)) * 10000000 + t.tv_nsec / 100;
+    memcpy(P(0), &ticks, 8);
+    return 0;
+}
+
+FN(GetSystemTime) {
+    time_t t = time(NULL);
+    struct tm tm;
+    if (!gmtime_r(&t, &tm)) return 0;
+    uint16_t system_time[] = {tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_wday, tm.tm_mday,
+                              tm.tm_hour, tm.tm_min, tm.tm_sec, 0};
+    memcpy(P(0), system_time, sizeof system_time);
+    return 0;
+}
+FN(GetLocalTime) {
+    time_t t = time(NULL);
+    struct tm tm;
+    if (!localtime_r(&t, &tm)) return 0;
+    uint16_t system_time[] = {tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_wday, tm.tm_mday,
+                              tm.tm_hour, tm.tm_min, tm.tm_sec, 0};
+    memcpy(P(0), system_time, sizeof system_time);
+    return 0;
+}
+FN(GetSystemInfo) {
+    uint32_t info[] = {0, 4096, 0x10000, 0x7ffeffff, 1, 1, 586, 0x10000, 6};
+    memcpy(P(0), info, sizeof info);
+    return 0;
+}
+
+FN(GetStartupInfo) { memset(P(0), 0, 68); *(uint32_t*)P(0) = 68; return 0; }
+FN(IsDebuggerPresent) { return 0; }
+FN(IsProcessorFeaturePresent) {
+    return A(0) == 2 || A(0) == 8; // CMPXCHG8B, RDTSC (see my_cpuid)
+}
+FN(GetVersion) { return 0x00000106; } // NT 6.1
+FN(GetVersionEx) {
+    uint32_t* v = P(0);
+    unsigned basic = !user ? 148 : 276, extended = basic + 8;
+    if (!v || (v[0] != basic && v[0] != extended)) return xp_error(WIN_INVALID_PARAMETER, 0);
+    memset(v + 1, 0, v[0] - 4);
+    v[1] = 6; v[2] = 1; v[3] = 7601; v[4] = 2;
+    return 1;
+}
+FN(GetVersionExA) { return GetVersionEx(args, NULL); }
+FN(GetVersionExW) { return GetVersionEx(args, (void*)1); }
+FN(EncodePointer) { return A(0) ^ 0xa5b35719; }
+FN(OutputDebugStringA) { if (P(0)) fputs(P(0), stderr); return 0; }
+FN(OutputDebugStringW) {
+    char* s = xp_utf8(W(0));
+    if (s) { fputs(s, stderr); free(s); }
+    return 0;
+}
+FN(ExitProcess) { xp_failf("plugin called ExitProcess(%lu)", (unsigned long)A(0)); return 0; }
+FN(TerminateProcess) {
+    if (A(0) != UINT32_MAX) return xp_error(WIN_INVALID_HANDLE, 0);
+    return ExitProcess(args + 1, NULL);
+}
+FN(SetHandleCount) { return A(0); }
+FN(RtlUnwind) { xp_unwind(args); return A(3); }
+
+static uint32_t exception_filter;
+FN(SetUnhandledExceptionFilter) {
+    return __atomic_exchange_n(&exception_filter, A(0), __ATOMIC_SEQ_CST);
+}
+FN(UnhandledExceptionFilter) {
+    uint32_t filter = __atomic_load_n(&exception_filter, __ATOMIC_SEQ_CST), result = 0;
+    if (filter) xp_callv(filter, &result, 1, args);
+    return result;
+}
+FN(RaiseException) {
+    xp_raise_exception(args, __atomic_load_n(&exception_filter, __ATOMIC_SEQ_CST));
+    return 0;
+}
+
+static xp_win_api process_api[] = {
+    API(CloseHandle, 1), API(DuplicateHandle, 7),
+    API(GetLastError, 0), API(SetLastError, 1), API(GetCurrentThreadId, 0), API(GetCurrentThread, 0),
+    API(GetCurrentProcessId, 0), API(GetCurrentProcess, 0), API(GetTickCount, 0), API(GetTickCount64, 0),
+    API(QueryPerformanceCounter, 1), API(QueryPerformanceFrequency, 1), API(GetSystemTimeAsFileTime, 1),
+    ALIAS(GetSystemTimePreciseAsFileTime, GetSystemTimeAsFileTime, 1), API(GetSystemTime, 1), API(GetLocalTime, 1),
+    API(GetSystemInfo, 1), ALIAS(GetNativeSystemInfo, GetSystemInfo, 1),
+    ALIAS(GetStartupInfoA, GetStartupInfo, 1), ALIAS(GetStartupInfoW, GetStartupInfo, 1),
+    API(GetVersion, 0), API(GetVersionExA, 1), API(GetVersionExW, 1), API(IsDebuggerPresent, 0),
+    API(IsProcessorFeaturePresent, 1), API(EncodePointer, 1), ALIAS(DecodePointer, EncodePointer, 1),
+    API(OutputDebugStringA, 1), API(OutputDebugStringW, 1), API(ExitProcess, 1), API(TerminateProcess, 2),
+    API(SetHandleCount, 1), API(SetUnhandledExceptionFilter, 1), API(UnhandledExceptionFilter, 1),
+    API(RaiseException, 4), API(RtlUnwind, 4), END
 };
 
-uint32_t xp_win32(const char* dll, const char* name) {
-    (void)dll;
-    static uint32_t address[sizeof table / sizeof *table];
-    for (size_t i = 0; i < sizeof table / sizeof *table; ++i)
-        if (!strcmp(table[i].name, name)) {
-            if (!address[i]) address[i] = xp_host(name, table[i].fn, NULL, table[i].nargs, XP_STDCALL);
-            return address[i];
-        }
+enum { KERNEL = 1, CRT_DLL, USER, REGISTRY, COM, AUTOMATION };
+static const struct { const char* name; unsigned group; } systems[] = {
+    {"kernel32", KERNEL}, {"kernelbase", KERNEL}, {"ntdll", KERNEL},
+    {"msvcrt", CRT_DLL}, {"msvcr70", CRT_DLL}, {"msvcr71", CRT_DLL}, {"msvcr80", CRT_DLL},
+    {"msvcr90", CRT_DLL}, {"msvcr100", CRT_DLL}, {"msvcr110", CRT_DLL}, {"msvcr120", CRT_DLL},
+    {"ucrtbase", CRT_DLL}, {"vcruntime140", CRT_DLL}, {"vcruntime140_1", CRT_DLL},
+    {"user32", USER}, {"advapi32", REGISTRY}, {"ole32", COM}, {"combase", COM}, {"oleaut32", AUTOMATION}
+};
+
+static const char* dll_basename(const char* dll) {
+    const char* name = dll;
+    for (const char* p = dll; *p; ++p) if (*p == '/' || *p == '\\') name = p + 1;
+    return name;
+}
+
+uint32_t xp_system_module(const char* dll) {
+    if (!dll) return 0;
+    const char* name = dll_basename(dll);
+    size_t len = strlen(name);
+    if (len > 4 && !strcasecmp(name + len - 4, ".dll")) len -= 4;
+    for (unsigned i = 0; i < sizeof systems / sizeof *systems; ++i)
+        if (strlen(systems[i].name) == len && !strncasecmp(name, systems[i].name, len)) return 0x100 + i;
+    if (!strncasecmp(name, "api-ms-win-crt-", 15)) return xp_system_module("ucrtbase");
+    if (!strncasecmp(name, "api-ms-win-core-", 16)) return xp_system_module("kernelbase");
     return 0;
+}
+
+const char* xp_system_name(uint32_t module) {
+    unsigned i = module - 0x100;
+    return i < sizeof systems / sizeof *systems ? systems[i].name : NULL;
+}
+
+uint32_t xp_system_proc(uint32_t module, const char* name) {
+    unsigned i = module - 0x100;
+    if (i >= sizeof systems / sizeof *systems || GUEST(name) <= UINT16_MAX) return 0;
+    xp_win_api* kernel[] = {process_api, xp_memory_api, xp_sync_api, xp_files_api, xp_text_api, xp_module_api, NULL};
+    xp_win_api* other[] = {NULL, NULL};
+    switch (systems[i].group) {
+    case CRT_DLL: other[0] = xp_crt_api; break;
+    case USER: other[0] = xp_user_api; break;
+    case REGISTRY: other[0] = xp_registry_api; break;
+    case COM: other[0] = xp_com_api; break;
+    case AUTOMATION: other[0] = xp_automation_api; break;
+    }
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    xp_win_api** tables = systems[i].group == KERNEL ? kernel : other;
+    for (; *tables; ++tables) {
+        for (xp_win_api* api = *tables; api->name; ++api) {
+            if (strcmp(name, api->name)) continue;
+            pthread_mutex_lock(&lock);
+            if (!api->address) api->address = xp_host(name, api->fn, NULL, api->nargs, api->convention);
+            uint32_t address = api->address;
+            pthread_mutex_unlock(&lock);
+            return address;
+        }
+    }
+    return 0;
+}
+
+uint32_t xp_win32(const char* dll, const char* name) {
+    return xp_system_proc(xp_system_module(dll), name);
 }

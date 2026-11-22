@@ -2,22 +2,31 @@
 // opened, so every box86 function that writes translated code is wrapped to open it first.
 #include <stdint.h>
 #include <stddef.h>
+#include <pthread.h>
 #include <psp2/kernel/sysmem.h>
 
 enum { EXEC_BYTES = 8 << 20 };
 static SceUID exec_block = -1;
 static uint8_t* exec_base;
 static size_t exec_used;
-static int open_depth;
+static pthread_mutex_t exec_lock = PTHREAD_MUTEX_INITIALIZER;
+static __thread int open_depth;
 
 void* xp_exec_alloc(size_t size) {
-    if (exec_block < 0) {
-        exec_block = sceKernelAllocMemBlockForVM("x86 translation", EXEC_BYTES);
-        if (exec_block < 0 || sceKernelGetMemBlockBase(exec_block, (void**)&exec_base) < 0) return NULL;
+    pthread_mutex_lock(&exec_lock);
+    if (!exec_base) {
+        SceUID block = sceKernelAllocMemBlockForVM("x86 translation", EXEC_BYTES);
+        if (block >= 0) {
+            if (sceKernelGetMemBlockBase(block, (void**)&exec_base) < 0) sceKernelFreeMemBlock(block);
+            else exec_block = block;
+        }
     }
-    if (exec_used + size > EXEC_BYTES) return NULL;
-    void* p = exec_base + exec_used;
-    exec_used += size;
+    void* p = NULL;
+    if (exec_base && size <= EXEC_BYTES - exec_used) {
+        p = exec_base + exec_used;
+        exec_used += size;
+    }
+    pthread_mutex_unlock(&exec_lock);
     return p;
 }
 

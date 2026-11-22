@@ -27,6 +27,8 @@ uint32_t xp_host(const char* name, xp_host_fn fn, void* user, int nargs, int con
 // Imports are looked up by name through `resolve`; returning 0 leaves a trap that fails loudly.
 typedef uint32_t (*xp_resolver)(const char* dll, const char* name);
 int xp_load(xp_module* module, const uint8_t* image, size_t length, int image_is_mapped, xp_resolver resolve);
+// Loads a PE from a host UTF-8 path, resolves imports and runs process attach.
+int xp_load_file(xp_module* module, const char* path);
 uint32_t xp_export(const xp_module* module, const char* name);
 // Calls guest code; returns 0 when the call was aborted by xp_fail().
 int xp_call(uint32_t address, uint32_t* result, int nargs, ...);
