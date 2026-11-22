@@ -1,18 +1,19 @@
 #include "xpk.h"
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstring>
 #include <exception>
-#include <functional>
+#include <cxxabi.h>
 #include <memory>
 #include <new>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
-#include <vector>
 
 #ifndef __cdecl
 #define __cdecl
@@ -24,9 +25,24 @@
 #include "StorageIntf.h"
 #include "XP3Archive.h"
 #include "EventIntf.h"
+#include "GraphicsLoaderIntf.h"
+#include "ClipboardIntf.h"
+#include "combase.h"
 #include "transhandler.h"
+#ifdef XPK_EXPORT_HEADER
+#include XPK_EXPORT_HEADER
+#endif
 
 using namespace TJS;
+#ifndef _WIN32
+using HWND = void*;
+#endif
+struct IDirect3D9;
+struct IDirectSound;
+struct tTVPGLGammaAdjustData;
+struct tTVPGLGammaAdjustTempData;
+struct tTVPWaveFormat;
+class tTJSNI_BaseLayer;
 static_assert(sizeof(void*) == 4 && sizeof(tjs_char) == 2);
 static_assert(sizeof(tTJSVariant_S) == 12 && alignof(tTJSVariant_S) == 4);
 static_assert(offsetof(tTJSVariant_S, Object) == 0 && offsetof(tTJSVariant_S, Integer) == 0);
@@ -57,6 +73,20 @@ template<class T> constexpr size_t slot_count() {
     else return (sizeof(T) + 3) / 4;
 }
 template<class T> constexpr size_t slots = slot_count<T>();
+template<class T> constexpr bool scalar = std::is_integral_v<T> || std::is_enum_v<T> || std::is_pointer_v<T>;
+template<class R> constexpr bool callback_result() {
+    if constexpr (std::is_void_v<R>) return true;
+    else return scalar<R> && sizeof(R) <= 4;
+}
+template<class T> struct callback_supported : std::false_type {};
+template<class R, class... A> struct callback_supported<R(*)(A...)> : std::bool_constant<
+    callback_result<R>() && ((!class_value<A> && (scalar<bare<A>> || std::is_reference_v<A> || std::is_floating_point_v<A>)) && ...)> {};
+template<class T> constexpr size_t callback_words() {
+#define XPK_CALLBACK(name, C, words) if constexpr (std::is_same_v<T, C>) return words;
+#include "xpk_callbacks.inc"
+#undef XPK_CALLBACK
+    return 0;
+}
 thread_local std::exception_ptr pending;
 void (*rethrow_hook)() = nullptr;
 template<class T> struct interface_type { static constexpr int id = -1; };
@@ -103,7 +133,7 @@ template<class I> I* create_proxy(uint32_t guest) {
 
 template<class T> struct callback_bridge;
 template<class T> T from_pointer(uint32_t address) {
-    if constexpr (callback<T>) return xp_is_guest_code(address) ? callback_bridge<T>::wrap(address) : reinterpret_cast<T>(address);
+    if constexpr (callback<T>) return xp_is_guest_code(address) ? callback_bridge<T>::wrap(address, callback_words<T>()) : reinterpret_cast<T>(address);
     else {
         using I = std::remove_cv_t<std::remove_pointer_t<T>>;
         if constexpr (interface_type<I>::id >= 0) {
@@ -124,12 +154,7 @@ template<class T> uint32_t to_pointer(T value) {
 }
 void transition_handler(iTVPBaseTransHandler*& output, const tTVPTransUpdateType* type);
 struct crossing {
-    bool host;
-    bool finished = false;
-    std::vector<std::function<void()>> undo;
-    std::vector<std::function<void()>> outputs;
-    explicit crossing(bool into_host) : host(into_host) {}
-    void closure(tTJSVariantClosure_S* value, bool into_host) {
+    static void closure(tTJSVariantClosure_S* value, bool into_host) {
         if (!value) return;
         if (into_host) {
             value->Object = from_pointer<iTJSDispatch2*>(reinterpret_cast<uint32_t>(value->Object));
@@ -139,13 +164,13 @@ struct crossing {
             value->ObjThis = reinterpret_cast<iTJSDispatch2*>(to_pointer(value->ObjThis));
         }
     }
-    void variant(tTJSVariant* value, bool into_host) {
+    static void variant(tTJSVariant* value, bool into_host) {
         if (value) {
             auto data = reinterpret_cast<tTJSVariant_S*>(value);
             if (data->vt == tvtObject) closure(&data->Object, into_host);
         }
     }
-    template<class T> void value(T& item, bool into_host, bool output = false) {
+    template<class T> static void value(T& item, bool into_host, bool output = false) {
         using U = bare<T>;
         if constexpr (std::is_same_v<U, tTJSVariant>) variant(const_cast<tTJSVariant*>(&item), into_host);
         else if constexpr (std::is_same_v<U, tTJSVariantClosure>) closure(reinterpret_cast<tTJSVariantClosure_S*>(const_cast<U*>(&item)), into_host);
@@ -164,59 +189,75 @@ struct crossing {
             }
         }
     }
-    template<class T> void argument(T& item, bool input = false) {
-        using U = bare<T>;
-        constexpr bool destination = std::is_pointer_v<U> &&
-            !std::is_const_v<std::remove_pointer_t<U>> &&
-            (std::is_same_v<U, tTJSVariant*> || std::is_same_v<U, tTJSVariantClosure*> ||
-             std::is_pointer_v<std::remove_pointer_t<U>>);
-        if constexpr (destination) {
-            if (!input) { outputs.emplace_back([this, &item] { value(item, !host, true); }); return; }
-        }
-        value(item, host);
-        undo.emplace_back([this, &item] { value(item, !host, true); });
+};
+
+template<class Tuple, class Owned = std::tuple<>> struct crossing_scope {
+    Tuple& args;
+    bool host, constructs;
+    size_t entered = 0;
+    bool finished = false;
+    crossing_scope(Tuple& values, bool into_host, bool constructor = false)
+        : args(values), host(into_host), constructs(constructor) {
+        try { enter(std::make_index_sequence<std::tuple_size_v<Tuple>>{}); }
+        catch (...) { finish(false); throw; }
     }
-    template<size_t I, class Tuple> void tuple_argument(Tuple& args) {
+    bool registration() {
+        bool first = true, result = false;
+        std::apply([&](auto&... values) {
+            auto flag = [&](auto& item) {
+                if constexpr (std::is_integral_v<bare<decltype(item)>>)
+                    if (first) { result = item == TJS_NIS_REGISTER; first = false; }
+            };
+            (flag(values), ...);
+        }, args);
+        return result;
+    }
+    template<size_t I> void convert(bool leaving, bool success) {
+        if constexpr (I < std::tuple_size_v<Owned>)
+            if constexpr (class_value<std::tuple_element_t<I, Owned>>) if (leaving) return;
         auto& item = std::get<I>(args);
-        if constexpr (std::is_same_v<bare<decltype(item)>, tTJSVariant**> && I > 0) {
+        using U = bare<decltype(item)>;
+        bool direction = leaving ? !host : host;
+        if constexpr (std::is_same_v<U, tTJSVariant**> && I > 0) {
             using Previous = bare<decltype(std::get<I - 1>(args))>;
             if constexpr (std::is_integral_v<Previous>) {
                 auto count = std::get<I - 1>(args);
-                for (decltype(count) i = 0; i < count; ++i) argument(item[i], true);
+                if (item) for (decltype(count) i = 0; i < count; ++i) crossing::variant(item[i], direction);
             }
+        } else if constexpr (std::is_same_v<U, iTJSNativeInstance**>) {
+            if ((!leaving && registration()) || (leaving && (success || registration())))
+                crossing::value(item, direction, true);
+        } else if constexpr (std::is_same_v<U, iTVPBaseTransHandler**>) {
+            if (leaving && success && item && *item) {
+                if (!host) transition_handler(*item, std::get<I - 1>(args));
+                else crossing::value(item, direction, true);
+            }
+        } else if constexpr (std::is_pointer_v<U> && std::is_pointer_v<std::remove_pointer_t<U>>) {
+            if (leaving && success) crossing::value(item, direction, true);
         } else {
-            if constexpr (std::is_same_v<bare<decltype(item)>, iTVPBaseTransHandler**>) {
-                if (!host) {
-                    auto update = std::get<tTVPTransUpdateType*&>(args);
-                    outputs.emplace_back([item, update] {
-                        if (item && *item) transition_handler(*item, update);
-                    });
-                    return;
-                }
-            }
-            if constexpr (std::is_same_v<bare<decltype(item)>, iTJSNativeInstance**>) {
-                bool first = true, registration = false;
-                std::apply([&](auto&... values) {
-                    auto flag = [&](auto& value) {
-                        if constexpr (std::is_integral_v<bare<decltype(value)>>)
-                            if (first) { registration = value == TJS_NIS_REGISTER; first = false; }
-                    };
-                    (flag(values), ...);
-                }, args);
-                if (registration) { value(item, host, true); argument(item, true); return; }
-            }
-            argument(item);
+            bool destination = (I == 0 && constructs) || (!host &&
+                (std::is_same_v<U, tTJSVariant*> || std::is_same_v<U, tTJSVariantClosure*>));
+            if (!destination || (leaving && success)) crossing::value(item, direction);
         }
     }
-    template<class Tuple, size_t... I> void arguments(Tuple& args, std::index_sequence<I...>) { (tuple_argument<I>(args), ...); }
-    void finish(bool success = true) { if (!finished) { finished = true; for (auto it = undo.rbegin(); it != undo.rend(); ++it) (*it)(); if (success) for (auto& output : outputs) output(); } }
-    ~crossing() { if (!finished) try { finish(false); } catch (...) { pending = std::current_exception(); xp_fail("xpk: object conversion failed"); } }
+    template<size_t... I> void enter(std::index_sequence<I...>) { ((convert<I>(false, false), ++entered), ...); }
+    template<size_t... I> void leave(bool success, std::index_sequence<I...>) {
+        constexpr size_t count = sizeof...(I);
+        ((count - I <= entered ? (convert<count - I - 1>(true, success), void()) : void()), ...);
+    }
+    void finish(bool success = true) {
+        if (!finished) { finished = true; leave(success, std::make_index_sequence<std::tuple_size_v<Tuple>>{}); }
+    }
+    ~crossing_scope() {
+        if (!finished) try { finish(false); }
+        catch (...) { pending = std::current_exception(); xp_fail("xpk: object conversion failed"); }
+    }
 };
-
 uint64_t guest_frame(uint32_t address, uint32_t ecx, const uint32_t* words, size_t count) {
     uint64_t result = 0;
     int ok = xp_call_ex(address, ecx, &result, count, words);
     if (!ok) {
+        xpk_rethrow();
         if (rethrow_hook) rethrow_hook();
         throw std::runtime_error(std::string("xpk: ") + xp_last_failure());
     }
@@ -231,8 +272,7 @@ template<class T> void write(uint32_t*& frame, T& value) {
 }
 template<class R, class... A> R proxy_call(proxy_state* state, size_t slot, bool thiscall, A... args) {
     auto values = std::tie(args...);
-    crossing converted(false);
-    converted.arguments(values, std::index_sequence_for<A...>{});
+    crossing_scope converted(values, false);
     constexpr size_t count = (slots<A> + ... + 0);
     std::array<uint32_t, count + 2> words{};
     uint32_t* frame = words.data();
@@ -252,15 +292,15 @@ template<class R, class... A> R proxy_call(proxy_state* state, size_t slot, bool
     else if constexpr (std::is_reference_v<R>) return *reinterpret_cast<std::remove_reference_t<R>*>(static_cast<uint32_t>(result));
     else if constexpr (class_value<R>) {
         auto value = reinterpret_cast<R*>(output);
-        converted.value(*value, true);
+        crossing::value(*value, true);
         R copy(*value); value->~R(); return copy;
     } else if constexpr (std::is_same_v<R, bool>) return static_cast<uint8_t>(result) != 0;
     else if constexpr (!std::is_void_v<R>) return static_cast<R>(result);
 }
 
-void proxy_lifetime(proxy_state* state, const char* method, uint32_t result, bool local) {
-    if (!std::strcmp(method, "AddRef")) ++state->references;
-    else if (!std::strcmp(method, "Destruct") ||
+void proxy_lifetime(proxy_state* state, bool add, bool destruct, uint32_t result, bool local) {
+    if (add) ++state->references;
+    else if (destruct ||
              (local ? (!state->references || --state->references == 0) : result == 0))
         retire_proxy(state);
 }
@@ -285,8 +325,7 @@ template<class R, class... A> struct callback_bridge<R(*)(A...)> {
     static R call(A... args) {
         context* selected = current;
         auto values = std::tie(args...);
-        crossing converted(false);
-        converted.arguments(values, std::index_sequence_for<A...>{});
+        crossing_scope converted(values, false);
         constexpr size_t count = (slots<A> + ... + 0);
         std::array<uint32_t, count> words{};
         uint32_t* frame = words.data();
@@ -363,6 +402,192 @@ void transition_handler(iTVPBaseTransHandler*& output, const tTVPTransUpdateType
     }
 }
 
+template<class T> using argument = std::conditional_t<class_value<T>, bare<T>&, T>;
+template<class T> argument<T> read(uint32_t*& frame) {
+    uint32_t* at = frame;
+    frame += slots<T>;
+    if constexpr (std::is_reference_v<T>) return *reinterpret_cast<std::remove_reference_t<T>*>(*at);
+    else if constexpr (std::is_pointer_v<T>) return from_pointer<T>(*at);
+    else if constexpr (class_value<T>) return *reinterpret_cast<bare<T>*>(at);
+    else { T value; std::memcpy(&value, at, sizeof value); return value; }
+}
+template<class T, bool = class_value<T>> struct native_argument { using type = T; };
+template<class T> struct native_argument<T, true> {
+    using type = std::conditional_t<std::is_trivially_copyable_v<bare<T>>, T, bare<T>&>;
+};
+template<class T> using native_arg = typename native_argument<T>::type;
+template<class F, bool Constructs = false> struct thunk;
+template<class R, class... A, bool Constructs> struct thunk<R(*)(A...), Constructs> {
+    static constexpr size_t words = (slots<A> + ... + 0) + (class_value<R> ? 1 : 0);
+    template<size_t... I> static uint64_t call(uint32_t* frame, void* function, std::index_sequence<I...>) {
+        void* output = nullptr;
+        if constexpr (class_value<R>) output = reinterpret_cast<void*>(*frame++);
+        std::tuple<argument<A>...> args{read<A>(frame)...};
+        struct cleanup {
+            std::tuple<argument<A>...>& args;
+            ~cleanup() { (destroy<A>(std::get<I>(args)), ...); }
+        } guard{args};
+        crossing_scope<decltype(args), std::tuple<A...>> converted(args, true, Constructs);
+        using F = R(*)(native_arg<A>...);
+        F fn = reinterpret_cast<F>(function);
+        if constexpr (std::is_void_v<R>) { fn(std::get<I>(args)...); converted.finish(); return 0; }
+        else if constexpr (class_value<R>) {
+            auto value = ::new (output) R(fn(std::get<I>(args)...));
+            converted.finish(); crossing::value(*value, false);
+            return reinterpret_cast<uint32_t>(output);
+        } else if constexpr (std::is_reference_v<R>) {
+            auto& result = fn(std::get<I>(args)...); converted.finish();
+            return reinterpret_cast<uint32_t>(&result);
+        } else if constexpr (std::is_floating_point_v<R>) {
+            auto result = fn(std::get<I>(args)...); converted.finish(); xp_return_real(result); return 0;
+        } else {
+            auto result = fn(std::get<I>(args)...);
+            bool success = true;
+            if constexpr (std::is_same_v<R, tjs_error>) success = !TJS_FAILED(result);
+            converted.finish(success);
+            if constexpr (std::is_pointer_v<R>) return to_pointer(result);
+            else return static_cast<uint64_t>(result);
+        }
+    }
+    template<class T, class V> static void destroy(V& value) { if constexpr (class_value<T>) value.~bare<T>(); }
+    static uint64_t invoke(uint32_t* frame, void* function) noexcept {
+        try { return call(frame, function, std::index_sequence_for<A...>{}); }
+        catch (...) { pending = std::current_exception(); xp_fail("xpk: native call threw"); return 0; }
+    }
+};
+
+enum class convention { cdecl, stdcall, thiscall };
+struct virtual_slot { xp_host_fn invoke; void* function; convention abi; size_t words; };
+struct interface_descriptor { const std::type_info* type; const virtual_slot* slots; size_t count; };
+#define XPK_INTERFACE_METHODS
+#include "xpk_interfaces.inc"
+#undef XPK_INTERFACE_METHODS
+
+void find_interface(const __cxxabiv1::__class_type_info* type, char* object, char* wanted,
+                    int depth, int& best_depth, const interface_descriptor*& found) {
+    if (object == wanted) for (const auto& item : interface_descriptors) {
+        if (item.type == type && depth <= best_depth) {
+            if (depth == best_depth && found != &item) throw std::runtime_error("xpk: ambiguous native interface");
+            best_depth = depth; found = &item;
+        }
+    }
+    if (auto single = dynamic_cast<const __cxxabiv1::__si_class_type_info*>(type))
+        find_interface(single->__base_type, object, wanted, depth + 1, best_depth, found);
+    else if (auto multiple = dynamic_cast<const __cxxabiv1::__vmi_class_type_info*>(type)) {
+        for (unsigned i = 0; i < multiple->__base_count; ++i) {
+            const auto& base = multiple->__base_info[i];
+            if (!base.__is_public_p()) continue;
+            ptrdiff_t offset = base.__offset();
+            if (base.__is_virtual_p()) offset = *reinterpret_cast<const ptrdiff_t*>(*reinterpret_cast<const char* const*>(object) + offset);
+            find_interface(base.__base_type, object + offset, wanted, depth + 1, best_depth, found);
+        }
+    }
+}
+struct resolved_target { const virtual_slot* slot; bool ecx; };
+std::unordered_map<uint32_t, resolved_target> foreign_targets;
+resolved_target resolve_target(uint32_t target, uint32_t* args) {
+    bool ecx = args[0] < 0x10000;
+    uint32_t self = ecx ? xp_guest_ecx() : args[0];
+    if (self < 0x10000) throw std::runtime_error("xpk: foreign call has no native this pointer");
+    auto table = *reinterpret_cast<const uintptr_t* const*>(self);
+    auto type = reinterpret_cast<const __cxxabiv1::__class_type_info*>(table[-1]);
+    const interface_descriptor* interface = nullptr;
+    int depth = INT32_MAX;
+    find_interface(type, reinterpret_cast<char*>(self) + static_cast<ptrdiff_t>(table[-2]), reinterpret_cast<char*>(self), 0, depth, interface);
+    if (!interface) throw std::runtime_error("xpk: no generated interface for native subobject");
+    const virtual_slot* method = nullptr;
+    for (size_t k = 0; k < interface->count; ++k) if (table[k] == target) {
+        if (method) throw std::runtime_error("xpk: duplicate native vtable target in MSVC slots");
+        method = &interface->slots[k];
+    }
+    if (!method) throw std::runtime_error("xpk: native target missing from generated MSVC slots");
+    if ((method->abi == convention::thiscall) != ecx) throw std::runtime_error("xpk: native slot convention does not match this source");
+    return {method, ecx};
+}
+int foreign_dispatch(uint32_t target, uint32_t* args, uint64_t* result) noexcept {
+    try {
+        auto found = foreign_targets.find(target);
+        if (found == foreign_targets.end()) found = foreign_targets.emplace(target, resolve_target(target, args)).first;
+        const auto& resolved = found->second;
+        const auto& method = *resolved.slot;
+        if (resolved.ecx) {
+            // A thiscall needs one extra word; the generated maximum bounds every native frame.
+            std::array<uint32_t, native_frame_words + 1> frame;
+            frame[0] = xp_guest_ecx();
+            std::memcpy(frame.data() + 1, args, method.words * 4);
+            *result = method.invoke(frame.data(), method.function);
+        } else *result = method.invoke(args, method.function);
+        return method.abi == convention::cdecl ? 0 : method.words + (resolved.ecx ? 0 : 1);
+    } catch (const std::exception& error) { pending = std::current_exception(); xp_fail(error.what()); return -1; }
+    catch (...) { pending = std::current_exception(); xp_fail("xpk: native virtual call failed"); return -1; }
+}
+
+struct export_descriptor { const char* name; xp_host_fn invoke; size_t words; };
+template<class F> struct signature;
+template<class R, class... A> struct signature<R(*)(A...)> {
+    static constexpr bool supported = ((!callback<bare<A>> || callback_supported<bare<A>>::value) && ...) && (!callback<R> || callback_supported<R>::value);
+    template<bool Constructs> static constexpr xp_host_fn get() {
+        if constexpr (supported) return &thunk<R(*)(A...), Constructs>::invoke;
+        else return nullptr;
+    }
+};
+constexpr bool constructor(const char* name) {
+    size_t end = 0; while (name[end] && name[end] != '(') ++end;
+    size_t method = end;
+    while (method >= 2 && !(name[method - 2] == ':' && name[method - 1] == ':')) --method;
+    if (method < 2) return false;
+    size_t class_end = method - 2, start = class_end;
+    auto identifier = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; };
+    while (start && identifier(name[start - 1])) --start;
+    if (end - method != class_end - start) return false;
+    for (size_t i = 0; i < end - method; ++i) if (name[method + i] != name[start + i]) return false;
+    return true;
+}
+constexpr export_descriptor export_descriptors[] = {
+#define XPK_EXPORT(name, R, A) {name, signature<R(*) A>::get<constructor(name)>(), thunk<R(*) A>::words},
+#ifdef XPK_EXPORT_HEADER
+#define XPK_REJECTED(name, R, A, reason, types) XPK_EXPORT(name, R, A)
+#else
+#define XPK_REJECTED(name, R, A, reason, types) {name, nullptr, 0},
+#endif
+#include "xpk_tables.inc"
+#undef XPK_EXPORT
+#undef XPK_REJECTED
+};
+std::unordered_map<std::string_view, uint32_t> exports;
+constexpr size_t export_name_capacity = [] {
+    size_t maximum = 0;
+    for (auto& item : export_descriptors) {
+        size_t n = 0; while (item.name[n]) ++n;
+        if (n > maximum) maximum = n;
+    }
+    return maximum + 1;
+}();
+template<class C> uint64_t query_functions(uint32_t* args, void*) noexcept {
+    try {
+        auto names = reinterpret_cast<const C* const*>(args[1]);
+        auto output = reinterpret_cast<uint32_t*>(args[2]);
+        uint32_t count = args[3];
+        if (count && (!names || !output)) throw std::invalid_argument("xpk: null exporter query arrays");
+        bool complete = true;
+        for (uint32_t i = 0; i < count; ++i) {
+            if (!names[i]) throw std::invalid_argument("xpk: null exporter query name");
+            std::array<char, export_name_capacity> name;
+            size_t length = 0;
+            bool too_long = false;
+            for (auto p = names[i]; *p; ++p) {
+                if (*p > 127) throw std::invalid_argument("xpk: non-ASCII export signature");
+                if (length + 1 == name.size()) too_long = true;
+                else name[length++] = static_cast<char>(*p);
+            }
+            auto found = too_long ? exports.end() : exports.find(std::string_view(name.data(), length));
+            output[i] = found == exports.end() ? 0 : found->second;
+            complete = complete && output[i] != 0;
+        }
+        return complete;
+    } catch (...) { pending = std::current_exception(); xp_fail("xpk: export query failed"); return 0; }
+}
+
 std::string type_key(const char* type) {
     if (!type) throw std::invalid_argument("xpk: null type spelling");
     std::string key;
@@ -377,6 +602,31 @@ template<class T> uint32_t callback_guest(void* value) {
     if constexpr (callback<T>) return to_pointer(reinterpret_cast<T>(value));
     else throw std::runtime_error("xpk: type is not a callback");
 }
+}
+
+void xpk_init() { xp_foreign(foreign_dispatch); }
+void xpk_add_export(const char* name, void* function) {
+    if (!name || !function) throw std::invalid_argument("xpk: null export signature or function");
+    for (const auto& item : export_descriptors) if (!std::strcmp(item.name, name)) {
+        if (!item.invoke) throw std::runtime_error(std::string("xpk: unsupported export: ") + name);
+        exports[item.name] = xp_host(item.name, item.invoke, function, item.words, XP_STDCALL);
+        return;
+    }
+    throw std::invalid_argument(std::string("xpk: unknown export signature: ") + name);
+}
+uint32_t xpk_exporter() {
+    xpk_init();
+    static uint32_t table[] = {xp_host("QueryFunctions", query_functions<tjs_char>, nullptr, 4, XP_CDECL),
+                               xp_host("QueryFunctionsByNarrowString", query_functions<char>, nullptr, 4, XP_CDECL)};
+    static uint32_t object = reinterpret_cast<uint32_t>(table);
+    return reinterpret_cast<uint32_t>(&object);
+}
+int32_t xpk_link(const xp_module* module) {
+    if (!module) throw std::invalid_argument("xpk: null module");
+    uint32_t address = xp_export(module, "V2Link");
+    if (!address) throw std::runtime_error("xpk: module has no V2Link");
+    uint32_t exporter = xpk_exporter();
+    return static_cast<int32_t>(guest_frame(address, 0, &exporter, 1));
 }
 
 void xpk_set_rethrow_hook(void (*hook)()) { rethrow_hook = hook; }
@@ -422,10 +672,10 @@ uint32_t xpk_to_guest(const char* type, void* value) {
     return reinterpret_cast<uint32_t>(value);
 }
 void xpk_variant(void* value, bool into_host) {
-    crossing conversion(into_host); conversion.variant(static_cast<tTJSVariant*>(value), into_host);
+    crossing::variant(static_cast<tTJSVariant*>(value), into_host);
 }
 void xpk_closure(void* value, bool into_host) {
-    crossing conversion(into_host); conversion.closure(static_cast<tTJSVariantClosure_S*>(value), into_host);
+    crossing::closure(static_cast<tTJSVariantClosure_S*>(value), into_host);
 }
 void xpk_variant_array(void** values, size_t count, bool into_host) {
     for (size_t i = 0; i < count; ++i) xpk_variant(values[i], into_host);

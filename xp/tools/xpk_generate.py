@@ -68,8 +68,9 @@ def parse_interface(name, sources, seen=None):
     pattern = r"\bvirtual\s+([^;{}()]*?)(~?\w+)\s*\(([^()]*)\)\s*(const\b)?"
     for match in re.finditer(pattern, body, re.S):
         prefix, method, params, const = match.groups()
-        convention = "cdecl" if "TJS_INTF_METHOD" in prefix or "__cdecl" in prefix else "thiscall"
-        result = re.sub(r"\b(TJS_INTF_METHOD|__cdecl|__thiscall)\b", "", prefix).strip()
+        convention = ("stdcall" if re.search(r"\b(STDMETHODCALLTYPE|__stdcall|WINAPI)\b", prefix) else
+                      "cdecl" if "TJS_INTF_METHOD" in prefix or "__cdecl" in prefix else "thiscall")
+        result = re.sub(r"\b(TJS_INTF_METHOD|__cdecl|__thiscall|STDMETHODCALLTYPE|__stdcall|WINAPI)\b", "", prefix).strip()
         destructor = method.startswith("~")
         arguments = []
         for i, param in enumerate(split_params(params)):
@@ -106,6 +107,9 @@ def interface_table(sdk, core_header, include_dirs, export_types=()):
     for directory in include_dirs:
         for path in sorted(Path(directory).rglob("*.h")):
             engine.update(class_sources(active_text(path.read_text(errors="replace"))))
+    for name in ("IUnknown", "ISequentialStream", "IStream"):
+        if name in engine:
+            guest.setdefault(name, engine[name])
     callbacks = callback_declarations(active_text(Path(sdk).read_text(errors="replace")))
     names, rows, visited_callbacks = [], [], set()
     def reachable(name):
@@ -226,11 +230,11 @@ def generate_interfaces(rows):
                 if method["name"] in ("Release", "Destruct", "AddRef"):
                     if method["result"] == "void":
                         lines.append(call + ";")
-                        lines.append(f'proxy_lifetime(this, "{method["name"]}", 0, true);')
+                        lines.append(f'proxy_lifetime(this, {str(method["name"] == "AddRef").lower()}, {str(method["name"] == "Destruct").lower()}, 0, true);')
                     else:
                         lines.append("auto result = " + call + ";")
                         local = str(method["result"] == "tjs_error").lower()
-                        lines.append(f'proxy_lifetime(this, "{method["name"]}", result, {local}); return result;')
+                        lines.append(f'proxy_lifetime(this, {str(method["name"] == "AddRef").lower()}, {str(method["name"] == "Destruct").lower()}, result, {local}); return result;')
                 else:
                     lines.append("return " + call + ";")
             lines.append("}")
@@ -240,6 +244,9 @@ def generate_interfaces(rows):
         name = native_name(row["name"])
         lines.append(f'XPK_INTERFACE_ENTRY("{row["name"]}", {name})')
     lines.append("#elif defined(XPK_INTERFACE_METHODS)")
+    widths = ["size_t(" + (" + ".join("slots<" + t + ">" for t, _ in m["params"]) or "0") + ")"
+              for row in rows for m in row["slots"]]
+    lines.append("constexpr size_t native_frame_words = std::max({size_t(0), " + ", ".join(widths) + "});")
     for row in rows:
         name = native_name(row["name"])
         for slot, method in enumerate(row["slots"]):
@@ -249,21 +256,19 @@ def generate_interfaces(rows):
             if not method["supported"]:
                 lines.append(f'throw std::runtime_error("xpk: engine API divergence: {row["name"]}::{method["name"]}");')
             elif method["destructor"]:
-                lines.append("forget_native(self); if (flags & 1) delete self; else self->~" + name + "(); return self;")
+                lines.append("if (flags & 1) delete self; else self->~" + name + "(); return self;")
             else:
                 lines.append(f'return self->{method["name"]}({arguments});')
             lines.append("}")
         lines.append(f'const virtual_slot slots_{row["name"]}[] = {{')
         for slot, method in enumerate(row["slots"]):
             types = " + ".join("slots<" + t + ">" for t, _ in method["params"]) or "0"
-            local = method["result"] in ("void", "tjs_error")
-            lines.append(f'{{&thunk<decltype(&method_{row["name"]}_{slot}), false>::invoke, reinterpret_cast<void*>(&method_{row["name"]}_{slot}), {str(method["convention"] == "thiscall").lower()}, {types}, "{method["name"]}", {str(local).lower()}}},')
+            lines.append(f'{{&thunk<decltype(&method_{row["name"]}_{slot})>::invoke, reinterpret_cast<void*>(&method_{row["name"]}_{slot}), convention::{method["convention"]}, {types}}},')
         lines.append("};")
     lines.append("const interface_descriptor interface_descriptors[] = {")
     for row in rows:
         name = native_name(row["name"])
-        count = len(row["native"]) + sum(m["destructor"] for m in row["native"])
-        lines.append(f'{{typeid({name}).name(), slots_{row["name"]}, {len(row["slots"])}, {count}}},')
+        lines.append(f'{{&typeid({name}), slots_{row["name"]}, {len(row["slots"])}}},')
     lines += ["};", "#endif"]
     return "\n".join(lines) + "\n"
 

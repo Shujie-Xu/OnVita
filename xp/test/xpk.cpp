@@ -1,9 +1,29 @@
-#include "xpk_marshaller.h"
+#include "xpk.h"
+#include "tjsCommHead.h"
+#include "tjsNative.h"
+#include "tjsUtils.h"
+#include "StorageIntf.h"
+#include "XP3Archive.h"
+#include "EventIntf.h"
+#include "PluginImpl.h"
+#include "combase.h"
+#include "transhandler.h"
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <stdexcept>
+#include <vector>
 #include "tjsObject.h"
 
+using namespace TJS;
 namespace {
 void require(bool condition, const char* message) { if (!condition) throw std::runtime_error(message); }
 uint32_t address(const void* value) { return reinterpret_cast<uint32_t>(value); }
+uint32_t export_address(const char* name) {
+    uint32_t object = xpk_exporter(), result = 0, output = 0;
+    require(xp_call((*reinterpret_cast<uint32_t**>(object))[1], &result, 4, object, address(&name), address(&output), 1), "export query");
+    xpk_rethrow(); require(result && output, "export not registered"); return output;
+}
 uint32_t blob(std::initializer_list<uint8_t> bytes) {
     auto code = static_cast<uint8_t*>(xp_alloc(bytes.size()));
     std::copy(bytes.begin(), bytes.end(), code); xp_code(code, bytes.size()); return address(code);
@@ -58,6 +78,65 @@ uint64_t give_update_process(uint32_t* args, void*) {
     return 29;
 }
 void construct_variant(tTJSVariant* value) { new (value) tTJSVariant(); }
+iTJSDispatch2* expected_dispatch;
+bool throw_variant;
+void inspect_variant(tTJSVariant* value, iTJSDispatch2* context) {
+    require(value->AsObjectNoAddRef() == expected_dispatch && context == expected_dispatch, "typed variant/interface enter");
+    if (throw_variant) throw std::runtime_error("native variant exception");
+}
+tTJSVariant class_result(tTJSVariant*, const tTJSVariant& value) {
+    require(value.AsObjectNoAddRef() == expected_dispatch, "typed reference enter");
+    return tTJSVariant(expected_dispatch);
+}
+tTJSVariant& closure_argument(tTJSVariant* value, tTJSVariantClosure closure) {
+    require(closure.Object == expected_dispatch && closure.ObjThis == expected_dispatch, "by-value closure enter");
+    return *value;
+}
+double real_result(tTJSVariant*) { return 1.25; }
+class NativeCom : public IStream {
+public:
+    HRESULT QueryInterface(REFIID, void**) override { return E_NOINTERFACE; }
+    ULONG AddRef() override { return 2; }
+    ULONG Release() override { return 1; }
+    HRESULT Read(void* data, ULONG count, ULONG* read) override {
+        if (count) *static_cast<char*>(data) = 'x';
+        if (read) *read = count ? 1 : 0;
+        return S_OK;
+    }
+    HRESULT Write(const void*, ULONG, ULONG*) override { return E_NOTIMPL; }
+    HRESULT Seek(LARGE_INTEGER, DWORD, ULARGE_INTEGER*) override { return E_NOTIMPL; }
+    HRESULT SetSize(ULARGE_INTEGER) override { return E_NOTIMPL; }
+    HRESULT CopyTo(IStream*, ULARGE_INTEGER, ULARGE_INTEGER*, ULARGE_INTEGER*) override { return E_NOTIMPL; }
+    HRESULT Commit(DWORD) override { return E_NOTIMPL; }
+    HRESULT Revert() override { return E_NOTIMPL; }
+    HRESULT LockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) override { return E_NOTIMPL; }
+    HRESULT UnlockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) override { return E_NOTIMPL; }
+    HRESULT Stat(STATSTG*, DWORD) override { return E_NOTIMPL; }
+    HRESULT Clone(IStream**) override { return E_NOTIMPL; }
+};
+class NativeDispatch : public tTJSDispatch {
+public:
+    bool failed = false;
+    iTJSNativeInstance* instance = nullptr;
+    virtual int Extra(int value) { return value + 1; }
+    virtual int Extra(double value) { return static_cast<int>(value) + 2; }
+    ~NativeDispatch() override = default;
+    tjs_error TJS_INTF_METHOD CreateNew(tjs_uint32, const tjs_char*, tjs_uint32*, iTJSDispatch2** output,
+                                      tjs_int, tTJSVariant**, iTJSDispatch2*) override {
+        if (!failed && output) *output = expected_dispatch;
+        return failed ? TJS_E_FAIL : TJS_S_OK;
+    }
+    tjs_error TJS_INTF_METHOD NativeInstanceSupport(tjs_uint32 flag, tjs_int32, iTJSNativeInstance** output) override {
+        if (flag == TJS_NIS_REGISTER) require(*output == instance, "native instance registration enter");
+        else if (!failed && output) *output = instance;
+        return failed ? TJS_E_FAIL : TJS_S_OK;
+    }
+    tjs_error TJS_INTF_METHOD FuncCall(tjs_uint32, const tjs_char*, tjs_uint32*, tTJSVariant*,
+                                     tjs_int count, tTJSVariant** args, iTJSDispatch2*) override {
+        if (count) require(count == 1 && args[0]->AsObjectNoAddRef() == expected_dispatch, "variant array enter");
+        return failed ? TJS_E_FAIL : TJS_S_OK;
+    }
+};
 class concrete : public tTJSDispatch, public iTVPStorageLister {
 public:
     void TJS_INTF_METHOD Add(const ttstr&) override {}
@@ -266,14 +345,90 @@ int main() {
         poison->Object = {reinterpret_cast<iTJSDispatch2*>(1), reinterpret_cast<iTJSDispatch2*>(1)};
         xpk_add_export("tTJSVariant::tTJSVariant()", reinterpret_cast<void*>(&construct_variant));
         uint32_t arg = address(destination);
-        guest_call(address(reinterpret_cast<void*>(&construct_variant)), &arg, std::make_index_sequence<1>{});
+        uint32_t result;
+        require(xp_call(export_address("tTJSVariant::tTJSVariant()"), &result, 1, arg), "constructor call");
         require(reinterpret_cast<tTJSVariant*>(destination)->Type() == tvtVoid, "constructor destination");
         reinterpret_cast<tTJSVariant*>(destination)->~tTJSVariant();
         concrete factory;
-        require(to_pointer(&factory) == address(&factory), "concrete factory result");
-        require(native_objects.count(address(static_cast<iTJSDispatch2*>(&factory))) &&
-                native_objects.count(address(static_cast<iTVPStorageLister*>(&factory))), "concrete interface bases");
-        std::puts("PASS test marshaller ignores poisoned constructor storage and registers concrete factory interface bases");
+        require(xpk_to_guest("iTJSDispatch2 *", static_cast<iTJSDispatch2*>(&factory)) == address(&factory), "concrete factory identity");
+        auto lister = static_cast<iTVPStorageLister*>(&factory);
+        ttstr filename(u"entry");
+        require(xp_call(**reinterpret_cast<uint32_t**>(lister), &result, 2, address(lister), address(&filename)), "concrete interface subobject call");
+        std::puts("PASS generated marshaller ignores poisoned constructor storage and discovers concrete interface subobjects");
+
+        NativeCom native_com;
+        char byte = 0; ULONG read_count = 99;
+        auto read_target = (*reinterpret_cast<uint32_t**>(&native_com))[3];
+        require(xp_call(read_target, &result, 4, address(&native_com), address(&byte), 1, address(&read_count)) && result == S_OK && byte == 'x' && read_count == 1, "native COM stdcall");
+        require(xp_call(read_target, &result, 4, address(&native_com), 0, 0, address(&read_count)) && read_count == 0, "native COM empty Read and cached target");
+        std::puts("PASS guest calls native IStream stdcall, empty Read and cached dispatch");
+
+        dispatch.refs = 100;
+        expected_dispatch = static_cast<iTJSDispatch2*>(xpk_to_host("iTJSDispatch2 *", address(&dispatch)));
+        tTJSVariant_S shared{};
+        shared.vt = tvtObject;
+        shared.Object = {reinterpret_cast<iTJSDispatch2*>(address(&dispatch)), reinterpret_cast<iTJSDispatch2*>(address(&dispatch))};
+        const char* inspect_name = "void tTJSVariant::ChangeClosureObjThis(iTJSDispatch2 *)";
+        xpk_add_export(inspect_name, reinterpret_cast<void*>(&inspect_variant));
+        auto inspect = export_address(inspect_name);
+        require(xp_call(inspect, &result, 2, address(&shared), address(&dispatch)), "variant export");
+        require(address(shared.Object.Object) == address(&dispatch), "variant leave");
+        throw_variant = true;
+        require(!xp_call(inspect, &result, 2, address(&shared), address(&dispatch)), "exception aborts export");
+        require(address(shared.Object.Object) == address(&dispatch), "exception restores borrowed variant");
+        bool caught = false;
+        try { xpk_rethrow(); } catch (const std::runtime_error& error) { caught = !std::strcmp(error.what(), "native variant exception"); }
+        require(caught, "native exception parked"); throw_variant = false;
+        const char* class_name = "tTJSVariant tTJSVariant::operator ||(const tTJSVariant &) const";
+        xpk_add_export(class_name, reinterpret_cast<void*>(&class_result));
+        alignas(tTJSVariant) uint8_t class_output[sizeof(tTJSVariant)];
+        require(xp_call(export_address(class_name), &result, 3, address(class_output), address(&shared), address(&shared)), "hidden class result");
+        require(result == address(class_output) && address(reinterpret_cast<tTJSVariant_S*>(class_output)->Object.Object) == address(&dispatch), "hidden result EAX and conversion");
+        xpk_variant(class_output, true); reinterpret_cast<tTJSVariant*>(class_output)->~tTJSVariant();
+        const char* closure_name = "tTJSVariant & tTJSVariant::operator =(tTJSVariantClosure)";
+        xpk_add_export(closure_name, reinterpret_cast<void*>(&closure_argument));
+        require(xp_call(export_address(closure_name), &result, 3, address(&shared), address(&dispatch), address(&dispatch)) && result == address(&shared), "by-value closure and reference return");
+        xpk_add_export("tTVReal tTJSVariant::AsReal() const", reinterpret_cast<void*>(&real_result));
+        auto real = export_address("tTVReal tTJSVariant::AsReal() const");
+        double floating = 0;
+        uint8_t real_code[] = {0x6a,0,0xb8,0,0,0,0,0xff,0xd0,0xdd,0x1d,0,0,0,0,0xc3};
+        auto floating_address = address(&floating);
+        std::memcpy(real_code + 3, &real, 4); std::memcpy(real_code + 11, &floating_address, 4);
+        auto real_entry = static_cast<uint8_t*>(xp_alloc(sizeof real_code));
+        std::memcpy(real_entry, real_code, sizeof real_code); xp_code(real_entry, sizeof real_code);
+        require(xp_call(address(real_entry), &result, 0) && floating == 1.25, "x87 real result");
+        auto exporter = xpk_exporter();
+        require(xp_call((*reinterpret_cast<uint32_t**>(exporter))[1], &result, 4, exporter, 0, 0, 0) && result == 1, "empty export query");
+        const char* absent = "absent"; uint32_t absent_output = 1;
+        require(xp_call((*reinterpret_cast<uint32_t**>(exporter))[1], &result, 4, exporter, address(&absent), address(&absent_output), 1) && !result && !absent_output, "missing export query");
+        bool invalid_export = false;
+        try { xpk_add_export("absent", reinterpret_cast<void*>(&real_result)); } catch (const std::invalid_argument&) { invalid_export = true; }
+        require(invalid_export, "unknown export registration");
+        std::puts("PASS typed exports: variants/references, hidden class/EAX, by-value closure, x87 real, exception restore and empty/missing queries");
+
+        NativeDispatch native_dispatch;
+        auto native_table = *reinterpret_cast<uint32_t**>(&native_dispatch);
+        auto out_dispatch = reinterpret_cast<iTJSDispatch2*>(1);
+        native_dispatch.failed = true;
+        require(xp_call(native_table[18], &result, 8, address(&native_dispatch), 0, 0, 0, address(&out_dispatch), 0, 0, 0) && TJS_FAILED(static_cast<tjs_error>(result)) && out_dispatch == reinterpret_cast<iTJSDispatch2*>(1), "failed native interface output not read");
+        native_dispatch.failed = false;
+        require(xp_call(native_table[18], &result, 8, address(&native_dispatch), 0, 0, 0, address(&out_dispatch), 0, 0, 0) && address(out_dispatch) == address(&dispatch), "native interface output unwrap");
+        auto input_variant = reinterpret_cast<tTJSVariant*>(&shared);
+        tTJSVariant* input_array[] = {input_variant};
+        for (bool failure : {false, true}) {
+            native_dispatch.failed = failure;
+            require(xp_call(native_table[2], &result, 8, address(&native_dispatch), 0, 0, 0, 0, 1, address(input_array), 0) && TJS_FAILED(static_cast<tjs_error>(result)) == failure && address(shared.Object.Object) == address(&dispatch), "variant array restore on success/failure");
+        }
+        require(xp_call(native_table[2], &result, 8, address(&native_dispatch), 0, 0, 0, 0, 0, 0, 0), "empty variant array");
+        guest_object guest_instance(3);
+        native_dispatch.instance = static_cast<iTJSNativeInstance*>(xpk_to_host("iTJSNativeInstance *", address(&guest_instance)));
+        auto instance_pointer = reinterpret_cast<iTJSNativeInstance*>(address(&guest_instance));
+        require(xp_call(native_table[25], &result, 4, address(&native_dispatch), TJS_NIS_REGISTER, 0, address(&instance_pointer)) && TJS_FAILED(static_cast<tjs_error>(result)) && address(instance_pointer) == address(&guest_instance), "failed registration restores instance");
+        instance_pointer = reinterpret_cast<iTJSNativeInstance*>(1);
+        require(xp_call(native_table[25], &result, 4, address(&native_dispatch), TJS_NIS_GETINSTANCE, 0, address(&instance_pointer)) && instance_pointer == reinterpret_cast<iTJSNativeInstance*>(1), "failed instance output untouched");
+        native_dispatch.failed = false;
+        require(xp_call(native_table[25], &result, 4, address(&native_dispatch), TJS_NIS_GETINSTANCE, 0, address(&instance_pointer)) && address(instance_pointer) == address(&guest_instance), "successful instance output unwrap");
+        std::puts("PASS native virtuals with destructor/overloads/extra slots, interface outputs, counted/empty variants and native-instance register/get success/failure");
 
         event.slot(0) = 0x1234;
         xp_foreign(reject); xpk_set_rethrow_hook(captured_error);

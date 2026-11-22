@@ -222,6 +222,7 @@ static void run_trap(x86emu_t* emu, uintptr_t index) {
 }
 
 void xp_foreign(xp_foreign_fn handler) { __atomic_store_n(&foreign, handler, __ATOMIC_RELEASE); }
+uint32_t xp_guest_ecx(void) { x86emu_t* emu = current_thread()->emu; return R_ECX; }
 
 // box86 asks this before using the interpreter at an untranslated address.
 int xp_left_guest_code(void) {

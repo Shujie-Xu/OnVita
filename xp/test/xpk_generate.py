@@ -26,6 +26,57 @@ def fixture(rows):
 
 
 class GenerateTests(unittest.TestCase):
+    def test_stdcall_spellings(self):
+        sources = generator.class_sources("""class COM {
+            virtual int STDMETHODCALLTYPE One(int x) = 0;
+            virtual int __stdcall Two(int x) = 0;
+            virtual int WINAPI Three(int x) = 0;
+        };""")
+        methods = generator.parse_interface("COM", sources)
+        self.assertEqual([m["result"] for m in methods], ["int"] * 3)
+        self.assertEqual([m["convention"] for m in methods], ["stdcall"] * 3)
+
+    def test_native_adapters_ignore_host_slot_layout(self):
+        sdk_text = """class Base { public: virtual ~Base() {}
+            virtual int Over(int value) = 0; virtual int Over(float value) = 0;
+            virtual int Tail() = 0; };"""
+        native_text = """class Base { public: virtual ~Base() {}
+            virtual int Over(int value) { return value + 100; }
+            virtual int Extra() { return 900; }
+            virtual int Over(float value) { return int(value) + 200; }
+            virtual int Tail() { return 300; } };"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sdk, core = root / "sdk.h", root / "core.h"
+            sdk.write_text(sdk_text)
+            core.write_text(native_text)
+            rows = generator.interface_table(sdk, core, [root], ["Base *"])
+            generated = generator.generate_interfaces(rows)
+            program = """#include <algorithm>
+                #include <cstddef>
+                #include <cstdint>
+                #include <stdexcept>
+                #include <typeinfo>
+                template<class T> constexpr size_t slots = (sizeof(T) + 3) / 4;
+                template<class T> struct thunk { static uint64_t invoke(uint32_t*, void*) { return 0; } };
+                enum class convention { cdecl, stdcall, thiscall };
+                struct virtual_slot { uint64_t (*invoke)(uint32_t*, void*); void* function; convention abi; size_t words; };
+                struct interface_descriptor { const std::type_info* type; const virtual_slot* slots; size_t count; };
+                """ + native_text + "\n#define XPK_INTERFACE_METHODS\n" + generated + """
+                int main() {
+                    Base object;
+                    auto table = *reinterpret_cast<void***>(&object);
+                    if (reinterpret_cast<int(*)(Base*)>(table[3])(&object) != 900) return 1;
+                    if (method_Base_1(&object, 7.0f) != 207) return 2;
+                    if (method_Base_2(&object, 7) != 107) return 3;
+                    if (method_Base_3(&object) != 300) return 4;
+                }
+                """
+            source = root / "adapter.cpp"
+            source.write_text(program)
+            subprocess.run(["c++", "-std=c++17", "-O2", "-g", str(source), "-o", str(root / "adapter")], check=True)
+            subprocess.run([str(root / "adapter")], check=True)
+
     def test_transitive_interfaces_and_callbacks(self):
         declarations = """
             typedef iLeaf * (*MakeLeaf)();
@@ -98,7 +149,10 @@ class GenerateTests(unittest.TestCase):
         source = (engine / "base/win32/FuncStubs.cpp").read_text()
         types = [t for _, result, params, _ in generator.extract(source, []) for t in [result] + params]
         rows = generator.interface_table(sdk, core, [engine], types)
-        self.assertEqual(len(rows), 16)
+        self.assertEqual(len(rows), 17)
+        com = next(row for row in rows if row["name"] == "IStream")
+        self.assertEqual(len(com["slots"]), 14)
+        self.assertEqual({m["convention"] for m in com["slots"]}, {"stdcall"})
         self.assertIn("tTVPContinuousEventCallbackIntf", {r["name"] for r in rows})
         self.assertTrue({"iTVPDivisibleTransHandler", "iTVPGiveUpdateTransHandler"}
                         <= {r["name"] for r in rows})
@@ -124,7 +178,7 @@ class GenerateTests(unittest.TestCase):
                     program.append(f"~Probe_{name}() override {{}}")
                 else:
                     params = ", ".join(t + " " + n for t, n in method["params"])
-                    convention = "__cdecl " if method["convention"] == "cdecl" else ""
+                    convention = {"cdecl": "__cdecl ", "stdcall": "__stdcall ", "thiscall": ""}[method["convention"]]
                     const = " const" if method["const"] else ""
                     body = "" if method["result"] == "void" else "return {};"
                     program.append(f'{method["result"]} {convention}{method["name"]}({params}){const} override {{{body}}}')

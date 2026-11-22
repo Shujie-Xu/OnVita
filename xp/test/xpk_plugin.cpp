@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <objidl.h>
 #include "tp_stub.h"
 #include "xpk_guest_stream.inc"
 
@@ -147,6 +148,43 @@ public:
     void TJS_INTF_METHOD GetLocallyAccessibleName(ttstr& name) override { name = L""; }
 };
 static Media* media;
+class ComStream : public IStream {
+    ULONG references = 1;
+    unsigned position = 0;
+public:
+    HRESULT __stdcall QueryInterface(REFIID, void**) override { return E_NOINTERFACE; }
+    ULONG __stdcall AddRef() override { return ++references; }
+    ULONG __stdcall Release() override { auto count = --references; if (!count) delete this; return count; }
+    HRESULT __stdcall Read(void* data, ULONG size, ULONG* read) override {
+        auto count = size < 4 - position ? size : 4 - position;
+        memcpy(data, "host" + position, count); position += count; if (read) *read = count; return S_OK;
+    }
+    HRESULT __stdcall Write(const void*, ULONG, ULONG*) override { return E_NOTIMPL; }
+    HRESULT __stdcall Seek(LARGE_INTEGER offset, DWORD whence, ULARGE_INTEGER* result) override {
+        auto next = offset.QuadPart + (whence == STREAM_SEEK_CUR ? position : whence == STREAM_SEEK_END ? 4 : 0);
+        if (next < 0 || next > 4) return E_INVALIDARG;
+        position = static_cast<unsigned>(next); if (result) result->QuadPart = position; return S_OK;
+    }
+    HRESULT __stdcall SetSize(ULARGE_INTEGER) override { return E_NOTIMPL; }
+    HRESULT __stdcall CopyTo(IStream*, ULARGE_INTEGER, ULARGE_INTEGER*, ULARGE_INTEGER*) override { return E_NOTIMPL; }
+    HRESULT __stdcall Commit(DWORD) override { return E_NOTIMPL; }
+    HRESULT __stdcall Revert() override { return E_NOTIMPL; }
+    HRESULT __stdcall LockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) override { return E_NOTIMPL; }
+    HRESULT __stdcall UnlockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) override { return E_NOTIMPL; }
+    HRESULT __stdcall Stat(STATSTG* stat, DWORD) override { stat->cbSize.QuadPart = 4; return S_OK; }
+    HRESULT __stdcall Clone(IStream**) override { return E_NOTIMPL; }
+};
+static tjs_error TJS_INTF_METHOD read_com(tTJSVariant* result, tjs_int, tTJSVariant**, iTJSDispatch2*) {
+    auto com = new ComStream;
+    auto stream = TVPCreateBinaryStreamAdapter(com);
+    com->Release();
+    char data[4]{};
+    bool good = stream->GetSize() == 4 && stream->Read(data, 4) == 4 &&
+                data[0] == 'h' && data[3] == 't' && stream->Seek(-1, TJS_BS_SEEK_END) == 3 && stream->Read(data, 1) == 1;
+    delete stream;
+    if (result) *result = tTJSVariant(good ? 1 : 0);
+    return TJS_S_OK;
+}
 static tjs_error TJS_INTF_METHOD read_host(tTJSVariant* result, tjs_int, tTJSVariant**, iTJSDispatch2*) {
     auto stream = TVPCreateBinaryStreamAdapter(nullptr);
     char data[4] = {};
@@ -181,6 +219,7 @@ extern "C" HRESULT __stdcall V2Link(iTVPFunctionExporter* exporter) {
     global_function(global, L"guestClosure", make_closure);
     global_function(global, L"guestRaise", raise);
     global_function(global, L"guestReadHost", read_host);
+    global_function(global, L"guestReadCom", read_com);
     global_function(global, L"guestStats", stats);
     media = new Media;
     TVPRegisterStorageMedia(media);

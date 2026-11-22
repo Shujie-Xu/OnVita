@@ -1,6 +1,11 @@
-// Host-to-guest Kirikiri object/callback crossings. Single-threaded, 32-bit hosts only.
+// Kirikiri object/callback crossings. Single-threaded, 32-bit hosts only.
 #pragma once
 #include "xp.h"
+
+void xpk_init();
+void xpk_add_export(const char* signature, void* function);
+uint32_t xpk_exporter();
+int32_t xpk_link(const xp_module* module);
 
 // Whether values of this type are converted at all; the others pass through unchanged.
 bool xpk_converts(const char* type);

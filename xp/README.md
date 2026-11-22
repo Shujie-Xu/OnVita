@@ -115,8 +115,15 @@ virtuals/deleting destructors and 64-bit stream results. Both the ARM dynarec an
 interpreter route native targets through the same handler; interpreter checks occur only at entry
 and CALL/JMP/RET targets, not per instruction. ARM libraries retain `-marm`.
 
-The engine owns **guest-to-host** marshalling: V2Link/exporter, exports, native dispatch and
-IStream. xpk owns only **host-to-guest** calls. At initialized interface/callback crossings use
+xpk owns both directions: typed exports, V2Link/exporter, native virtual dispatch and generated
+interface/callback proxies, including COM IStream. Register native exports with
+`xpk_add_export(signature, function)`, then call `xpk_link(module)` (or pass `xpk_exporter()`
+to V2Link). `xpk_init()` installs its foreign handler. Exports are compile-time typed `xp_host`
+traps; signature lookup happens only at registration/query, not when the export is called.
+An engine with extra export types can compile xpk with `XPK_EXPORT_HEADER` defined to its
+declarations header (for this engine, `krkrvita/plugin_exports.hpp`); this also instantiates
+`XPK_REJECTED` rows. Without that header the standalone mock host keeps those rows rejected.
+At initialized interface/callback crossings use
 `xpk_to_host(type, value)` and `xpk_to_guest(type, value)` with the signature's type spelling.
 Whitespace is ignored; native values pass through and proxies reverse-unwrap. Use `xpk_variant`,
 `xpk_closure`, and `xpk_variant_array` for initialized values containing object pointers, with
@@ -124,7 +131,7 @@ Whitespace is ignored; native values pass through and proxies reverse-unwrap. Us
 hidden-return or unwritten output storage to these helpers. Convert outputs only after success.
 
 Generation follows export types, callback typedefs and interface method signatures transitively.
-The pinned SDK/engine pair yields **16 interfaces**, including continuous/compact events,
+The pinned SDK/engine pair yields **17 interfaces**, including COM IStream, continuous/compact events,
 transition providers and handlers, option/image providers and storage listers. The SDK's
 `StartTransition` output contract selects a divisible or give-update handler proxy from the
 returned update type, only after success. The pinned engine rejects give-update transitions,
@@ -157,6 +164,18 @@ is not implemented. Trampolines and identity maps are single-threaded.
 An aborted guest call throws on the host. Install `xpk_set_rethrow_hook` to rethrow the engine
 marshaller's captured exception before xpk falls back to its generic runtime error. Deleting a
 stream proxy cannot throw from its noexcept destructor; call `xpk_rethrow` afterward.
+Native exceptions are parked by xpk and retrieved by `xpk_rethrow`; the optional hook handles
+additional engine-owned exception parking.
+
+Native objects cross as raw host pointers, including pointers inside shared variants and closures.
+On a foreign target's first call xpk walks Itanium RTTI from offset-to-top, choosing the most
+derived generated interface at the same subobject address. It resolves the unique MSVC slot
+index whose host vtable entry equals the target; the generated adapter invokes the native virtual
+method rather than calling that vtable entry. Targets cache the adapter and this source in a hash
+map. A stack this must be at least 0x10000; otherwise thiscall uses `xp_guest_ecx()` (notably deleting
+destructors). Missing/duplicate slots and convention mismatches abort loudly. Interface discovery,
+proxy/callback creation and cache insertion allocate only on first use; typed argument enter/leave
+and warm export/virtual/callback calls need no bridge heap allocation or runtime signature parsing.
 
 ## Reproducing the bridge tests
 
@@ -182,10 +201,8 @@ For ARM use the ARM configuration above plus `-DCMAKE_CXX_COMPILER=arm-linux-gnu
 `-DCMAKE_CXX_FLAGS="$ARM"`, and `-DXPK_E2E=ON`, then prefix each executable with
 `qemu-arm -L /usr/arm-linux-gnueabihf`. QEMU validation is not PSV hardware validation.
 
-`test/xpk_marshaller.h` is deliberately test-only: typed export thunks, exporter/V2Link,
-guest-to-host RTTI dispatch, and a native stream adapter drive the plugin on the owner's
-`xp_foreign` ABI. They call the public xpk conversion API at crossings and are not linked into
-the xpk library. Tests cover poisoned constructor storage, concrete factory base registration,
+The mock host uses the production library for exports, exporter/V2Link and native RTTI dispatch.
+Tests cover poisoned constructor storage, concrete interface subobjects,
 failed CreateNew/callback outputs, storage unregister retirement, new event interfaces,
 variants/closures, 10,000 distinct callback trampolines, 64-bit streams and deleting destructors, and exception
 hooks. Generator tests compare SDK slots with Clang's MSVC vtable layout dump.
@@ -198,5 +215,4 @@ the fetched upstream licenses apply; `test/xpk_tjs.patch` contains standalone bu
 
 Compared with v1, the bridge no longer adds xp_return_pop/xp_return_float/xp_ecx, cached foreign
 traps or per-level aborts. Thread state and guest-code range tracking belong to the runtime.
-The production bridge has no export thunks,
-QueryFunctions/exporter, guest-to-host RTTI dispatch, scanline façade or xpk_report target.
+There is no scanline façade or xpk_report target.
