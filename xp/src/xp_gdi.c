@@ -14,9 +14,12 @@ typedef struct {
     uint32_t info[10], masks[3], section, offset;
 } dib_info;
 
-typedef struct {
+typedef struct object {
     xp_handle handle;
     unsigned selected;
+    struct object* next_shared;
+    const void* resource;
+    uint32_t resource_size, id;
     union {
         dib_info bitmap;
         uint32_t brush[3];
@@ -39,6 +42,7 @@ static const unsigned stock_types[] = {
     XP_FONT, XP_FONT, XP_FONT, XP_FONT, XP_FONT, PALETTE, XP_FONT, XP_FONT, XP_BRUSH, PEN
 };
 static pthread_mutex_t gdi_lock = PTHREAD_MUTEX_INITIALIZER;
+static object* shared_bitmaps;
 
 static unsigned stock_type(uint32_t id) {
     if (id == DEFAULT_BITMAP) return XP_BITMAP;
@@ -109,7 +113,7 @@ static int valid_dc(uint32_t id) {
 FN(CreateCompatibleDC) { return !A(0) || valid_dc(A(0)) ? new_dc(0, 1) : 0; }
 
 static uint32_t new_bitmap(int32_t width, int32_t height, uint32_t planes, uint32_t bpp,
-                           const void* bits, const uint32_t* dib, uint32_t* pixels) {
+                           const void* bits, const uint32_t* dib, uint32_t* pixels, int shared) {
     if (width < 0 || height < 0 || planes > 32 || bpp > 32 || !bpp || !planes)
         return xp_error(WIN_INVALID_PARAMETER, 0);
     if (!width || !height) { width = height = 1; planes = bpp = 1; bits = NULL; }
@@ -118,6 +122,11 @@ static uint32_t new_bitmap(int32_t width, int32_t height, uint32_t planes, uint3
     if (stride > INT32_MAX || (uint64_t)height * stride > SIZE_MAX - sizeof(object))
         return xp_error(WIN_NOT_ENOUGH_MEMORY, 0);
     size_t bytes = pixels || bits ? stride * height : 0;
+    if (shared) {
+        for (object* obj = shared_bitmaps; obj; obj = obj->next_shared)
+            if (obj->resource == bits && obj->resource_size == bytes && !memcmp(obj->pixels, bits, bytes))
+                return obj->id;
+    }
     object* obj = calloc(1, sizeof *obj + bytes);
     if (!obj) return xp_error(WIN_NOT_ENOUGH_MEMORY, 0);
     obj->bitmap.bm = (bitmap_info){0, width, height, stride, planes, bpp, pixels ? GUEST(obj->pixels) : 0};
@@ -125,12 +134,19 @@ static uint32_t new_bitmap(int32_t width, int32_t height, uint32_t planes, uint3
     if (bits) memcpy(obj->pixels, bits, bytes);
     uint32_t id = new_object(obj, XP_BITMAP);
     if (id && pixels) *pixels = GUEST(obj->pixels);
+    if (id && shared) {
+        obj->resource = bits;
+        obj->resource_size = bytes;
+        obj->id = id;
+        obj->next_shared = shared_bitmaps;
+        shared_bitmaps = obj;
+    }
     return id;
 }
-FN(CreateBitmap) { return new_bitmap(A(0), A(1), A(2), A(3), P(4), NULL, NULL); }
+FN(CreateBitmap) { return new_bitmap(A(0), A(1), A(2), A(3), P(4), NULL, NULL, 0); }
 FN(CreateCompatibleBitmap) {
     if (!valid_dc(A(0))) return 0;
-    return new_bitmap(A(1), A(2), 1, 32, NULL, NULL, NULL);
+    return new_bitmap(A(1), A(2), 1, 32, NULL, NULL, NULL, 0);
 }
 FN(CreateDIBSection) {
     const uint32_t* info = P(1);
@@ -141,7 +157,7 @@ FN(CreateDIBSection) {
         return xp_error(WIN_INVALID_PARAMETER, 0);
     int32_t height = info[2];
     uint32_t id = new_bitmap(info[1], height < 0 ? -height : height, info[3] & 0xffff,
-                             info[3] >> 16, NULL, info, pixels);
+                             info[3] >> 16, NULL, info, pixels, 0);
     if (id && info[4] == 3) {
         xp_handle* h = xp_handle_get(id, XP_BITMAP);
         if (h) {
@@ -169,8 +185,12 @@ uint32_t xp_load_bitmap(uint32_t module, uint32_t name, uint32_t flags) {
     uint32_t colors = dib[8] ? dib[8] : bpp <= 8 ? 1u << bpp : 0;
     uint64_t offset = (uint64_t)dib[0] + 4ull * colors;
     if (offset > size || stride * abs_height > size - offset) return xp_error(WIN_INVALID_PARAMETER, 0);
-    uint32_t pixels;
-    return new_bitmap(dib[1], abs_height, planes, bpp, data + offset, dib, flags & 0x2000 ? &pixels : NULL);
+    uint32_t pixels, id;
+    pthread_mutex_lock(&gdi_lock);
+    id = new_bitmap(dib[1], abs_height, planes, bpp, data + offset, dib,
+                    flags & 0x2000 ? &pixels : NULL, (flags & 0xa000) == 0x8000);
+    pthread_mutex_unlock(&gdi_lock);
+    return id;
 }
 
 FN(CreateSolidBrush) {
@@ -215,11 +235,12 @@ FN(DeleteObject) {
     if (stock_type(A(0))) return 1;
     pthread_mutex_lock(&gdi_lock);
     xp_handle* h = xp_handle_get(A(0), 0);
+    int shared = h && h->type == XP_BITMAP && ((object*)h)->resource;
     int ok = h && h->type >= XP_BITMAP && h->type <= XP_FONT && !((object*)h)->selected;
-    if (ok) xp_handle_close(A(0), h->type);
+    if (ok && !shared) xp_handle_close(A(0), h->type);
     if (h) xp_handle_put(h);
     pthread_mutex_unlock(&gdi_lock);
-    return ok;
+    return shared || ok;
 }
 
 FN(GetObjectW) {
