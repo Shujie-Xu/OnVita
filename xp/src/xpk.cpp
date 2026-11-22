@@ -122,7 +122,7 @@ template<class T> uint32_t to_pointer(T value) {
     }
     return reinterpret_cast<uint32_t>(value);
 }
-iTVPBaseTransHandler* transition_handler(uint32_t address, tTVPTransUpdateType type);
+void transition_handler(iTVPBaseTransHandler*& output, const tTVPTransUpdateType* type);
 struct crossing {
     bool host;
     bool finished = false;
@@ -189,10 +189,7 @@ struct crossing {
                 if (!host) {
                     auto update = std::get<tTVPTransUpdateType*&>(args);
                     outputs.emplace_back([item, update] {
-                        if (item && *item) {
-                            if (!update) throw std::runtime_error("xpk: missing transition update type");
-                            *item = transition_handler(reinterpret_cast<uint32_t>(*item), *update);
-                        }
+                        if (item && *item) transition_handler(*item, update);
                     });
                     return;
                 }
@@ -317,12 +314,23 @@ template<class R, class... A> struct pool<R(*)(A...)> {
 #include "xpk_interfaces.inc"
 #undef XPK_INTERFACE_PROXIES
 
-iTVPBaseTransHandler* transition_handler(uint32_t address, tTVPTransUpdateType type) {
-    switch (type) {
-        case tutDivisibleFade:
-        case tutDivisible: return from_pointer<iTVPDivisibleTransHandler*>(address);
-        case tutGiveUpdate: return from_pointer<iTVPGiveUpdateTransHandler*>(address);
-        default: throw std::runtime_error("xpk: unknown transition update type");
+void transition_handler(iTVPBaseTransHandler*& output, const tTVPTransUpdateType* type) {
+    auto raw = std::exchange(output, nullptr);
+    auto address = reinterpret_cast<uint32_t>(raw);
+    try {
+        if (!type) throw std::runtime_error("xpk: missing transition update type");
+        switch (*type) {
+            case tutDivisibleFade:
+            case tutDivisible: output = from_pointer<iTVPDivisibleTransHandler*>(address); break;
+            case tutGiveUpdate: output = from_pointer<iTVPGiveUpdateTransHandler*>(address); break;
+            default: throw std::runtime_error("xpk: unknown transition update type");
+        }
+    } catch (...) {
+        auto table = *reinterpret_cast<const uint32_t* const*>(raw);
+        if (xp_is_guest_code(reinterpret_cast<uintptr_t>(table)))
+            guest_frame(table[1], 0, &address, 1);
+        else raw->Release();
+        throw;
     }
 }
 

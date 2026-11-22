@@ -22,6 +22,17 @@ uint64_t ref_call(uint32_t* args, void* add) {
     if (add) ++object->refs; else --object->refs;
     return object->refs;
 }
+uint64_t rejected_release(uint32_t* args, void* output) {
+    require(!*static_cast<iTVPBaseTransHandler**>(output), "clear output before guest Release");
+    return ref_call(args, nullptr);
+}
+class native_transition : public iTVPBaseTransHandler {
+public:
+    int refs = 1;
+    tjs_error TJS_INTF_METHOD AddRef() override { ++refs; return TJS_S_OK; }
+    tjs_error TJS_INTF_METHOD Release() override { --refs; return TJS_S_OK; }
+    tjs_error TJS_INTF_METHOD SetOption(iTVPSimpleOptionProvider*) override { return TJS_S_OK; }
+};
 struct transition_result {
     uint32_t handler;
     tTVPTransUpdateType update;
@@ -162,18 +173,30 @@ int main() {
         require(TJS_FAILED(start(reinterpret_cast<tTVPTransUpdateType*>(1), &handler)) &&
                 handler == reinterpret_cast<iTVPBaseTransHandler*>(1), "failed transition preserves unwritten outputs");
         transition.status = TJS_S_OK; transition.handler = address(&divisible_object);
+        divisible_object.slot(1) = xp_host("rejected.Release", rejected_release, &handler, 0, XP_CDECL);
+        divisible_object.refs = 1;
         transition.update = static_cast<tTVPTransUpdateType>(99);
         bool invalid_update = false;
         try { start(&update_type, &handler); }
         catch (const std::runtime_error& error) { invalid_update = std::strstr(error.what(), "unknown transition update type"); }
-        require(invalid_update && xpk_proxy_count() == transition_baseline, "invalid update must not create a base proxy");
+        require(invalid_update && !handler && divisible_object.refs == 0 &&
+                xpk_proxy_count() == transition_baseline, "invalid update must release and clear handler");
+        divisible_object.refs = 1;
         bool missing_update = false;
         try { start(nullptr, &handler); }
         catch (const std::runtime_error& error) { missing_update = std::strstr(error.what(), "missing transition update type"); }
-        require(missing_update && xpk_proxy_count() == transition_baseline, "missing update type");
+        require(missing_update && !handler && divisible_object.refs == 0 &&
+                xpk_proxy_count() == transition_baseline, "missing update must release and clear handler");
+        native_transition native_handler;
+        transition.handler = address(&native_handler);
+        invalid_update = false;
+        try { start(&update_type, &handler); }
+        catch (const std::runtime_error& error) { invalid_update = std::strstr(error.what(), "unknown transition update type"); }
+        require(invalid_update && !handler && native_handler.refs == 0, "rejected native handler Release");
         provider->Release();
         std::puts("PASS transition update-type selection, derived slots/uint64, identity/reverse and Release");
         std::puts("PASS transition null/failed outputs and invalid/missing update types");
+        std::puts("PASS rejected transition clears output before guest Release and releases native handlers");
 
         guest_object stream(6);
         stream.slot(0) = blob({0x8b,0x44,0x24,0x08,0x8b,0x54,0x24,0x0c,0xc3});
