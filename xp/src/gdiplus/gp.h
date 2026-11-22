@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <limits.h>
+#include <pthread.h>
 
 enum {
     GP_OK,
@@ -21,7 +22,8 @@ enum {
     GP_ACCESS_DENIED,
     GP_UNKNOWN_FORMAT,
     GP_FONT_FAMILY,
-    GP_FONT_STYLE
+    GP_FONT_STYLE,
+    GP_NOT_TRUETYPE
 };
 enum {
     GP_MATRIX = 0x47500001,
@@ -35,7 +37,11 @@ enum {
     GP_LINE,
     GP_PATH_GRADIENT,
     GP_TEXTURE,
-    GP_REGION
+    GP_REGION,
+    GP_FONT_COLLECTION,
+    GP_FONT_FAMILY_KIND,
+    GP_FONT,
+    GP_STRING_FORMAT
 };
 enum { GP_RGB = 0x22009, GP_ARGB = 0x26200a, GP_PARGB = 0xe200b };
 typedef struct {
@@ -123,6 +129,34 @@ typedef struct {
     int infinite;
 } gp_region;
 typedef struct gp_container gp_container;
+typedef struct gp_face gp_face;
+typedef struct {
+    uint32_t kind;
+    gp_face** faces;
+    size_t n, cap;
+} gp_font_collection;
+struct gp_face {
+    unsigned refs;
+    xp_font_provider provider;
+    void* handle;
+    void (*destroy)(void*);
+    xp_font_metrics metrics;
+    uint16_t** names;
+    size_t name_count, name_cap;
+    struct {
+        uint32_t glyph;
+        int valid;
+        gp_path path;
+    } cache[32];
+    unsigned next;
+    size_t cached_bytes;
+    pthread_mutex_t mutex;
+};
+gp_face* gp_face_new(const xp_font_provider* provider, void* handle, void (*destroy)(void*));
+void gp_face_release(gp_face* face);
+int gp_face_add_name(gp_face* face, const uint16_t* name, size_t length);
+int gp_font_store_add(gp_font_collection* collection, gp_face* face);
+int gp_ft_load(gp_font_collection* collection, const void* bytes, size_t size);
 typedef struct {
     uint32_t kind;
     gp_bitmap* image;
@@ -172,6 +206,8 @@ uint32_t gp_sample(const gp_texture* texture, double x, double y, int nearest);
 gp_matrix gp_graphics_matrix(const gp_graphics* graphics);
 void gp_graphics_state_free(gp_graphics* graphics);
 void gp_clip_span(void* user, int y, int x, int len, const unsigned char* coverage);
+int gp_render_path(gp_graphics* graphics, const gp_path* path, const gp_brush* brush, int smoothing);
+int gp_region_set_rects(gp_region* region, const gp_rect* rects, size_t count);
 typedef struct {
     gp_graphics* graphics;
     const gp_brush* brush;

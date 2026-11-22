@@ -2,6 +2,118 @@
 #include "gdiplus_digest.h"
 #include <time.h>
 
+static unsigned provider_outlines, provider_bold;
+static const uint16_t provider_name[] = {'x', 'p', ' ', 'p', 'r', 'o', 'v', 'i', 'd', 'e', 'r', 0};
+static void* provider_find(const uint16_t* name, int style) {
+    if (style & 2) return NULL;
+    if (name && memcmp(name, provider_name, sizeof provider_name)) return NULL;
+    if (style & 1) ++provider_bold;
+    return (void*)(uintptr_t)(1 + (style & 1));
+}
+static int provider_family(unsigned index, uint16_t name[32]) {
+    if (index) return 0;
+    memset(name, 0, 32 * sizeof *name);
+    memcpy(name, provider_name, sizeof provider_name);
+    return 1;
+}
+static int provider_metrics(void* face, xp_font_metrics* out) {
+    *out = (xp_font_metrics){1000, 800, 200, 1200, -100, 50, 300, 50, face == (void*)2};
+    return 1;
+}
+static uint32_t provider_glyph(void* face, uint32_t codepoint) {
+    (void)face;
+    return codepoint == '!' ? 2 : codepoint == '?' ? 3 : codepoint == ' ' ? 0 : codepoint;
+}
+static float provider_advance(void* face, uint32_t glyph) {
+    (void)face;
+    return glyph == 3 ? NAN : glyph ? 600 : 300;
+}
+static int provider_outline(void* face, uint32_t glyph, const xp_font_outline* emit, void* user) {
+    (void)face;
+    ++provider_outlines;
+    if (glyph == 2) return 0;
+    if (!glyph) return 1;
+    emit->move(user, 0, 0);
+    emit->line(user, 600, 0);
+    emit->quad(user, 650, 600, 500, 700);
+    emit->cubic(user, 400, 800, 100, 800, 0, 700);
+    emit->close(user);
+    return 1;
+}
+#ifdef GD_TEXT_FONT
+static unsigned font_u16(const unsigned char* p) { return p[0] * 256u + p[1]; }
+static uint32_t font_u32(const unsigned char* p) { return (uint32_t)font_u16(p) << 16 | font_u16(p + 2); }
+static int localized_font_check(void) {
+    FILE* file = fopen(GD_TEXT_FONT, "rb");
+    if (!file || fseek(file, 0, SEEK_END)) return 1;
+    long size = ftell(file);
+    if (size < 12 || fseek(file, 0, SEEK_SET)) return 1;
+    unsigned char* bytes = malloc(size);
+    if (!bytes) return 1;
+    int error = fread(bytes, 1, size, file) != (size_t)size;
+    fclose(file);
+    if (error) {
+        free(bytes);
+        return 1;
+    }
+    unsigned char *record = NULL, *copyright = NULL;
+    unsigned copyright_offset = 0;
+    for (unsigned i = 0; i < font_u16(bytes + 4) && 12 + (i + 1) * 16 <= (size_t)size; ++i) {
+        unsigned char* table = bytes + 12 + i * 16;
+        if (memcmp(table, "name", 4)) continue;
+        uint32_t offset = font_u32(table + 8), length = font_u32(table + 12);
+        if (offset > (size_t)size || length > (size_t)size - offset || length < 6) break;
+        unsigned char* names = bytes + offset;
+        unsigned start = font_u16(names + 4);
+        for (unsigned j = 0; j < font_u16(names + 2) && 6 + (j + 1) * 12 <= length; ++j) {
+            unsigned char* entry = names + 6 + j * 12;
+            unsigned id = font_u16(entry + 6), at = font_u16(entry + 10);
+            if (font_u16(entry) != 3 || start + at + 14 > length) continue;
+            if (id == 1) record = entry;
+            if (!id && font_u16(entry + 8) >= 14) {
+                copyright = names + start + at;
+                copyright_offset = at;
+            }
+        }
+    }
+    if (!record || !copyright) {
+        free(bytes);
+        return 1;
+    }
+    static const uint16_t alias[] = {0xff2d, 0xff33, ' ', 0x30b4, 0x30b7, 0x30c3, 0x30af, 0};
+    for (unsigned i = 0; i < 7; ++i) {
+        copyright[i * 2] = alias[i] >> 8;
+        copyright[i * 2 + 1] = alias[i];
+    }
+    record[4] = 4;
+    record[5] = 0x11;
+    record[8] = 0;
+    record[9] = 14;
+    record[10] = copyright_offset >> 8;
+    record[11] = copyright_offset;
+    uint32_t status = 1, collection = 0, family = 0;
+    error = !xp_call(xp_win32("gdiplus", "GdipNewPrivateFontCollection"), &status, 1, GUEST(&collection)) ||
+            status;
+    if (!error)
+        error = !xp_call(xp_win32("gdiplus", "GdipPrivateAddMemoryFont"), &status, 3, collection,
+                         GUEST(bytes), (uint32_t)size) ||
+                status;
+    free(bytes);
+    if (!error)
+        error = !xp_call(xp_win32("gdiplus", "GdipCreateFontFamilyFromName"), &status, 3, GUEST(alias),
+                         collection, GUEST(&family)) ||
+                status;
+    uint16_t canonical[32] = {0};
+    if (!error)
+        error = !xp_call(xp_win32("gdiplus", "GdipGetFamilyName"), &status, 3, family, GUEST(canonical), 0) ||
+                status || canonical[0] != 'D';
+    if (family) xp_call(xp_win32("gdiplus", "GdipDeleteFontFamily"), &status, 1, family);
+    if (collection)
+        xp_call(xp_win32("gdiplus", "GdipDeletePrivateFontCollection"), &status, 1, GUEST(&collection));
+    if (!error) puts("FreeType localized family alias and private memory copy passed");
+    return error;
+}
+#endif
 static void capture(void* user, int y, int x, int len, const unsigned char* cov) {
     unsigned char* pixels = user;
     memcpy(pixels + y * GD_SIZE + x, cov, len);
@@ -174,8 +286,40 @@ static int compare(FILE* file, const char* name, const uint32_t* pixels) {
     int probes = 0, thumbs = 0;
     while (fgets(line, sizeof line, file)) {
         if (line[0] == '#' || line[0] == '\n') continue;
-        if (sscanf(line, "scene %95s", word) != 1 || strcmp(name, word)) return 1;
+        if (sscanf(line, "scene %95s", word) != 1) return 1;
+#ifndef GD_TEXT_CJK_FONT
+        if (!strcmp(word, "text-cjk") || !strcmp(word, "text-cjk-wrap")) {
+            while (fgets(line, sizeof line, file) && strncmp(line, "cell 15 ", 8)) {
+            }
+            continue;
+        }
+#endif
+        if (strcmp(name, word)) return 1;
         break;
+    }
+    if (!strncmp(name, "text-", 5)) {
+        int actual[4], wanted[4], delta;
+        unsigned cells[16], count = gd_ink(pixels, actual, cells), low, high;
+        if (!fgets(line, sizeof line, file) ||
+            sscanf(line, "bounds %d %d %d %d %d", &wanted[0], &wanted[1], &wanted[2], &wanted[3], &delta) !=
+                5 ||
+            delta < 0 || delta > 8)
+            return 1;
+        for (int i = 0; i < 4; ++i)
+            if (abs(actual[i] - wanted[i]) > delta) {
+                fprintf(stderr, "%s ink bounds differ: axis %d got %d expected %d +/- %d\n", name, i,
+                        actual[i], wanted[i], delta);
+                return 1;
+            }
+        if (!fgets(line, sizeof line, file) || sscanf(line, "ink %u %u", &low, &high) != 2 || count < low ||
+            count > high)
+            return 1;
+        for (unsigned i = 0; i < 16; ++i) {
+            if (!fgets(line, sizeof line, file) || sscanf(line, "cell %u %u %u", &index, &low, &high) != 3 ||
+                index != i || cells[i] < low || cells[i] > high)
+                return 1;
+        }
+        return 0;
     }
     while (probes < GD_PROBES || thumbs < GD_THUMB * GD_THUMB) {
         if (!fgets(line, sizeof line, file)) return 1;
@@ -242,6 +386,35 @@ int main(int argc, char** argv) {
         return 1;
     }
     uint32_t result = 0;
+    if (!xp_call(xp_export(&module, "missing_font_checks"), &result, 0) || result) {
+        fprintf(stderr, "no-font check failed at line %u\n", result);
+        return 1;
+    }
+    xp_font_provider provider = {provider_find,  provider_family,  provider_metrics,
+                                 provider_glyph, provider_advance, provider_outline};
+    xp_font_set_provider(&provider);
+    if (!xp_call(xp_export(&module, "provider_checks"), &result, 0) || result || provider_outlines != 54 ||
+        !provider_bold) {
+        fprintf(stderr, "host font provider checks failed at line %u (outlines %u, bold %u)\n", result,
+                provider_outlines, provider_bold);
+        return 1;
+    }
+    xp_font_set_provider(NULL);
+    puts("host font provider: metrics, lookup, outlines, cache and errors passed");
+#ifdef GD_TEXT_FONT
+    if (!xp_font_add_file(GD_TEXT_FONT)) {
+        fprintf(stderr, "font registration failed: %s\n", GD_TEXT_FONT);
+        return 1;
+    }
+#ifdef GD_TEXT_BOLD_FONT
+    if (!xp_font_add_file(GD_TEXT_BOLD_FONT)) return 1;
+#endif
+#ifdef GD_TEXT_CJK_FONT
+    if (!xp_font_add_file(GD_TEXT_CJK_FONT)) return 1;
+#endif
+    puts("text scenes active: registered configure-time system fonts");
+    if (localized_font_check()) return 1;
+#endif
     if (!xp_call(xp_export(&module, "checks"), &result, 0) || result) {
         fprintf(stderr, "GDI+ API checks failed at line %u: %s\n", result, xp_last_failure());
         return 1;

@@ -153,6 +153,21 @@ static gp_rect integer_rect(const int32_t* p) {
     }
     return (gp_rect){x, y, w, h};
 }
+int gp_region_set_rects(gp_region* region, const gp_rect* rects, size_t count) {
+    gp_region result = {.kind = GP_REGION};
+    for (size_t i = 0; i < count; ++i) {
+        if (rects[i].w <= 0 || rects[i].h <= 0) continue;
+        gp_region one = {.kind = GP_REGION, .rects = (gp_rect*)&rects[i], .n = 1};
+        int status = region_combine(&result, &result, &one, 2);
+        if (status) {
+            free(result.rects);
+            return status;
+        }
+    }
+    free(region->rects);
+    *region = result;
+    return GP_OK;
+}
 static float scan_edge(float x) {
     return ceilf(floorf(x * 16 + 0.5f) / 16);
 }
@@ -182,7 +197,12 @@ static int region_transform(const gp_region* src, const gp_matrix* matrix, gp_re
     out->kind = GP_REGION;
     out->infinite = src->infinite;
     gp_matrix identity = gp_identity();
-    if (!memcmp(matrix->m, identity.m, sizeof identity.m)) {
+    int integral = 1;
+    for (size_t i = 0; i < src->n && integral; ++i) {
+        gp_rect r = src->rects[i];
+        integral = r.x == floorf(r.x) && r.y == floorf(r.y) && r.w == floorf(r.w) && r.h == floorf(r.h);
+    }
+    if (integral && !memcmp(matrix->m, identity.m, sizeof identity.m)) {
         int status = gp_reserve((void**)&out->rects, &out->cap, src->n, sizeof *out->rects);
         if (status) return status;
         if (src->n) memcpy(out->rects, src->rects, src->n * sizeof *out->rects);

@@ -50,6 +50,31 @@ void* xp_alloc(uint32_t size);
 // Copies host instructions into process-lifetime executable memory; NULL on empty input or failure.
 void* xp_host_code(const void* code, size_t size);
 
+typedef struct {
+    float units_per_em, ascent, descent, line_spacing;
+    float underline_position, underline_thickness, strikeout_position, strikeout_thickness;
+    int style;
+} xp_font_metrics;
+typedef struct {
+    void (*move)(void*, float, float);
+    void (*line)(void*, float, float);
+    void (*quad)(void*, float, float, float, float);
+    void (*cubic)(void*, float, float, float, float, float, float);
+    void (*close)(void*);
+} xp_font_outline;
+typedef struct {
+    void* (*find)(const uint16_t* family, int style); // NULL family selects the fallback face.
+    int (*family)(unsigned index, uint16_t name[32]); // Enumeration; zero ends the list.
+    int (*metrics)(void* face, xp_font_metrics* metrics);
+    uint32_t (*glyph)(void* face, uint32_t codepoint);
+    float (*advance)(void* face, uint32_t glyph);
+    int (*outline)(void* face, uint32_t glyph, const xp_font_outline* emit, void* user);
+} xp_font_provider;
+// Font-unit outlines use y up. Metrics/outline return nonzero; face handles remain host-owned while in use.
+void xp_font_set_provider(const xp_font_provider* provider);
+// Registers built-in faces; returns the number added, or zero. Unknown installed families use the first face.
+int xp_font_add_file(const char* path);
+
 #ifdef __cplusplus
 }
 #endif

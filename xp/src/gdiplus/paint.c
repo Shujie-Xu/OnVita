@@ -734,6 +734,16 @@ static int render_path(gp_graphics* g, const gp_brush* b) {
     return gp_rasterize(&g->raster, &g->flat, g->smoothing == 2 || g->smoothing >= 4, 0, 0, g->image->width,
                         g->image->height, gp_clip_span, &paint);
 }
+int gp_render_path(gp_graphics* g, const gp_path* path, const gp_brush* brush, int smoothing) {
+    gp_matrix matrix = gp_graphics_matrix(g);
+    int status = gp_flatten(path, &matrix, &g->flat);
+    if (status) return status;
+    int saved = g->smoothing;
+    g->smoothing = smoothing;
+    status = render_path(g, brush);
+    g->smoothing = saved;
+    return status;
+}
 FN(GdipDrawPath) {
     gp_graphics* g = P(0);
     gp_pen* pen = P(1);

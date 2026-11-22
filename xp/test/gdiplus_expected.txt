@@ -10513,3 +10513,535 @@ thumb 60 ff253142 4
 thumb 61 ff253142 4
 thumb 62 ff253142 4
 thumb 63 ff253142 4
+scene text-default
+bounds 7 11 34 32 4
+ink 119 492
+cell 0 9 52
+cell 1 4 32
+cell 2 1 20
+cell 3 0 16
+cell 4 23 110
+cell 5 58 248
+cell 6 21 100
+cell 7 0 16
+cell 8 0 16
+cell 9 2 26
+cell 10 0 16
+cell 11 0 16
+cell 12 0 16
+cell 13 0 16
+cell 14 0 16
+cell 15 0 16
+scene text-wrap
+bounds 6 6 39 53 4
+ink 231 940
+cell 0 26 120
+cell 1 33 148
+cell 2 0 16
+cell 3 0 16
+cell 4 28 130
+cell 5 32 146
+cell 6 0 16
+cell 7 0 16
+cell 8 27 124
+cell 9 38 168
+cell 10 19 94
+cell 11 0 16
+cell 12 14 74
+cell 13 12 64
+cell 14 0 16
+cell 15 0 16
+scene text-newline
+bounds 5 4 14 43 4
+ink 72 304
+cell 0 24 114
+cell 1 0 16
+cell 2 0 16
+cell 3 0 16
+cell 4 27 126
+cell 5 0 16
+cell 6 0 16
+cell 7 0 16
+cell 8 20 96
+cell 9 0 16
+cell 10 0 16
+cell 11 0 16
+cell 12 0 16
+cell 13 0 16
+cell 14 0 16
+cell 15 0 16
+scene text-unbounded
+bounds 7 11 34 32 4
+ink 119 492
+cell 0 9 52
+cell 1 4 32
+cell 2 1 20
+cell 3 0 16
+cell 4 23 110
+cell 5 58 248
+cell 6 21 100
+cell 7 0 16
+cell 8 0 16
+cell 9 2 26
+cell 10 0 16
+cell 11 0 16
+cell 12 0 16
+cell 13 0 16
+cell 14 0 16
+cell 15 0 16
+scene text-cjk
+bounds 6 11 37 46 4
+ink 243 990
+cell 0 11 60
+cell 1 18 88
+cell 2 5 36
+cell 3 0 16
+cell 4 24 114
+cell 5 38 168
+cell 6 12 64
+cell 7 0 16
+cell 8 55 238
+cell 9 62 266
+cell 10 17 84
+cell 11 0 16
+cell 12 0 16
+cell 13 0 16
+cell 14 0 16
+cell 15 0 16
+scene text-bold-synthetic
+bounds 7 11 34 32 4
+ink 156 642
+cell 0 10 56
+cell 1 7 44
+cell 2 1 22
+cell 3 0 16
+cell 4 34 154
+cell 5 76 322
+cell 6 23 108
+cell 7 0 16
+cell 8 0 16
+cell 9 4 32
+cell 10 0 16
+cell 11 0 16
+cell 12 0 16
+cell 13 0 16
+cell 14 0 16
+cell 15 0 16
+scene text-italic-synthetic
+bounds 7 11 36 32 4
+ink 115 478
+cell 0 2 24
+cell 1 10 58
+cell 2 0 18
+cell 3 0 16
+cell 4 21 102
+cell 5 55 236
+cell 6 23 110
+cell 7 0 16
+cell 8 0 16
+cell 9 2 26
+cell 10 0 16
+cell 11 0 16
+cell 12 0 16
+cell 13 0 16
+cell 14 0 16
+cell 15 0 16
+scene text-bold-italic
+bounds 7 11 36 32 4
+ink 158 650
+cell 0 3 28
+cell 1 13 68
+cell 2 2 26
+cell 3 0 16
+cell 4 31 140
+cell 5 76 322
+cell 6 28 128
+cell 7 0 16
+cell 8 0 16
+cell 9 4 34
+cell 10 0 16
+cell 11 0 16
+cell 12 0 16
+cell 13 0 16
+cell 14 0 16
+cell 15 0 16
+scene text-underline
+bounds 7 11 36 32 4
+ink 145 598
+cell 0 9 52
+cell 1 4 32
+cell 2 1 20
+cell 3 0 16
+cell 4 32 146
+cell 5 73 308
+cell 6 23 110
+cell 7 0 16
+cell 8 0 16
+cell 9 2 26
+cell 10 0 16
+cell 11 0 16
+cell 12 0 16
+cell 13 0 16
+cell 14 0 16
+cell 15 0 16
+scene text-strikeout
+bounds 7 11 36 32 4
+ink 134 552
+cell 0 9 52
+cell 1 4 32
+cell 2 1 20
+cell 3 0 16
+cell 4 27 126
+cell 5 67 286
+cell 6 22 106
+cell 7 0 16
+cell 8 0 16
+cell 9 2 26
+cell 10 0 16
+cell 11 0 16
+cell 12 0 16
+cell 13 0 16
+cell 14 0 16
+cell 15 0 16
+scene text-gradient
+bounds 7 11 34 32 4
+ink 119 492
+cell 0 9 52
+cell 1 4 32
+cell 2 1 20
+cell 3 0 16
+cell 4 23 110
+cell 5 58 248
+cell 6 21 100
+cell 7 0 16
+cell 8 0 16
+cell 9 2 26
+cell 10 0 16
+cell 11 0 16
+cell 12 0 16
+cell 13 0 16
+cell 14 0 16
+cell 15 0 16
+scene text-path-outline
+bounds 6 11 34 33 4
+ink 172 706
+cell 0 11 60
+cell 1 8 48
+cell 2 1 22
+cell 3 0 16
+cell 4 39 172
+cell 5 84 352
+cell 6 23 108
+cell 7 0 16
+cell 8 0 16
+cell 9 5 38
+cell 10 0 18
+cell 11 0 16
+cell 12 0 16
+cell 13 0 16
+cell 14 0 16
+cell 15 0 16
+scene text-measure
+bounds 2 1 47 48 4
+ink 464 1872
+cell 0 67 284
+cell 1 56 240
+cell 2 36 160
+cell 3 0 16
+cell 4 50 218
+cell 5 36 162
+cell 6 50 218
+cell 7 0 16
+cell 8 57 244
+cell 9 50 216
+cell 10 37 166
+cell 11 0 16
+cell 12 7 44
+cell 13 8 48
+cell 14 8 48
+cell 15 0 16
+scene text-ranges
+bounds 4 1 45 47 4
+ink 429 1734
+cell 0 53 230
+cell 1 63 268
+cell 2 0 16
+cell 3 0 16
+cell 4 55 236
+cell 5 60 258
+cell 6 71 302
+cell 7 0 16
+cell 8 38 170
+cell 9 59 252
+cell 10 28 130
+cell 11 0 16
+cell 12 0 16
+cell 13 0 16
+cell 14 0 16
+cell 15 0 16
+scene text-private-memory
+bounds 7 11 34 32 4
+ink 119 492
+cell 0 9 52
+cell 1 4 32
+cell 2 1 20
+cell 3 0 16
+cell 4 23 110
+cell 5 58 248
+cell 6 21 100
+cell 7 0 16
+cell 8 0 16
+cell 9 2 26
+cell 10 0 16
+cell 11 0 16
+cell 12 0 16
+cell 13 0 16
+cell 14 0 16
+cell 15 0 16
+scene text-single-bit
+bounds 7 12 33 31 4
+ink 80 338
+cell 0 6 42
+cell 1 1 22
+cell 2 0 16
+cell 3 0 16
+cell 4 17 86
+cell 5 40 178
+cell 6 14 74
+cell 7 0 16
+cell 8 0 16
+cell 9 0 16
+cell 10 0 16
+cell 11 0 16
+cell 12 0 16
+cell 13 0 16
+cell 14 0 16
+cell 15 0 16
+scene text-hint-antialias
+bounds 7 11 34 32 4
+ink 119 492
+cell 0 9 52
+cell 1 4 32
+cell 2 1 20
+cell 3 0 16
+cell 4 23 110
+cell 5 58 248
+cell 6 21 100
+cell 7 0 16
+cell 8 0 16
+cell 9 2 26
+cell 10 0 16
+cell 11 0 16
+cell 12 0 16
+cell 13 0 16
+cell 14 0 16
+cell 15 0 16
+scene text-layout-clip
+bounds 10 11 18 20 4
+ink 26 122
+cell 0 9 52
+cell 1 2 26
+cell 2 0 16
+cell 3 0 16
+cell 4 8 50
+cell 5 6 42
+cell 6 0 16
+cell 7 0 16
+cell 8 0 16
+cell 9 0 16
+cell 10 0 16
+cell 11 0 16
+cell 12 0 16
+cell 13 0 16
+cell 14 0 16
+cell 15 0 16
+scene text-transformed
+bounds 13 17 39 45 4
+ink 125 518
+cell 0 0 16
+cell 1 0 16
+cell 2 0 16
+cell 3 0 16
+cell 4 4 32
+cell 5 50 216
+cell 6 13 70
+cell 7 0 16
+cell 8 3 28
+cell 9 27 126
+cell 10 27 126
+cell 11 0 16
+cell 12 0 16
+cell 13 0 16
+cell 14 0 16
+cell 15 0 16
+scene text-real-bold
+bounds 7 11 38 32 4
+ink 177 726
+cell 0 9 54
+cell 1 9 54
+cell 2 2 24
+cell 3 0 16
+cell 4 33 150
+cell 5 72 304
+cell 6 47 204
+cell 7 0 16
+cell 8 0 16
+cell 9 2 26
+cell 10 1 22
+cell 11 0 16
+cell 12 0 16
+cell 13 0 16
+cell 14 0 16
+cell 15 0 16
+scene text-texture
+bounds 7 11 34 32 4
+ink 119 492
+cell 0 9 52
+cell 1 4 32
+cell 2 1 20
+cell 3 0 16
+cell 4 23 110
+cell 5 58 248
+cell 6 21 100
+cell 7 0 16
+cell 8 0 16
+cell 9 2 26
+cell 10 0 16
+cell 11 0 16
+cell 12 0 16
+cell 13 0 16
+cell 14 0 16
+cell 15 0 16
+scene text-hatch
+bounds 7 11 34 32 4
+ink 119 492
+cell 0 9 52
+cell 1 4 32
+cell 2 1 20
+cell 3 0 16
+cell 4 23 110
+cell 5 58 248
+cell 6 21 100
+cell 7 0 16
+cell 8 0 16
+cell 9 2 26
+cell 10 0 16
+cell 11 0 16
+cell 12 0 16
+cell 13 0 16
+cell 14 0 16
+cell 15 0 16
+scene text-point-units
+bounds 7 11 34 32 4
+ink 119 492
+cell 0 9 52
+cell 1 4 32
+cell 2 1 20
+cell 3 0 16
+cell 4 23 110
+cell 5 58 248
+cell 6 21 100
+cell 7 0 16
+cell 8 0 16
+cell 9 2 26
+cell 10 0 16
+cell 11 0 16
+cell 12 0 16
+cell 13 0 16
+cell 14 0 16
+cell 15 0 16
+scene text-cjk-wrap
+bounds 6 5 37 53 4
+ink 308 1248
+cell 0 25 116
+cell 1 43 188
+cell 2 14 72
+cell 3 0 16
+cell 4 32 146
+cell 5 39 172
+cell 6 11 60
+cell 7 0 16
+cell 8 34 154
+cell 9 40 178
+cell 10 10 56
+cell 11 0 16
+cell 12 18 90
+cell 13 28 130
+cell 14 11 62
+cell 15 0 16
+scene text-private-file
+bounds 7 11 34 32 4
+ink 119 492
+cell 0 9 52
+cell 1 4 32
+cell 2 1 20
+cell 3 0 16
+cell 4 23 110
+cell 5 58 248
+cell 6 21 100
+cell 7 0 16
+cell 8 0 16
+cell 9 2 26
+cell 10 0 16
+cell 11 0 16
+cell 12 0 16
+cell 13 0 16
+cell 14 0 16
+cell 15 0 16
+scene text-empty
+bounds 64 64 -1 -1 4
+ink 0 16
+cell 0 0 16
+cell 1 0 16
+cell 2 0 16
+cell 3 0 16
+cell 4 0 16
+cell 5 0 16
+cell 6 0 16
+cell 7 0 16
+cell 8 0 16
+cell 9 0 16
+cell 10 0 16
+cell 11 0 16
+cell 12 0 16
+cell 13 0 16
+cell 14 0 16
+cell 15 0 16
+scene text-path-layout-clip
+bounds 9 11 19 21 4
+ink 45 198
+cell 0 11 60
+cell 1 4 34
+cell 2 0 16
+cell 3 0 16
+cell 4 19 92
+cell 5 11 60
+cell 6 0 16
+cell 7 0 16
+cell 8 0 16
+cell 9 0 16
+cell 10 0 16
+cell 11 0 16
+cell 12 0 16
+cell 13 0 16
+cell 14 0 16
+cell 15 0 16
+scene text-clear-type
+bounds 7 11 34 32 4
+ink 119 492
+cell 0 9 52
+cell 1 4 32
+cell 2 1 20
+cell 3 0 16
+cell 4 23 110
+cell 5 58 248
+cell 6 21 100
+cell 7 0 16
+cell 8 0 16
+cell 9 2 26
+cell 10 0 16
+cell 11 0 16
+cell 12 0 16
+cell 13 0 16
+cell 14 0 16
+cell 15 0 16

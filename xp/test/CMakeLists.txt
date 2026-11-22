@@ -35,6 +35,20 @@ if(NOT MINGW_CC OR NOT MINGW_CXX OR NOT MINGW_DLLTOOL)
 endif()
 set(FIXTURES ${CMAKE_CURRENT_BINARY_DIR})
 set(SOURCES ${CMAKE_CURRENT_SOURCE_DIR})
+if(Freetype_FOUND)
+    find_file(XP_TEST_FONT DejaVuSans.ttf PATHS /usr/share/fonts/truetype/dejavu NO_CMAKE_FIND_ROOT_PATH)
+    find_file(XP_TEST_BOLD_FONT DejaVuSans-Bold.ttf PATHS /usr/share/fonts/truetype/dejavu NO_CMAKE_FIND_ROOT_PATH)
+    find_file(XP_TEST_CJK_FONT DroidSansFallbackFull.ttf PATHS /usr/share/fonts/truetype/droid NO_CMAKE_FIND_ROOT_PATH)
+    if(XP_TEST_FONT)
+        list(APPEND GD_TEXT_DEFINES -DGD_TEXT_FONT="${XP_TEST_FONT}")
+        if(XP_TEST_BOLD_FONT)
+            list(APPEND GD_TEXT_DEFINES -DGD_TEXT_BOLD_FONT="${XP_TEST_BOLD_FONT}")
+        endif()
+        if(XP_TEST_CJK_FONT)
+            list(APPEND GD_TEXT_DEFINES -DGD_TEXT_CJK_FONT="${XP_TEST_CJK_FONT}")
+        endif()
+    endif()
+endif()
 add_custom_command(OUTPUT ${FIXTURES}/xp_c.dll ${FIXTURES}/xp_dep.dll
     COMMAND ${MINGW_DLLTOOL} -d ${SOURCES}/absent.def -l ${FIXTURES}/libabsent.a
     COMMAND ${MINGW_CC} -shared -O2 -o ${FIXTURES}/xp_c.dll ${SOURCES}/plugin.c
@@ -53,14 +67,15 @@ add_test(NAME xp_win32_static_cpp COMMAND win32_runner ${FIXTURES}/xp_static.dll
 
 add_custom_command(OUTPUT ${FIXTURES}/gdiplus_scenes.dll ${FIXTURES}/gdiplus_ref.exe
     COMMAND ${MINGW_CC} -shared -O2 -Wall -Wextra -Wl,--kill-at -o ${FIXTURES}/gdiplus_scenes.dll
-            ${SOURCES}/gdiplus_scenes.c -lgdiplus
+            ${GD_TEXT_DEFINES} ${SOURCES}/gdiplus_scenes.c -lgdiplus
     COMMAND ${MINGW_CC} -O2 -Wall -Wextra -o ${FIXTURES}/gdiplus_ref.exe
-            ${SOURCES}/gdiplus_ref.c ${SOURCES}/gdiplus_scenes.c -lgdiplus
+            ${GD_TEXT_DEFINES} ${SOURCES}/gdiplus_ref.c ${SOURCES}/gdiplus_scenes.c -lgdiplus
     DEPENDS gdiplus_scenes.c gdiplus_ref.c gdiplus_digest.h VERBATIM)
 add_custom_target(gdiplus_fixtures DEPENDS ${FIXTURES}/gdiplus_scenes.dll ${FIXTURES}/gdiplus_ref.exe)
 add_executable(gdiplus_test gdiplus_test.c)
 target_link_libraries(gdiplus_test PRIVATE xp)
 target_compile_options(gdiplus_test PRIVATE -Wall -Wextra)
+target_compile_options(gdiplus_test PRIVATE ${GD_TEXT_DEFINES})
 add_dependencies(gdiplus_test gdiplus_fixtures)
 add_test(NAME xp_gdiplus COMMAND gdiplus_test ${FIXTURES}/gdiplus_scenes.dll ${SOURCES}/gdiplus_expected.txt)
 
