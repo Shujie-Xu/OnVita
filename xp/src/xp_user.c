@@ -1396,10 +1396,7 @@ FN(MsgWaitForMultipleObjects) {
         int ready = !!(status & q->changed & A(4));
         result = 258;
         if (A(0) && (!A(2) || ready)) result = xp_wait_for(A(0), P(1), !!A(2), 0);
-        if (result != 258) {
-            if (ready && A(2) && result == 0) result = A(0);
-            break;
-        }
+        if (result != 258) break;
         if (ready && (!A(2) || !A(0))) { result = A(0); break; }
         if (now >= end) break;
         if (A(0) && next > now + 10) next = now + 10;
