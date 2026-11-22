@@ -296,6 +296,7 @@ Implements the SHL instruction and side effects.
 ****************************************************************************/
 static inline uint8_t shl8(x86emu_t *emu, uint8_t d, uint8_t s)
 {
+	if(!(s&0x1f)) return d;	// OnVita: a zero count keeps the flags
 	emu->df = d_shl8;
 	emu->op1 = d;
 
@@ -312,6 +313,7 @@ Implements the SHL instruction and side effects.
 ****************************************************************************/
 static inline uint16_t shl16(x86emu_t *emu, uint16_t d, uint8_t s)
 {
+	if(!(s&0x1f)) return d;	// OnVita: a zero count keeps the flags
 	emu->df = d_shl16;
 	emu->op1 = d;
 
@@ -327,6 +329,7 @@ Implements the SHL instruction and side effects.
 ****************************************************************************/
 static inline uint32_t shl32(x86emu_t *emu, uint32_t d, uint8_t s)
 {
+	if(!(s&0x1f)) return d;	// OnVita: a zero count keeps the flags
 	emu->df = d_shl32;
 	emu->op1 = d;
 
@@ -343,6 +346,7 @@ Implements the SHR instruction and side effects.
 ****************************************************************************/
 static inline uint8_t shr8(x86emu_t *emu, uint8_t d, uint8_t s)
 {
+	if(!(s&0x1f)) return d;	// OnVita: a zero count keeps the flags
 	emu->df = d_shr8;
 	emu->op1 = d;
 
@@ -359,6 +363,7 @@ Implements the SHR instruction and side effects.
 ****************************************************************************/
 static inline uint16_t shr16(x86emu_t *emu, uint16_t d, uint8_t s)
 {
+	if(!(s&0x1f)) return d;	// OnVita: a zero count keeps the flags
 	emu->df = d_shr16;
 	emu->op1 = d;
 
@@ -375,6 +380,7 @@ Implements the SHR instruction and side effects.
 ****************************************************************************/
 static inline uint32_t shr32(x86emu_t *emu, uint32_t d, uint8_t s)
 {
+	if(!(s&0x1f)) return d;	// OnVita: a zero count keeps the flags
 	RESET_FLAGS(emu);	// TODO: Defered this one?
 
 	emu->df = d_shr32;
@@ -393,6 +399,7 @@ Implements the SAR instruction and side effects.
 ****************************************************************************/
 static inline uint8_t sar8(x86emu_t *emu, uint8_t d, uint8_t s)
 {
+	if(!(s&0x1f)) return d;	// OnVita: a zero count keeps the flags
 	emu->df = d_sar8;
 	emu->op1 = d;
 
@@ -409,6 +416,7 @@ Implements the SAR instruction and side effects.
 ****************************************************************************/
 static inline uint16_t sar16(x86emu_t *emu, uint16_t d, uint8_t s)
 {
+	if(!(s&0x1f)) return d;	// OnVita: a zero count keeps the flags
 	emu->df = d_sar16;
 	emu->op1 = d;
 
@@ -425,6 +433,7 @@ Implements the SAR instruction and side effects.
 ****************************************************************************/
 static inline uint32_t sar32(x86emu_t *emu, uint32_t d, uint8_t s)
 {
+	if(!(s&0x1f)) return d;	// OnVita: a zero count keeps the flags
 	emu->df = d_sar32;
 	emu->op1 = d;
 

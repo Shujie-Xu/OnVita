@@ -116,7 +116,8 @@ typedef struct x86emu_s {
 #define EMUTYPE_SIGNAL  2
 
 //#define INTR_RAISE_DIV0(emu) {emu->error |= ERR_DIVBY0; emu->quit=1;}
-#define INTR_RAISE_DIV0(emu) {emu->error |= ERR_DIVBY0;} // should rise a SIGFPE and not quit
+void emit_div0(x86emu_t* emu, void* addr, int code);
+#define INTR_RAISE_DIV0(emu) {emu->error |= ERR_DIVBY0; emit_div0(emu, (void*)R_EIP, 0);}  // OnVita: raise it
 
 void applyFlushTo0(x86emu_t* emu);
 

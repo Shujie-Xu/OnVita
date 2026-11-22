@@ -328,6 +328,19 @@ void fpu_fxrstor(x86emu_t* emu, void* ed)
     memcpy(&emu->xmm[0], &p->XmmRegisters[0], sizeof(emu->xmm));
 }
 
+// OnVita: FPREM/FPREM1 as one exact, complete reduction (C2 = 0) with the low quotient bits in C0, C3, C1.
+void fpu_fprem(x86emu_t* emu, int nearest) {
+    int q;
+    double r = remquo(ST0.d, ST1.d, &q);
+    unsigned bits = q < 0 ? -q : q;
+    if (!nearest) { double t = fmod(ST0.d, ST1.d); if (t != r) --bits; r = t; }
+    ST0.d = r;
+    emu->sw.f.F87_C2 = 0;
+    emu->sw.f.F87_C1 = bits & 1;
+    emu->sw.f.F87_C3 = bits >> 1 & 1;
+    emu->sw.f.F87_C0 = bits >> 2 & 1;
+}
+
 void fpu_fxam(x86emu_t* emu) {
     emu->sw.f.F87_C1 = (ST0.ud[1]&0x80000000)?1:0;
     if((emu->fpu_stack<=0) || (emu->fpu_tags&0b11)) {
@@ -361,15 +374,7 @@ void fpu_fxam(x86emu_t* emu) {
         emu->sw.f.F87_C0 = 0;
         return;
     }
-    if((ST0.ud[1]&0x7FF00000)==0)
-    {
-        // denormals
-        emu->sw.f.F87_C3 = 1;
-        emu->sw.f.F87_C2 = 1;
-        emu->sw.f.F87_C0 = 0;
-        return;
-    }
-    // normal...
+    // normal: OnVita, a double denormal is a normal number in the 80-bit format
     emu->sw.f.F87_C3 = 0;
     emu->sw.f.F87_C2 = 1;
     emu->sw.f.F87_C0 = 0;

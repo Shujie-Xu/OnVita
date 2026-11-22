@@ -713,6 +713,7 @@ x86emurun:
                 ++tf_next;
             break;
         case 0x9E:                      /* SAHF */
+            CHECK_FLAGS(emu);   // OnVita: OF comes from the deferred flags
             tmp8u = emu->regs[_AX].byte[1];
             CONDITIONAL_SET_FLAG(tmp8u&0x01, F_CF);
             CONDITIONAL_SET_FLAG(tmp8u&0x04, F_PF);

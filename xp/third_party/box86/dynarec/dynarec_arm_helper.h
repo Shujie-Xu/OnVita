@@ -245,6 +245,16 @@
     MOVW(r, A);                             \
     RSB_COND_IMM8(cNE, r, r, 0)
 
+// OnVita: x86 packed shifts count with the whole unsigned low qword of Q, NEON with the signed low byte of each
+// lane: saturate the count to 127 and put it in every byte of quad scratch D.
+#define PACKED_SHIFT_COUNT(D, Q)    \
+    VQMOVN_U64(D, Q);               \
+    VQMOVN_U32(D, D);               \
+    VQMOVN_U16(D, D);               \
+    VMOV_8((D)+1, 127);             \
+    VMIN_U8(D, D, (D)+1);           \
+    VDUPQ_8(D, D, 0)
+
 // CALL will use x14 for the call address. Return value can be put in ret (unless ret is -1)
 // R0 will not be pushed/popd if ret is -2
 #define CALL(F, ret, M) call_c(dyn, ninst, F, x14, ret, M, 1)

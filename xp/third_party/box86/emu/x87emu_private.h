@@ -144,6 +144,7 @@ static inline double fpu_round(x86emu_t* emu, double d) {
 }
 
 void fpu_fxam(x86emu_t* emu);
+void fpu_fprem(x86emu_t* emu, int nearest);  // OnVita
 
 static inline void fpu_ftst(x86emu_t* emu) {
     emu->sw.f.F87_C1 = 0;

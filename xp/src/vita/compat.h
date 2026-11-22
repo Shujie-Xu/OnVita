@@ -9,8 +9,6 @@
 #include <stdlib.h>
 
 typedef void (*__sighandler_t)(int);
-typedef struct { const char* dli_fname; void* dli_fbase; const char* dli_sname; void* dli_saddr; } Dl_info;
-static inline int dladdr(const void* address, Dl_info* info) { (void)address; (void)info; return 0; }
 
 #define __libc_calloc calloc
 #define __libc_realloc realloc

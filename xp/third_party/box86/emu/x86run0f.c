@@ -440,6 +440,12 @@ uintptr_t Run0F(x86emu_t *emu, uintptr_t addr, int *step)
                         }
                     }
                     break;
+                case 0x0A:  /* PSIGND Gm, Em */  // OnVita: was missing
+                    nextop = F8;
+                    GET_EM;
+                    for (int i=0; i<2; ++i)
+                        GM.sd[i] = EM->sd[i] < 0 ? -GM.sd[i] : EM->sd[i] ? GM.sd[i] : 0;
+                    break;
                 case 0x0B:  /* PMULHRSW Gm, Em */
                     nextop = F8;
                     GET_EM;
@@ -715,7 +721,7 @@ uintptr_t Run0F(x86emu_t *emu, uintptr_t addr, int *step)
             nextop = F8;
             GET_EX;
             for(int i=0; i<4; ++i) {
-                if (isnan(GX.f[i]) || isnan(EX->f[i]) || isless(EX->f[i], GX.f[i]))
+                if (isnan(GX.f[i]) || isnan(EX->f[i]) || islessequal(EX->f[i], GX.f[i]))  // OnVita: equal picks the source
                     GX.f[i] = EX->f[i];
             }
             break;
@@ -729,7 +735,7 @@ uintptr_t Run0F(x86emu_t *emu, uintptr_t addr, int *step)
             nextop = F8;
             GET_EX;
             for(int i=0; i<4; ++i) {
-                if (isnan(GX.f[i]) || isnan(EX->f[i]) || isgreater(EX->f[i], GX.f[i]))
+                if (isnan(GX.f[i]) || isnan(EX->f[i]) || isgreaterequal(EX->f[i], GX.f[i]))  // OnVita
                     GX.f[i] = EX->f[i];
             }
             break;
@@ -879,6 +885,7 @@ uintptr_t Run0F(x86emu_t *emu, uintptr_t addr, int *step)
                     break;
                 case 4:                 /* PSRAW Em, Ib */
                     tmp8u = F8;
+                    if(tmp8u>15) tmp8u=15;  // OnVita: larger counts fill with the sign
                     for (int i=0; i<4; ++i) EM->sw[i] >>= tmp8u;
                     break;
                 case 6:                 /* PSLLW Em, Ib */
@@ -905,6 +912,7 @@ uintptr_t Run0F(x86emu_t *emu, uintptr_t addr, int *step)
                     break;
                 case 4:                 /* PSRAD Em, Ib */
                     tmp8u = F8;
+                    if(tmp8u>31) tmp8u=31;  // OnVita: larger counts fill with the sign
                     for (int i=0; i<2; ++i) EM->sd[i] >>= tmp8u;
                     break;
                 case 6:                 /* PSLLD Em, Ib */

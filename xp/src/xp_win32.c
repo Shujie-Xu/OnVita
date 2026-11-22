@@ -29,7 +29,12 @@ FN(HeapReAlloc) {
     if (q) { memcpy(q, P(2), old < A(3) ? old : A(3)); xp_free(P(2)); }
     return (uintptr_t)q;
 }
-FN(VirtualAlloc) { UNUSED; return (uintptr_t)xp_alloc((A(1) + 0xfff) & ~0xfffu); }
+FN(VirtualAlloc) {
+    UNUSED;
+    void* p = xp_alloc((A(1) + 0xfff) & ~0xfffu);
+    if (p && A(3) & 0xf0) xp_code(p, A(1));  // PAGE_EXECUTE*: the guest may generate code here
+    return (uintptr_t)p;
+}
 FN(VirtualFree) { UNUSED; if (A(2) & 0x8000) xp_free(P(0)); return 1; }
 
 // ---- thread local storage, single thread ----

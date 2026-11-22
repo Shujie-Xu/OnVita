@@ -173,8 +173,8 @@ uintptr_t dynarec660F(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int nins
                 VMOVD(v0+1, v1+1);
             } else {
                 SMREAD();
-                addr = geted(dyn, addr, ninst, nextop, &ed, x1, &fixedaddress, 1023-4, 3, 0, NULL);
-                VLDR_64(v0+1, ed, fixedaddress+4);
+                addr = geted(dyn, addr, ninst, nextop, &ed, x1, &fixedaddress, 1023-8, 3, 0, NULL);
+                VLDR_64(v0+1, ed, fixedaddress+8);  // OnVita: the high qword is at +8
             }
             break;
         case 0x16:
@@ -2316,10 +2316,7 @@ uintptr_t dynarec660F(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int nins
             GETGX(q0, 1);
             GETEX(q1, 0);
             v0 = fpu_get_scratch_quad(dyn);
-            VQMOVN_S64(v0, q1);
-            VQMOVN_S32(v0, v0);
-            VQMOVN_S16(v0, v0);
-            VDUPQ_8(v0, v0, 0); // only 8 bits are taken
+            PACKED_SHIFT_COUNT(v0, q1);  // OnVita
             VNEGNQ_8(v0, v0);   // because we want SHR and not SHL
             VSHLQ_U16(q0, q0, v0);
             break;
@@ -2329,10 +2326,7 @@ uintptr_t dynarec660F(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int nins
             GETGX(q0, 1);
             GETEX(q1, 0);
             v0 = fpu_get_scratch_quad(dyn);
-            VQMOVN_S64(v0, q1);
-            VQMOVN_S32(v0, v0);
-            VQMOVN_S16(v0, v0);
-            VDUPQ_8(v0, v0, 0); // only 8 bits are taken
+            PACKED_SHIFT_COUNT(v0, q1);  // OnVita
             VNEGNQ_8(v0, v0);   // because we want SHR and not SHL
             VSHLQ_U32(q0, q0, v0);
             break;
@@ -2342,10 +2336,7 @@ uintptr_t dynarec660F(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int nins
             GETGX(q0, 1);
             GETEX(q1, 0);
             v0 = fpu_get_scratch_quad(dyn);
-            VQMOVN_S64(v0, q1);
-            VQMOVN_S32(v0, v0);
-            VQMOVN_S16(v0, v0);
-            VDUPQ_8(v0, v0, 0); // only 8 bits are taken
+            PACKED_SHIFT_COUNT(v0, q1);  // OnVita
             VNEGNQ_8(v0, v0);   // because we want SHR and not SHL
             VSHLQ_U64(q0, q0, v0);
             break;
@@ -2489,10 +2480,7 @@ uintptr_t dynarec660F(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int nins
             GETGX(q0, 1);
             GETEX(q1, 0);
             v0 = fpu_get_scratch_quad(dyn);
-            VQMOVN_S64(v0, q1);
-            VQMOVN_S32(v0, v0);
-            VQMOVN_S16(v0, v0);
-            VDUPQ_8(v0, v0, 0); // only 8 bits are taken
+            PACKED_SHIFT_COUNT(v0, q1);  // OnVita
             VNEGNQ_8(v0, v0);   // because we want SHR and not SHL
             VSHLQ_S16(q0, q0, v0);
             break;
@@ -2502,10 +2490,7 @@ uintptr_t dynarec660F(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int nins
             GETGX(q0, 1);
             GETEX(q1, 0);
             v0 = fpu_get_scratch_quad(dyn);
-            VQMOVN_S64(v0, q1);
-            VQMOVN_S32(v0, v0);
-            VQMOVN_S16(v0, v0);
-            VDUPQ_8(v0, v0, 0); // only 8 bits are taken
+            PACKED_SHIFT_COUNT(v0, q1);  // OnVita
             VNEGNQ_8(v0, v0);   // because we want SHR and not SHL
             VSHLQ_S32(q0, q0, v0);
             break;
@@ -2636,10 +2621,7 @@ uintptr_t dynarec660F(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int nins
             GETGX(q0, 1);
             GETEX(q1, 0);
             v0 = fpu_get_scratch_quad(dyn);
-            VQMOVN_S64(v0, q1);
-            VQMOVN_S32(v0, v0);
-            VQMOVN_S16(v0, v0);
-            VDUPQ_8(v0, v0, 0); // only 8 bits are taken
+            PACKED_SHIFT_COUNT(v0, q1);  // OnVita
             VSHLQ_U16(q0, q0, v0);
             break;
         case 0xF2:
@@ -2648,10 +2630,7 @@ uintptr_t dynarec660F(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int nins
             GETGX(q0, 1);
             GETEX(q1, 0);
             v0 = fpu_get_scratch_quad(dyn);
-            VQMOVN_S64(v0, q1);
-            VQMOVN_S32(v0, v0);
-            VQMOVN_S16(v0, v0);
-            VDUPQ_8(v0, v0, 0); // only 8 bits are taken
+            PACKED_SHIFT_COUNT(v0, q1);  // OnVita
             VSHLQ_U32(q0, q0, v0);
             break;
         case 0xF3:
@@ -2660,10 +2639,7 @@ uintptr_t dynarec660F(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int nins
             GETGX(q0, 1);
             GETEX(q1, 0);
             v0 = fpu_get_scratch_quad(dyn);
-            VQMOVN_S64(v0, q1);
-            VQMOVN_S32(v0, v0);
-            VQMOVN_S16(v0, v0);
-            VDUPQ_8(v0, v0, 0); // only 8 bits are taken
+            PACKED_SHIFT_COUNT(v0, q1);  // OnVita
             VSHLQ_U64(q0, q0, v0);
             break;
         case 0xF4:

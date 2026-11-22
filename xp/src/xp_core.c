@@ -50,7 +50,8 @@ void xp_code(void* start, size_t size) {
     code_ranges[code_range_count].start = (uintptr_t)start;
     code_ranges[code_range_count++].end = (uintptr_t)start + size;
 #ifdef DYNAREC
-    setProtection((uintptr_t)start, size, 7);  // readable, writable, executable: may be translated
+    uintptr_t page = (uintptr_t)start & ~(uintptr_t)0xfff;  // setProtection loses the tail of unaligned ranges
+    setProtection(page, (uintptr_t)start + size - page, 7);  // readable, writable, executable: may be translated
 #endif
 }
 

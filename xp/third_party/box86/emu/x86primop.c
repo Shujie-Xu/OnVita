@@ -192,6 +192,7 @@ uint16_t aam16(x86emu_t *emu, uint8_t d, uint8_t base)
 
 	RESET_FLAGS(emu);
 
+	if (!base) { INTR_RAISE_DIV0(emu); return d; }  // OnVita: AAM 0 is a divide error
 	h = (uint16_t)(d / base);
 	l = (uint16_t)(d % base);
 	l |= (uint16_t)(h << 8);
@@ -200,7 +201,7 @@ uint16_t aam16(x86emu_t *emu, uint8_t d, uint8_t base)
 	CLEAR_FLAG(F_AF);
 	CLEAR_FLAG(F_OF);
 	CONDITIONAL_SET_FLAG(l & 0x80, F_SF);
-	CONDITIONAL_SET_FLAG(l == 0, F_ZF);
+	CONDITIONAL_SET_FLAG((l & 0xff) == 0, F_ZF);	// OnVita: from AL only
 	CONDITIONAL_SET_FLAG(PARITY(l & 0xff), F_PF);
     return l;
 }
@@ -861,6 +862,7 @@ Implements the SHLD instruction and side effects.
 uint16_t shld16 (x86emu_t *emu, uint16_t d, uint16_t fill, uint8_t s)
 {
 	unsigned int cnt, res, cf;
+	if(!(s&0x1f)) return d;	// OnVita: a zero count keeps the flags
 	RESET_FLAGS(emu);
 
 	s = s&0x1f;
@@ -903,6 +905,7 @@ Implements the SHLD instruction and side effects.
 uint32_t shld32 (x86emu_t *emu, uint32_t d, uint32_t fill, uint8_t s)
 {
 	unsigned int cnt, res, cf;
+	if(!(s&0x1f)) return d;	// OnVita: a zero count keeps the flags
 	RESET_FLAGS(emu);
 
 	s = s&0x1f;
@@ -932,6 +935,7 @@ Implements the SHRD instruction and side effects.
 uint16_t shrd16 (x86emu_t *emu, uint16_t d, uint16_t fill, uint8_t s)
 {
 	unsigned int cnt, res, cf;
+	if(!(s&0x1f)) return d;	// OnVita: a zero count keeps the flags
 	RESET_FLAGS(emu);
 
 	s = s&0x1f;
@@ -980,6 +984,7 @@ Implements the SHRD instruction and side effects.
 uint32_t shrd32 (x86emu_t *emu, uint32_t d, uint32_t fill, uint8_t s)
 {
 	unsigned int cnt, res, cf;
+	if(!(s&0x1f)) return d;	// OnVita: a zero count keeps the flags
 	RESET_FLAGS(emu);
 
 	s = s&0x1f;
@@ -1154,7 +1159,7 @@ void idiv8(x86emu_t *emu, uint8_t s)
 	div_t p = div(dvd, (int8_t)s);
 	quot = p.quot;
 	mod = p.rem;
-	if (abs(quot) > 0x7f) {
+	if (quot > 0x7f || quot < -0x80) {  // OnVita: -0x80 fits
 		INTR_RAISE_DIV0(emu);
 		return;
 	}
@@ -1178,7 +1183,7 @@ void idiv16(x86emu_t *emu, uint16_t s)
 	div_t p = div(dvd, (int16_t)s);
 	quot = p.quot;
 	mod = p.rem;
-	if (abs(quot) > 0x7fff) {
+	if (quot > 0x7fff || quot < -0x8000) {  // OnVita: -0x8000 fits
 		INTR_RAISE_DIV0(emu);
 		return;
 	}
@@ -1208,7 +1213,7 @@ void idiv32(x86emu_t *emu, uint32_t s)
 	lldiv_t p = lldiv(dvd, (int32_t)s);
 	quot = p.quot;
 	mod = p.rem;
-	if (llabs(quot) > 0x7fffffff) {
+	if (quot > 0x7fffffff || quot < -0x80000000LL) {  // OnVita: -0x80000000 fits
 		INTR_RAISE_DIV0(emu);
 		return;
 	}
