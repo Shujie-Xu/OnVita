@@ -44,6 +44,16 @@ def fixtures(stubs, core, output):
     (output / "xpk_guest_stream.inc").write_text(
         "// Extracted from pinned krkr2 SDK tjs.h; copyright W.Dee and contributors.\n"
         + "class tTJSBinaryStream {" + body + "};\n")
+    types = [t for _, result, params, _ in generator.extract(source, []) for t in [result] + params]
+    rows = generator.interface_table(Path(core).parents[2] / "plugins/win32/tp_stub.h", core,
+                                     [Path(stubs).parents[2]], types)
+    declarations = generator.class_sources((ROOT / "test/xpk_native.h").read_text())
+    for name in declarations:
+        methods = generator.parse_interface(name, declarations)
+        for method in methods:
+            method["supported"] = True
+        rows.append(dict(name=name, slots=methods, native=methods))
+    (output / "xpk_native_interfaces.inc").write_text(generator.generate_interfaces(rows))
 
 
 def plugin(clang, linker, sdk, output):

@@ -1,9 +1,32 @@
-#include "xpk_marshaller.h"
+#include "xpk.h"
+#include "tjsCommHead.h"
+#include "tjsNative.h"
+#include "tjsError.h"
+#include "tjsUtils.h"
+#include "StorageIntf.h"
+#include "XP3Archive.h"
+#include "EventIntf.h"
+#include "PluginImpl.h"
+#include "GraphicsLoaderIntf.h"
+#include "combase.h"
+#include "transhandler.h"
+#include <algorithm>
+#include <array>
+#include <cstdio>
+#include <cstring>
+#include <stdexcept>
+#include <vector>
 #include "tjsObject.h"
 
+using namespace TJS;
 namespace {
 void require(bool condition, const char* message) { if (!condition) throw std::runtime_error(message); }
 uint32_t address(const void* value) { return reinterpret_cast<uint32_t>(value); }
+uint32_t export_address(const char* name) {
+    uint32_t object = xpk_exporter(), result = 0, output = 0;
+    require(xp_call((*reinterpret_cast<uint32_t**>(object))[1], &result, 4, object, address(&name), address(&output), 1), "export query");
+    xpk_rethrow(); require(result && output, "export not registered"); return output;
+}
 uint32_t blob(std::initializer_list<uint8_t> bytes) {
     auto code = static_cast<uint8_t*>(xp_alloc(bytes.size()));
     std::copy(bytes.begin(), bytes.end(), code); xp_code(code, bytes.size()); return address(code);
@@ -58,10 +81,217 @@ uint64_t give_update_process(uint32_t* args, void*) {
     return 29;
 }
 void construct_variant(tTJSVariant* value) { new (value) tTJSVariant(); }
+iTJSDispatch2* expected_dispatch;
+bool throw_variant;
+void inspect_variant(tTJSVariant* value, iTJSDispatch2* context) {
+    require(value->AsObjectNoAddRef() == expected_dispatch && context == expected_dispatch, "typed variant/interface enter");
+    if (throw_variant) throw std::runtime_error("native variant exception");
+}
+tTJSVariant class_result(tTJSVariant*, const tTJSVariant& value) {
+    require(value.AsObjectNoAddRef() == expected_dispatch, "typed reference enter");
+    return tTJSVariant(expected_dispatch);
+}
+tTJSVariant& closure_argument(tTJSVariant* value, tTJSVariantClosure closure) {
+    require(closure.Object == expected_dispatch && closure.ObjThis == expected_dispatch, "by-value closure enter");
+    return *value;
+}
+double real_result(tTJSVariant*) { return 1.25; }
+unsigned graphic_registrations;
+void register_graphics(const ttstr&, tTVPGraphicLoadingHandlerForPlugin, tTVPGraphicHeaderLoadingHandlerForPlugin,
+                       tTVPGraphicSaveHandlerForPlugin, tTVPGraphicAcceptSaveHandler, void*) {
+    ++graphic_registrations;
+}
+uint64_t guest_stat(uint32_t* args, void*) {
+    if (!args[1]) return static_cast<uint32_t>(E_INVALIDARG);
+    auto words = reinterpret_cast<uint32_t*>(args[1]);
+    for (uint32_t i = 0; i < 18; ++i) words[i] = 0x1000 + i;
+    return static_cast<uint32_t>(args[2] ? E_FAIL : S_OK);
+}
+class NativeCom : public IStream {
+public:
+    ULONG references = 1;
+    HRESULT QueryInterface(REFIID, void**) override { return E_NOINTERFACE; }
+    ULONG AddRef() override { return ++references; }
+    ULONG Release() override { return --references; }
+    HRESULT Read(void* data, ULONG count, ULONG* read) override {
+        if (count) *static_cast<char*>(data) = 'x';
+        if (read) *read = count ? 1 : 0;
+        return S_OK;
+    }
+    HRESULT Write(const void*, ULONG, ULONG*) override { return E_NOTIMPL; }
+    HRESULT Seek(LARGE_INTEGER, DWORD, ULARGE_INTEGER*) override { return E_NOTIMPL; }
+    HRESULT SetSize(ULARGE_INTEGER) override { return E_NOTIMPL; }
+    HRESULT CopyTo(IStream*, ULARGE_INTEGER, ULARGE_INTEGER*, ULARGE_INTEGER*) override { return E_NOTIMPL; }
+    HRESULT Commit(DWORD) override { return E_NOTIMPL; }
+    HRESULT Revert() override { return E_NOTIMPL; }
+    HRESULT LockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) override { return E_NOTIMPL; }
+    HRESULT UnlockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) override { return E_NOTIMPL; }
+    HRESULT Stat(STATSTG* output, DWORD flags) override {
+        if (!output) return E_INVALIDARG;
+        std::memset(output, 0xab, sizeof *output);
+        output->cbSize.QuadPart = UINT64_C(0x123456789abcdef0);
+        output->grfStateBits = 0x87654321;
+        return flags ? E_FAIL : S_OK;
+    }
+    HRESULT Clone(IStream**) override { return E_NOTIMPL; }
+};
+class NativeDispatch : public tTJSDispatch {
+public:
+    bool failed = false;
+    iTJSNativeInstance* instance = nullptr;
+    virtual int Extra(int value) { return value + 1; }
+    virtual int Extra(double value) { return static_cast<int>(value) + 2; }
+    ~NativeDispatch() override = default;
+    tjs_error TJS_INTF_METHOD CreateNew(tjs_uint32, const tjs_char*, tjs_uint32*, iTJSDispatch2** output,
+                                      tjs_int, tTJSVariant**, iTJSDispatch2*) override {
+        if (!failed && output) *output = expected_dispatch;
+        return failed ? TJS_E_FAIL : TJS_S_OK;
+    }
+    tjs_error TJS_INTF_METHOD NativeInstanceSupport(tjs_uint32 flag, tjs_int32, iTJSNativeInstance** output) override {
+        if (flag == TJS_NIS_REGISTER) require(*output == instance, "native instance registration enter");
+        else if (!failed && output) *output = instance;
+        return failed ? TJS_E_FAIL : TJS_S_OK;
+    }
+    tjs_error TJS_INTF_METHOD FuncCall(tjs_uint32, const tjs_char*, tjs_uint32*, tTJSVariant*,
+                                     tjs_int count, tTJSVariant** args, iTJSDispatch2*) override {
+        if (count) require(count == 1 && args[0]->AsObjectNoAddRef() == expected_dispatch, "variant array enter");
+        return failed ? TJS_E_FAIL : TJS_S_OK;
+    }
+};
 class concrete : public tTJSDispatch, public iTVPStorageLister {
 public:
     void TJS_INTF_METHOD Add(const ttstr&) override {}
 };
+class NativeCall : public XpkThiscallFixture {
+public:
+    iTVPStorageLister* received = nullptr;
+    uint32_t Pointer(iTVPStorageLister* value) override { received = value; return 41; }
+    uint32_t Empty() override { return 42; }
+};
+class NextNativeCall : public NativeCall {
+public:
+    uint32_t Pointer(iTVPStorageLister* value) override { received = value; return 51; }
+    uint32_t Empty() override { return 52; }
+};
+class NativeStack : public XpkStackFixture {
+public:
+    uint32_t Value() override { return 62; }
+};
+void rejected_native(uint32_t target, uint32_t ecx, const std::initializer_list<uint32_t>& args, const char* message) {
+    uint64_t result;
+    require(!xp_call_ex(target, ecx, &result, args.size(), args.begin()), "unsafe foreign call must abort");
+    bool caught = false;
+    try { xpk_rethrow(); }
+    catch (const std::runtime_error& error) { caught = !std::strcmp(error.what(), message); }
+    require(caught, "foreign provenance failure message");
+}
+void native_provenance() {
+    const char* unknown = "xpk: foreign call has no matching typed native provenance";
+    const char* ambiguous = "xpk: ambiguous native call provenance";
+    NativeCall call;
+    concrete factory;
+    auto lister = static_cast<iTVPStorageLister*>(&factory);
+    xpk_to_guest("iTJSDispatch2 *", static_cast<iTJSDispatch2*>(&factory));
+    xpk_to_guest("XpkThiscallFixture *", &call);
+    auto table = *reinterpret_cast<uint32_t**>(&call);
+    uint32_t argument = address(lister);
+    uint64_t result;
+    require(xp_call_ex(table[1], address(&call), &result, 1, &argument) && result == 41 && call.received == lister,
+            "thiscall pointer-first argument may itself have native provenance");
+    require(xp_call_ex(table[2], address(&call), &result, 0, nullptr) && result == 42, "zero-argument thiscall");
+    uint8_t stale_code[] = {0x68,0x34,0x12,0xdc,0xfe,0xb9,0,0,0,0,0xb8,0,0,0,0,0xff,0xd0,0x83,0xc4,0x04,0xc3};
+    auto receiver = address(&call), target = table[2];
+    std::memcpy(stale_code + 6, &receiver, 4); std::memcpy(stale_code + 11, &target, 4);
+    auto stale = static_cast<uint8_t*>(xp_alloc(sizeof stale_code));
+    std::memcpy(stale, stale_code, sizeof stale_code); xp_code(stale, sizeof stale_code);
+    uint32_t narrow;
+    require(xp_call(address(stale), &narrow, 0) && narrow == 42, "zero-argument thiscall ignores unrelated high stack word");
+
+    NativeStack stack;
+    auto original = *reinterpret_cast<uint32_t**>(&stack);
+    std::array<uint32_t, 5> alias_table;
+    std::copy(original - 2, original + 3, alias_table.begin());
+    alias_table[3] = target;
+    *reinterpret_cast<uint32_t**>(&stack) = alias_table.data() + 2;
+    xpk_to_guest("XpkStackFixture *", &stack);
+    auto stack_receiver = address(&stack);
+    for (int i = 0; i < 2; ++i) {
+        require(xp_call_ex(target, 0xfedc5678, &result, 1, &stack_receiver) && result == 62, "shared target uses stack vtable adapter");
+        require(xp_call_ex(target, receiver, &result, 0, nullptr) && result == 42, "shared target retains ECX vtable adapter");
+    }
+    rejected_native(target, receiver, {stack_receiver}, ambiguous);
+    rejected_native(target, 0xfedc5678, {0xfedc1234}, unknown);
+    NativeCall unexposed;
+    require(xpk_to_host("XpkThiscallFixture *", address(&unexposed)) == &unexposed, "incoming native pointer retains identity");
+    rejected_native(target, address(&unexposed), {0xfedc1234}, unknown);
+
+    std::array<uint32_t, 6> duplicate_table;
+    std::copy(table - 2, table + 4, duplicate_table.begin());
+    duplicate_table[2] = target;
+    *reinterpret_cast<uint32_t**>(&call) = duplicate_table.data() + 2;
+    xpk_to_guest("XpkThiscallFixture *", &call);
+    rejected_native(target, receiver, {}, ambiguous);
+    *reinterpret_cast<uint32_t**>(&call) = table;
+    xpk_to_guest("XpkThiscallFixture *", &call);
+    *reinterpret_cast<uint32_t**>(&stack) = original;
+    xpk_to_guest("XpkStackFixture *", &stack);
+
+    guest_object guest(3);
+    auto proxy = static_cast<XpkThiscallFixture*>(xpk_to_host("XpkThiscallFixture *", address(&guest)));
+    require(xpk_to_guest("XpkThiscallFixture *", proxy) == address(&guest), "proxy unwrap precedes native registration");
+    rejected_native((*reinterpret_cast<uint32_t**>(proxy))[2], address(proxy), {}, unknown);
+    delete proxy;
+
+    alignas(NextNativeCall) uint8_t storage[sizeof(NextNativeCall)];
+    auto first = new (storage) NativeCall;
+    xpk_to_guest("XpkThiscallFixture *", first);
+    first->~NativeCall();
+    auto next = new (storage) NextNativeCall;
+    xpk_to_guest("XpkThiscallFixture *", next);
+    auto next_table = *reinterpret_cast<uint32_t**>(next);
+    require(xp_call_ex(next_table[2], address(next), &result, 0, nullptr) && result == 52, "typed re-exposure refreshes reused address and vtable");
+    uint32_t flags = 0;
+    require(xp_call_ex(next_table[0], address(next), &result, 1, &flags), "native nondeleting destructor");
+    rejected_native(next_table[2], address(next), {0xfedc1234}, unknown);
+    std::puts("PASS typed native provenance: pointer-first/zero-arg thiscall, stale/poison inputs, vtable/CC aliases, ambiguity, proxy unwrap and address reuse/destruction");
+}
+tTJSNativeClassMethodCallback nested_callback;
+bool catch_nested, nested_caught;
+void throw_engine(const tjs_char* message) { throw eTJSError(message); }
+void nested_engine() {
+    if (!catch_nested) { nested_callback(nullptr, 0, nullptr, nullptr); return; }
+    try { nested_callback(nullptr, 0, nullptr, nullptr); }
+    catch (const eTJSError& error) {
+        require(error.GetMessage() == ttstr(u"original engine exception"), "inner engine exception message");
+        nested_caught = true;
+    }
+}
+uint32_t callback_export(uint32_t target, uint32_t argument = 0, bool has_argument = false) {
+    uint8_t code[] = {0x68,0,0,0,0,0xb8,0,0,0,0,0xff,0xd0,0x31,0xc0,0xc3};
+    std::memcpy(code + 1, &argument, 4); std::memcpy(code + 6, &target, 4);
+    size_t offset = has_argument ? 0 : 5;
+    auto bytes = static_cast<uint8_t*>(xp_alloc(sizeof code - offset));
+    std::memcpy(bytes, code + offset, sizeof code - offset); xp_code(bytes, sizeof code - offset);
+    return address(bytes);
+}
+void nested_exceptions() {
+    xpk_add_export("void ::TVPThrowExceptionMessage(const tjs_char *)", reinterpret_cast<void*>(&throw_engine));
+    xpk_add_export("void ::TVPProcessApplicationMessages()", reinterpret_cast<void*>(&nested_engine));
+    auto entry = callback_export(export_address("void ::TVPThrowExceptionMessage(const tjs_char *)"), address(u"original engine exception"), true);
+    nested_callback = reinterpret_cast<tTJSNativeClassMethodCallback>(xpk_to_host("tTJSNativeClassMethodCallback", entry));
+    auto outer = reinterpret_cast<tTJSNativeClassMethodCallback>(xpk_to_host("tTJSNativeClassMethodCallback", callback_export(export_address("void ::TVPProcessApplicationMessages()"))));
+    auto succeeds = reinterpret_cast<tTJSNativeClassMethodCallback>(xpk_to_host("tTJSNativeClassMethodCallback", blob({0xb8,0x07,0,0,0,0xc3})));
+    for (int depth = 1; depth <= 3; ++depth) {
+        catch_nested = depth == 3;
+        bool caught = false;
+        try { (depth == 1 ? nested_callback : outer)(nullptr, 0, nullptr, nullptr); }
+        catch (const eTJSError& error) { caught = error.GetMessage() == ttstr(u"original engine exception"); }
+        require(caught && (depth != 3 || nested_caught), "outer engine exception type/message at nested boundary");
+        require(succeeds(nullptr, 0, nullptr, nullptr) == 7, "successful call after native exception");
+        xpk_rethrow();
+    }
+    std::puts("PASS original eTJSError type/message at depth 1/2, caught inner failure, and later successful calls");
+}
 void captured_error() { throw std::runtime_error("captured owner error"); }
 int reject(uint32_t, uint32_t*, uint64_t*) { xp_fail("test abort"); return -1; }
 }
@@ -71,6 +301,7 @@ namespace TJS { void TVPConsoleLog(const tjs_char*) {} }
 int main() {
     try {
         xp_init(); xpk_init();
+        nested_exceptions();
         guest_object dispatch(29);
         dispatch.slot(0) = xp_host("AddRef", ref_call, &dispatch, 0, XP_CDECL);
         dispatch.slot(1) = xp_host("Release", ref_call, nullptr, 0, XP_CDECL);
@@ -266,14 +497,145 @@ int main() {
         poison->Object = {reinterpret_cast<iTJSDispatch2*>(1), reinterpret_cast<iTJSDispatch2*>(1)};
         xpk_add_export("tTJSVariant::tTJSVariant()", reinterpret_cast<void*>(&construct_variant));
         uint32_t arg = address(destination);
-        guest_call(address(reinterpret_cast<void*>(&construct_variant)), &arg, std::make_index_sequence<1>{});
+        uint32_t result;
+        require(xp_call(export_address("tTJSVariant::tTJSVariant()"), &result, 1, arg), "constructor call");
         require(reinterpret_cast<tTJSVariant*>(destination)->Type() == tvtVoid, "constructor destination");
         reinterpret_cast<tTJSVariant*>(destination)->~tTJSVariant();
         concrete factory;
-        require(to_pointer(&factory) == address(&factory), "concrete factory result");
-        require(native_objects.count(address(static_cast<iTJSDispatch2*>(&factory))) &&
-                native_objects.count(address(static_cast<iTVPStorageLister*>(&factory))), "concrete interface bases");
-        std::puts("PASS test marshaller ignores poisoned constructor storage and registers concrete factory interface bases");
+        require(xpk_to_guest("iTJSDispatch2 *", static_cast<iTJSDispatch2*>(&factory)) == address(&factory), "concrete factory identity");
+        auto lister = static_cast<iTVPStorageLister*>(&factory);
+        ttstr filename(u"entry");
+        require(xp_call(**reinterpret_cast<uint32_t**>(lister), &result, 2, address(lister), address(&filename)), "concrete interface subobject call");
+        std::puts("PASS generated marshaller ignores poisoned constructor storage and discovers concrete interface subobjects");
+        native_provenance();
+
+        NativeCom native_com;
+        require(xpk_to_guest("IStream *", &native_com) == address(&native_com), "native COM typed exposure");
+        char byte = 0; ULONG read_count = 99;
+        auto read_target = (*reinterpret_cast<uint32_t**>(&native_com))[3];
+        require(xp_call(read_target, &result, 4, address(&native_com), address(&byte), 1, address(&read_count)) && result == S_OK && byte == 'x' && read_count == 1, "native COM stdcall");
+        require(xp_call(read_target, &result, 4, address(&native_com), 0, 0, address(&read_count)) && read_count == 0, "native COM empty Read and cached target");
+        std::puts("PASS guest calls native IStream stdcall, empty Read and cached dispatch");
+
+        guest_object com(14);
+        com.slot(12) = xp_host("Stat", guest_stat, nullptr, 3, XP_STDCALL);
+        auto com_proxy = static_cast<IStream*>(xpk_to_host("IStream *", address(&com)));
+        struct { uint32_t before[2]; STATSTG value; uint32_t after[2]; } guarded;
+        std::memset(&guarded, 0xcd, sizeof guarded);
+        require(com_proxy->Stat(&guarded.value, 0) == S_OK, "guest Stat success");
+        require(guarded.before[0] == 0xcdcdcdcd && guarded.after[0] == 0xcdcdcdcd && guarded.after[1] == 0xcdcdcdcd, "guest Stat bounds");
+        require(address(guarded.value.pwcsName) == 0x1000 && guarded.value.type == 0x1001 &&
+                guarded.value.cbSize.QuadPart == UINT64_C(0x100300001002) &&
+                guarded.value.grfStateBits == 0x1010 && guarded.value.reserved == 0x1011, "guest Stat fields and shifted tail");
+        uint32_t native_fields[14]; std::memcpy(native_fields, &guarded.value, sizeof native_fields);
+        for (uint32_t i = 0; i < 12; ++i) require(native_fields[i] == 0x1000 + i, "guest Stat common fields");
+        auto saved_stat = guarded.value;
+        require(com_proxy->Stat(&guarded.value, 1) == E_FAIL && !std::memcmp(&saved_stat, &guarded.value, sizeof saved_stat), "failed guest Stat output unchanged");
+        require(com_proxy->Stat(nullptr, 0) == E_INVALIDARG, "null guest Stat output");
+        uint32_t windows_stat[19]; std::fill(std::begin(windows_stat), std::end(windows_stat), 0xcdcdcdcd);
+        auto stat_target = (*reinterpret_cast<uint32_t**>(&native_com))[12];
+        require(xp_call(stat_target, &result, 3, address(&native_com), address(windows_stat), 0) && result == S_OK, "native Stat success");
+        require(windows_stat[2] == 0x9abcdef0 && windows_stat[3] == 0x12345678 && windows_stat[16] == 0x87654321 && windows_stat[18] == 0xcdcdcdcd, "native Stat Windows fields and bounds");
+        for (size_t i = 12; i < 16; ++i) require(!windows_stat[i], "native Stat absent CLSID is zero");
+        std::fill(std::begin(windows_stat), std::end(windows_stat), 0xcdcdcdcd);
+        require(xp_call(stat_target, &result, 3, address(&native_com), address(windows_stat), 1) && static_cast<HRESULT>(result) == E_FAIL, "native Stat failure");
+        for (auto word : windows_stat) require(word == 0xcdcdcdcd, "failed native Stat output unchanged");
+        require(xp_call(stat_target, &result, 3, address(&native_com), 0, 0) && static_cast<HRESULT>(result) == E_INVALIDARG, "null native Stat output");
+        std::puts("PASS IStream Stat Windows/native layouts, all fields, canaries, null and failed outputs in both directions");
+        require(xp_call((*reinterpret_cast<uint32_t**>(&native_com))[2], &result, 1, address(&native_com)) && !result, "terminal native Release");
+        rejected_native(read_target, 0xfedc5678, {address(&native_com), 0, 0, 0}, "xpk: foreign call has no matching typed native provenance");
+        xpk_to_guest("IStream *", &native_com);
+        require(xp_call(read_target, &result, 4, address(&native_com), 0, 0, address(&read_count)) && read_count == 0, "typed re-exposure after terminal Release");
+        std::puts("PASS terminal native Release retires provenance before address re-exposure");
+
+        dispatch.refs = 100;
+        expected_dispatch = static_cast<iTJSDispatch2*>(xpk_to_host("iTJSDispatch2 *", address(&dispatch)));
+        require(xpk_to_guest("iTJSDispatch2 *", &dispatch) == address(&dispatch), "already guest-layout object is not registered as native");
+        tTJSVariant_S shared{};
+        shared.vt = tvtObject;
+        shared.Object = {reinterpret_cast<iTJSDispatch2*>(address(&dispatch)), reinterpret_cast<iTJSDispatch2*>(address(&dispatch))};
+        const char* inspect_name = "void tTJSVariant::ChangeClosureObjThis(iTJSDispatch2 *)";
+        xpk_add_export(inspect_name, reinterpret_cast<void*>(&inspect_variant));
+        auto inspect = export_address(inspect_name);
+        require(xp_call(inspect, &result, 2, address(&shared), address(&dispatch)), "variant export");
+        require(address(shared.Object.Object) == address(&dispatch), "variant leave");
+        throw_variant = true;
+        require(!xp_call(inspect, &result, 2, address(&shared), address(&dispatch)), "exception aborts export");
+        require(address(shared.Object.Object) == address(&dispatch), "exception restores borrowed variant");
+        bool caught = false;
+        try { xpk_rethrow(); } catch (const std::runtime_error& error) { caught = !std::strcmp(error.what(), "native variant exception"); }
+        require(caught, "native exception parked"); throw_variant = false;
+        const char* class_name = "tTJSVariant tTJSVariant::operator ||(const tTJSVariant &) const";
+        xpk_add_export(class_name, reinterpret_cast<void*>(&class_result));
+        alignas(tTJSVariant) uint8_t class_output[sizeof(tTJSVariant)];
+        require(xp_call(export_address(class_name), &result, 3, address(class_output), address(&shared), address(&shared)), "hidden class result");
+        require(result == address(class_output) && address(reinterpret_cast<tTJSVariant_S*>(class_output)->Object.Object) == address(&dispatch), "hidden result EAX and conversion");
+        xpk_variant(class_output, true); reinterpret_cast<tTJSVariant*>(class_output)->~tTJSVariant();
+        const char* closure_name = "tTJSVariant & tTJSVariant::operator =(tTJSVariantClosure)";
+        xpk_add_export(closure_name, reinterpret_cast<void*>(&closure_argument));
+        require(xp_call(export_address(closure_name), &result, 3, address(&shared), address(&dispatch), address(&dispatch)) && result == address(&shared), "by-value closure and reference return");
+        xpk_add_export("tTVReal tTJSVariant::AsReal() const", reinterpret_cast<void*>(&real_result));
+        auto real = export_address("tTVReal tTJSVariant::AsReal() const");
+        double floating = 0;
+        uint8_t real_code[] = {0x6a,0,0xb8,0,0,0,0,0xff,0xd0,0xdd,0x1d,0,0,0,0,0xc3};
+        auto floating_address = address(&floating);
+        std::memcpy(real_code + 3, &real, 4); std::memcpy(real_code + 11, &floating_address, 4);
+        auto real_entry = static_cast<uint8_t*>(xp_alloc(sizeof real_code));
+        std::memcpy(real_entry, real_code, sizeof real_code); xp_code(real_entry, sizeof real_code);
+        require(xp_call(address(real_entry), &result, 0) && floating == 1.25, "x87 real result");
+        auto exporter = xpk_exporter();
+        require(xp_call((*reinterpret_cast<uint32_t**>(exporter))[1], &result, 4, exporter, 0, 0, 0) && result == 1, "empty export query");
+        const char* absent = "absent"; uint32_t absent_output = 1;
+        require(xp_call((*reinterpret_cast<uint32_t**>(exporter))[1], &result, 4, exporter, address(&absent), address(&absent_output), 1) && !result && !absent_output, "missing export query");
+        bool invalid_export = false;
+        try { xpk_add_export("absent", reinterpret_cast<void*>(&real_result)); } catch (const std::invalid_argument&) { invalid_export = true; }
+        require(invalid_export, "unknown export registration");
+        std::puts("PASS typed exports: variants/references, hidden class/EAX, by-value closure, x87 real, exception restore and empty/missing queries");
+
+        const char* graphics_name = "void ::TVPRegisterGraphicLoadingHandler(const ttstr &,tTVPGraphicLoadingHandlerForPlugin,tTVPGraphicHeaderLoadingHandlerForPlugin,tTVPGraphicSaveHandlerForPlugin,tTVPGraphicAcceptSaveHandler,void *)";
+        xpk_add_export(graphics_name, reinterpret_cast<void*>(&register_graphics));
+        auto graphics = export_address(graphics_name);
+        ttstr extension(TJS_W("test"));
+        require(xp_call(graphics, &result, 6, address(&extension), 0, 0, 0, 0, 0) && graphic_registrations == 1, "null missing-SDK callbacks pass unchanged");
+        auto native_callback = +[](void*, const ttstr&, iTJSDispatch2**) -> bool { return true; };
+        require(xp_call(graphics, &result, 6, address(&extension), 0, 0, 0, reinterpret_cast<uint32_t>(native_callback), 0) && graphic_registrations == 2, "native callback requires no guest wrapper");
+        for (unsigned argument = 1; argument <= 4; ++argument) {
+            uint32_t arguments[] = {address(&extension), 0, 0, 0, 0, 0};
+            arguments[argument] = function;
+            uint64_t callback_result;
+            require(!xp_call_ex(graphics, 0, &callback_result, 6, arguments), "typed crossing rejects SDK-absent guest callback");
+            bool rejected = false;
+            try { xpk_rethrow(); }
+            catch (const std::runtime_error& error) { rejected = !std::strcmp(error.what(), "xpk: callback declaration absent from SDK"); }
+            require(rejected && graphic_registrations == 2, "SDK-absent callback rejected before native function");
+        }
+        require(xp_call(graphics, &result, 6, address(&extension), 0, 0, 0, 0, 0) && graphic_registrations == 3, "callback rejection recovery");
+        std::puts("PASS typed export rejects all SDK-absent graphics callbacks, permits null/native callbacks and recovers");
+
+        NativeDispatch native_dispatch;
+        xpk_to_guest("iTJSDispatch2 *", &native_dispatch);
+        auto native_table = *reinterpret_cast<uint32_t**>(&native_dispatch);
+        auto out_dispatch = reinterpret_cast<iTJSDispatch2*>(1);
+        native_dispatch.failed = true;
+        require(xp_call(native_table[18], &result, 8, address(&native_dispatch), 0, 0, 0, address(&out_dispatch), 0, 0, 0) && TJS_FAILED(static_cast<tjs_error>(result)) && out_dispatch == reinterpret_cast<iTJSDispatch2*>(1), "failed native interface output not read");
+        native_dispatch.failed = false;
+        require(xp_call(native_table[18], &result, 8, address(&native_dispatch), 0, 0, 0, address(&out_dispatch), 0, 0, 0) && address(out_dispatch) == address(&dispatch), "native interface output unwrap");
+        auto input_variant = reinterpret_cast<tTJSVariant*>(&shared);
+        tTJSVariant* input_array[] = {input_variant};
+        for (bool failure : {false, true}) {
+            native_dispatch.failed = failure;
+            require(xp_call(native_table[2], &result, 8, address(&native_dispatch), 0, 0, 0, 0, 1, address(input_array), 0) && TJS_FAILED(static_cast<tjs_error>(result)) == failure && address(shared.Object.Object) == address(&dispatch), "variant array restore on success/failure");
+        }
+        require(xp_call(native_table[2], &result, 8, address(&native_dispatch), 0, 0, 0, 0, 0, 0, 0), "empty variant array");
+        guest_object guest_instance(3);
+        native_dispatch.instance = static_cast<iTJSNativeInstance*>(xpk_to_host("iTJSNativeInstance *", address(&guest_instance)));
+        auto instance_pointer = reinterpret_cast<iTJSNativeInstance*>(address(&guest_instance));
+        require(xp_call(native_table[25], &result, 4, address(&native_dispatch), TJS_NIS_REGISTER, 0, address(&instance_pointer)) && TJS_FAILED(static_cast<tjs_error>(result)) && address(instance_pointer) == address(&guest_instance), "failed registration restores instance");
+        instance_pointer = reinterpret_cast<iTJSNativeInstance*>(1);
+        require(xp_call(native_table[25], &result, 4, address(&native_dispatch), TJS_NIS_GETINSTANCE, 0, address(&instance_pointer)) && instance_pointer == reinterpret_cast<iTJSNativeInstance*>(1), "failed instance output untouched");
+        native_dispatch.failed = false;
+        require(xp_call(native_table[25], &result, 4, address(&native_dispatch), TJS_NIS_GETINSTANCE, 0, address(&instance_pointer)) && address(instance_pointer) == address(&guest_instance), "successful instance output unwrap");
+        std::puts("PASS native virtuals with destructor/overloads/extra slots, interface outputs, counted/empty variants and native-instance register/get success/failure");
 
         event.slot(0) = 0x1234;
         xp_foreign(reject); xpk_set_rethrow_hook(captured_error);

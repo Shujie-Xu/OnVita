@@ -14,8 +14,10 @@ static int foreign(uint32_t target, uint32_t* args, uint64_t* result) {
     if (target == integer || target == short_target) { *result = UINT64_C(0x1234567800000000) | args[0]; return 1; }
     if (target == real) { xp_return_real(1.5); return 0; }
     if (target == reentrant) {
+        CHECK(xp_guest_ecx() == 77);
         CHECK(xp_call_ex(method, 42, result, 1, args));
         CHECK(*result == UINT64_C(0x123456780000002a));
+        CHECK(xp_guest_ecx() == 77);
         return 1;
     }
     if (target == nested) {

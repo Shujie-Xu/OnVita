@@ -4820,6 +4820,8 @@ void tTVPStringStream::flush() {
         "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/x86/x86_plugin.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/../xp/src/xpk.cpp"
         "${yuri_generated_dir}/FuncStubs.cpp")
+    set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/../xp/src/xpk.cpp" PROPERTIES
+        COMPILE_DEFINITIONS "XPK_EXPORT_HEADER=\"krkrvita/plugin_exports.hpp\"")
 
     if(NOT IS_DIRECTORY "${KRKRVITA_EXTRANS_SOURCE_DIR}")
         message(FATAL_ERROR "Pinned Kirikiri extrans sources are unavailable")
