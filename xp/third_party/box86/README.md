@@ -7,9 +7,10 @@ they include are here, at their upstream paths below `src/`. The ELF loader, lib
 handling and everything else Linux-specific are left out; `src/xp_box86.c` supplies the few symbols they
 would have provided.
 
-Local changes are in `onvita.patch` (five files, all marked `OnVita` in the source):
+Local changes are in `onvita.patch` (six files, all marked `OnVita` in the source):
 
 - `emu/x86emu_private.h`, `dynarec/dynarec.c`, `dynarec/dynablock.c`: Vita uses `sigjmp_buf` like Android.
 - `include/dynarec_arm.h`: `CancelBlock` prototype matches its definition.
 - `custommem.c`: translated code is allocated from the Vita VM block; the mutexes are initialised before
-  the first allocation; no `dlsym` on Vita.
+  the first allocation. Vita lacks `dlfcn.h` and skips the `dlsym` call.
+- `emu/x86run_private.c`: Vita uses the existing `dladdr` fallback from `src/vita/compat.h`.

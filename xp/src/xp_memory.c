@@ -1,0 +1,445 @@
+// Windows heaps and a page-level virtual memory model. x86 code and data share host addresses.
+#include "xp_win32.h"
+#include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef __linux__
+#undef mprotect
+#include <sys/mman.h>
+#endif
+
+typedef struct heap heap;
+typedef struct block {
+    struct block *next, *prev;
+    heap* owner;
+    uint32_t size;
+} block;
+struct heap { heap* next; block* blocks; uint32_t limit, used; };
+enum { PROCESS_HEAP = 0x80, ZERO_MEMORY = 8, IN_PLACE_ONLY = 16 };
+static heap process_heap, *heaps = &process_heap;
+static pthread_mutex_t memory_lock = PTHREAD_MUTEX_INITIALIZER;
+
+uint32_t xp_heap_process(void) { return PROCESS_HEAP; }
+
+static heap* find_heap(uint32_t id) {
+    if (id == PROCESS_HEAP) return &process_heap;
+    for (heap* h = heaps; h != &process_heap; h = h->next) if (GUEST(h) == id) return h;
+    return NULL;
+}
+
+static void link_block(heap* h, block* b) {
+    b->prev = NULL;
+    b->next = h->blocks;
+    if (b->next) b->next->prev = b;
+    h->blocks = b;
+}
+
+static void unlink_block(heap* h, block* b) {
+    if (b->prev) b->prev->next = b->next;
+    else h->blocks = b->next;
+    if (b->next) b->next->prev = b->prev;
+}
+
+static uint32_t heap_alloc(uint32_t id, uint32_t flags, uint32_t size) {
+    pthread_mutex_lock(&memory_lock);
+    heap* h = find_heap(id);
+    uint32_t error = h ? WIN_NOT_ENOUGH_MEMORY : WIN_INVALID_HANDLE;
+    block* b = NULL;
+    if (h && size <= UINT32_MAX - sizeof *b && size <= UINT32_MAX - h->used &&
+        (!h->limit || size <= h->limit - h->used)) {
+        b = malloc(sizeof *b + (size ? size : 1));
+        if (b) {
+            b->owner = h;
+            b->size = size;
+            link_block(h, b);
+            h->used += size;
+        }
+    }
+    pthread_mutex_unlock(&memory_lock);
+    if (!b) return xp_error(error, 0);
+    if (flags & ZERO_MEMORY) memset(b + 1, 0, size);
+    return GUEST(b + 1);
+}
+
+void* xp_alloc(uint32_t size) { return (void*)(uintptr_t)heap_alloc(PROCESS_HEAP, ZERO_MEMORY, size); }
+
+static uint32_t heap_free(uint32_t id, void* ptr) {
+    pthread_mutex_lock(&memory_lock);
+    heap* h = find_heap(id);
+    block* b = ptr ? (block*)ptr - 1 : NULL;
+    if (!h || !b || b->owner != h) {
+        pthread_mutex_unlock(&memory_lock);
+        return xp_error(h ? WIN_INVALID_PARAMETER : WIN_INVALID_HANDLE, 0);
+    }
+    unlink_block(h, b);
+    h->used -= b->size;
+    pthread_mutex_unlock(&memory_lock);
+    free(b);
+    return 1;
+}
+
+FN(HeapAlloc) { return heap_alloc(A(0), A(1), A(2)); }
+FN(HeapFree) { return heap_free(A(0), P(2)); }
+FN(GetProcessHeap) { return PROCESS_HEAP; }
+FN(HeapSize) {
+    block* b = P(2) ? (block*)P(2) - 1 : NULL;
+    pthread_mutex_lock(&memory_lock);
+    heap* h = find_heap(A(0));
+    uint32_t size = h && b && b->owner == h ? b->size : UINT32_MAX;
+    pthread_mutex_unlock(&memory_lock);
+    return size == UINT32_MAX ? xp_error(WIN_INVALID_PARAMETER, size) : size;
+}
+
+FN(HeapReAlloc) {
+    block* b = P(2) ? (block*)P(2) - 1 : NULL;
+    uint32_t size = A(3), result = 0, error = WIN_INVALID_PARAMETER;
+    pthread_mutex_lock(&memory_lock);
+    heap* h = find_heap(A(0));
+    if (h && b && b->owner == h) {
+        uint32_t old = b->size, used = h->used - old;
+        error = WIN_NOT_ENOUGH_MEMORY;
+        if (size <= UINT32_MAX - sizeof *b && size <= UINT32_MAX - used &&
+            (!h->limit || size <= h->limit - used) && (!(A(1) & IN_PLACE_ONLY) || size <= old)) {
+            unlink_block(h, b);
+            block* grown = (A(1) & IN_PLACE_ONLY) ? b : realloc(b, sizeof *b + (size ? size : 1));
+            link_block(h, grown ? grown : b);
+            if (grown) {
+                grown->size = size;
+                h->used = used + size;
+                if ((A(1) & ZERO_MEMORY) && size > old) memset((char*)(grown + 1) + old, 0, size - old);
+                result = GUEST(grown + 1);
+            }
+        }
+    }
+    pthread_mutex_unlock(&memory_lock);
+    return result ? result : xp_error(error, 0);
+}
+
+FN(HeapCreate) {
+    if (A(2) && A(1) > A(2)) return xp_error(WIN_INVALID_PARAMETER, 0);
+    heap* h = calloc(1, sizeof *h);
+    if (!h) return xp_error(WIN_NOT_ENOUGH_MEMORY, 0);
+    h->limit = A(2);
+    pthread_mutex_lock(&memory_lock);
+    h->next = heaps;
+    heaps = h;
+    pthread_mutex_unlock(&memory_lock);
+    return GUEST(h);
+}
+
+FN(HeapDestroy) {
+    pthread_mutex_lock(&memory_lock);
+    heap** list = &heaps;
+    while (*list != &process_heap && GUEST(*list) != A(0)) list = &(*list)->next;
+    heap* h = *list;
+    if (h == &process_heap) { pthread_mutex_unlock(&memory_lock); return xp_error(WIN_INVALID_HANDLE, 0); }
+    *list = h->next;
+    pthread_mutex_unlock(&memory_lock);
+    for (block* b = h->blocks; b;) { block* next = b->next; free(b); b = next; }
+    free(h);
+    return 1;
+}
+
+FN(HeapValidate) {
+    int valid = 0;
+    pthread_mutex_lock(&memory_lock);
+    heap* h = find_heap(A(0));
+    if (h) {
+        valid = !P(2);
+        for (block* b = h->blocks; b && !valid; b = b->next) valid = b + 1 == P(2);
+    }
+    pthread_mutex_unlock(&memory_lock);
+    return valid;
+}
+
+FN(GetProcessHeaps) {
+    pthread_mutex_lock(&memory_lock);
+    uint32_t n = 0;
+    for (heap* h = heaps; h; h = h->next) {
+        if (P(1) && n < A(0)) ((uint32_t*)P(1))[n] = h == &process_heap ? PROCESS_HEAP : GUEST(h);
+        ++n;
+    }
+    pthread_mutex_unlock(&memory_lock);
+    return n;
+}
+
+FN(HeapSetInformation) {
+    if (A(1) == 1 && !A(0) && !P(2) && !A(3)) return 1; // process termination on corruption
+    if (A(1) == 0 && P(2) && A(3) >= 4 && !*(uint32_t*)P(2)) {
+        pthread_mutex_lock(&memory_lock);
+        int valid = find_heap(A(0)) != NULL;
+        pthread_mutex_unlock(&memory_lock);
+        if (valid) return 1;
+    }
+    return xp_error(WIN_NOT_SUPPORTED, 0);
+}
+
+typedef struct { uint32_t data, locks; } movable;
+static movable* move_handle(uint32_t value) { return (movable*)(uintptr_t)(value & ~1u); }
+
+FN(GlobalAlloc) {
+    uint32_t zero = A(0) & 0x40 ? ZERO_MEMORY : 0;
+    if (!(A(0) & 2)) return heap_alloc(PROCESS_HEAP, zero, A(1));
+    movable* h = calloc(1, sizeof *h);
+    if (!h) return xp_error(WIN_NOT_ENOUGH_MEMORY, 0);
+    if (A(1) && !(h->data = heap_alloc(PROCESS_HEAP, zero, A(1)))) { free(h); return 0; }
+    return GUEST(h) | 1;
+}
+
+FN(GlobalFree) {
+    if (!A(0)) return 0;
+    if (!(A(0) & 1)) return heap_free(PROCESS_HEAP, P(0)) ? 0 : A(0);
+    movable* h = move_handle(A(0));
+    if (h->data) heap_free(PROCESS_HEAP, (void*)(uintptr_t)h->data);
+    free(h);
+    return 0;
+}
+
+FN(GlobalLock) {
+    if (!A(0)) return xp_error(WIN_INVALID_HANDLE, 0);
+    if (!(A(0) & 1)) return A(0);
+    movable* h = move_handle(A(0));
+    if (!h->data) return xp_error(157, 0); // ERROR_DISCARDED
+    if (h->locks < 255) ++h->locks;
+    return h->data;
+}
+
+FN(GlobalUnlock) {
+    if (!A(0)) return xp_error(WIN_INVALID_HANDLE, 0);
+    if (!(A(0) & 1)) return xp_error(158, 0); // ERROR_NOT_LOCKED
+    movable* h = move_handle(A(0));
+    if (!h->locks) return xp_error(158, 0);
+    return --h->locks ? 1 : xp_error(0, 0);
+}
+
+FN(GlobalSize) {
+    if (!A(0)) return xp_error(WIN_INVALID_HANDLE, 0);
+    uint32_t data = (A(0) & 1) ? move_handle(A(0))->data : A(0);
+    if (!data) return 0;
+    uint32_t a[] = {PROCESS_HEAP, 0, data};
+    uint32_t size = HeapSize(a, NULL);
+    return size == UINT32_MAX ? 0 : size;
+}
+
+FN(GlobalFlags) {
+    if (!A(0)) return xp_error(WIN_INVALID_HANDLE, 0x8000);
+    if (!(A(0) & 1)) return 0;
+    movable* h = move_handle(A(0));
+    return h->locks | (h->data ? 0 : 0x4000);
+}
+
+FN(GlobalReAlloc) {
+    if (!A(0) || A(2) & 0x80) return xp_error(WIN_INVALID_PARAMETER, 0);
+    movable* h = (A(0) & 1) ? move_handle(A(0)) : NULL;
+    uint32_t data = h ? h->data : A(0), zero = A(2) & 0x40 ? ZERO_MEMORY : 0;
+    if (h && !A(1) && (A(2) & 2)) {
+        if (h->locks) return xp_error(WIN_INVALID_PARAMETER, 0);
+        if (data) heap_free(PROCESS_HEAP, (void*)(uintptr_t)data);
+        h->data = 0;
+        return A(0);
+    }
+    if (data) {
+        uint32_t flags = zero | ((!h && !(A(2) & 2)) || (h && h->locks) ? IN_PLACE_ONLY : 0);
+        uint32_t a[] = {PROCESS_HEAP, flags, data, A(1)};
+        data = HeapReAlloc(a, NULL);
+    } else data = heap_alloc(PROCESS_HEAP, zero, A(1));
+    if (!data || !h) return data;
+    h->data = data;
+    return A(0);
+}
+
+enum { PAGE = 4096, GRANULARITY = 65536, COMMIT = 0x1000, RESERVE = 0x2000,
+       DECOMMIT = 0x4000, RELEASE = 0x8000, FREE = 0x10000, PRIVATE = 0x20000 };
+typedef struct region {
+    struct region* next;
+    uint32_t base, pages, initial;
+    uint8_t protect[];
+} region;
+static region* regions;
+
+static region* find_region(uint32_t addr) {
+    for (region* r = regions; r; r = r->next)
+        if (addr - r->base < r->pages * PAGE) return r;
+    return NULL;
+}
+
+static void* reserve_pages(uint32_t addr, uint32_t size) {
+#ifdef __linux__
+    if (addr) {
+        void* want = (void*)(uintptr_t)addr;
+        void* p = mmap(want, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (p == want) return p;
+        if (p != MAP_FAILED) munmap(p, size);
+        return NULL;
+    }
+    if (size > UINT32_MAX - GRANULARITY) return NULL;
+    void* p = mmap(NULL, size + GRANULARITY, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) return NULL;
+    uint32_t head = (-GUEST(p)) & (GRANULARITY - 1);
+    char* base = (char*)p + head;
+    if (head) munmap(p, head);
+    munmap(base + size, GRANULARITY - head);
+    return base;
+#else
+    void* p = NULL;
+    if (addr || posix_memalign(&p, GRANULARITY, size)) return NULL;
+    return p;
+#endif
+}
+
+static void release_pages(void* addr, uint32_t size) {
+#ifdef __linux__
+    munmap(addr, size);
+#else
+    (void)size;
+    free(addr);
+#endif
+}
+
+static int commit_pages(region* r, uint32_t first, uint32_t count, uint32_t prot) {
+    char* addr = (char*)(uintptr_t)(r->base + first * PAGE);
+#ifdef __linux__
+    if (mprotect(addr, count * PAGE, PROT_READ | PROT_WRITE)) return 0;
+#endif
+    for (uint32_t i = 0; i < count; ++i) {
+        if (!r->protect[first + i]) memset(addr + i * PAGE, 0, PAGE);
+        r->protect[first + i] = prot;
+    }
+    if (prot & 0xf0) xp_code(addr, count * PAGE);
+    return 1;
+}
+
+static uint32_t page_span(uint32_t offset, uint32_t size) {
+    uint64_t span = (uint64_t)offset + size + PAGE - 1;
+    return size && span <= UINT32_MAX ? (uint32_t)span / PAGE : 0;
+}
+
+static int valid_protection(uint32_t p) { return p && p <= 0x80 && !(p & (p - 1)); }
+
+FN(VirtualAlloc) {
+    uint32_t addr = A(0), flags = A(2), prot = A(3), result = 0, error = WIN_INVALID_ADDRESS;
+    if (!valid_protection(prot) || !(flags & (COMMIT | RESERVE)) || flags & ~(COMMIT | RESERVE | 0x100000))
+        return xp_error(WIN_INVALID_PARAMETER, 0);
+    pthread_mutex_lock(&memory_lock);
+    region* r = addr ? find_region(addr) : NULL;
+    if ((flags & RESERVE) || (!addr && (flags & COMMIT))) {
+        uint32_t base = addr & ~(GRANULARITY - 1);
+        uint32_t pages = page_span(addr - base, A(1));
+        if (!pages) error = WIN_INVALID_PARAMETER;
+        if (pages && !r && (uint64_t)base + pages * (uint64_t)PAGE <= UINT32_MAX) {
+            r = calloc(1, sizeof *r + pages);
+            error = WIN_NOT_ENOUGH_MEMORY;
+            if (r) {
+                r->base = GUEST(reserve_pages(base, pages * PAGE));
+                r->pages = pages;
+                r->initial = prot;
+                if (r->base && (!(flags & COMMIT) || commit_pages(r, 0, pages, prot))) {
+                    r->next = regions;
+                    regions = r;
+                    result = r->base;
+                } else {
+                    if (r->base) release_pages((void*)(uintptr_t)r->base, pages * PAGE);
+                    free(r);
+                    if (base) error = WIN_INVALID_ADDRESS;
+                }
+            }
+        }
+    } else if (r) {
+        uint32_t first = (addr - r->base) / PAGE, count = page_span(addr & (PAGE - 1), A(1));
+        if (count && count <= r->pages - first && commit_pages(r, first, count, prot))
+            result = r->base + first * PAGE;
+    }
+    pthread_mutex_unlock(&memory_lock);
+    return result ? result : xp_error(error, 0);
+}
+
+FN(VirtualFree) {
+    uint32_t addr = A(0), size = A(1), flags = A(2);
+    if (flags != RELEASE && flags != DECOMMIT) return xp_error(WIN_INVALID_PARAMETER, 0);
+    pthread_mutex_lock(&memory_lock);
+    region** list = &regions;
+    while (*list && addr - (*list)->base >= (*list)->pages * PAGE) list = &(*list)->next;
+    region* r = *list;
+    int ok = 0;
+    if (r && flags == RELEASE && addr == r->base && !size) {
+        xp_invalidate_code(P(0), r->pages * PAGE);
+        release_pages(P(0), r->pages * PAGE);
+        *list = r->next;
+        free(r);
+        ok = 1;
+    } else if (r && flags == DECOMMIT) {
+        uint32_t first = (addr - r->base) / PAGE;
+        uint32_t count = !size && !first ? r->pages : page_span(addr & (PAGE - 1), size);
+        if (count && count <= r->pages - first) {
+            void* start = (void*)(uintptr_t)(r->base + first * PAGE);
+            xp_invalidate_code(start, count * PAGE);
+#ifdef __linux__
+            if (!mprotect(start, count * PAGE, PROT_NONE)) {
+                madvise(start, count * PAGE, MADV_DONTNEED);
+#endif
+                memset(r->protect + first, 0, count);
+                ok = 1;
+#ifdef __linux__
+            }
+#endif
+        }
+    }
+    pthread_mutex_unlock(&memory_lock);
+    return ok ? 1 : xp_error(WIN_INVALID_ADDRESS, 0);
+}
+
+FN(VirtualProtect) {
+    if (!P(3) || !valid_protection(A(2))) return xp_error(WIN_INVALID_PARAMETER, 0);
+    pthread_mutex_lock(&memory_lock);
+    region* r = find_region(A(0));
+    int ok = 0;
+    if (r) {
+        uint32_t first = (A(0) - r->base) / PAGE, count = page_span(A(0) & (PAGE - 1), A(1));
+        if (count && count <= r->pages - first && !memchr(r->protect + first, 0, count)) {
+            *(uint32_t*)P(3) = r->protect[first];
+            memset(r->protect + first, A(2), count);
+            if (A(2) & 0xf0) xp_code((void*)(uintptr_t)(r->base + first * PAGE), count * PAGE);
+            ok = 1;
+        }
+    }
+    pthread_mutex_unlock(&memory_lock);
+    return ok ? 1 : xp_error(WIN_INVALID_ADDRESS, 0);
+}
+
+FN(VirtualQuery) {
+    if (!P(1) || A(2) < 28) return xp_error(WIN_INVALID_PARAMETER, 0);
+    uint32_t addr = A(0) & ~(PAGE - 1), info[7] = {addr, 0, 0, 0, FREE, 0, 0};
+    pthread_mutex_lock(&memory_lock);
+    region* r = find_region(addr);
+    if (r) {
+        uint32_t first = (addr - r->base) / PAGE, end = first + 1, prot = r->protect[first];
+        while (end < r->pages && r->protect[end] == prot) ++end;
+        info[1] = r->base; info[2] = r->initial; info[3] = (end - first) * PAGE;
+        info[4] = prot ? COMMIT : RESERVE; info[5] = prot; info[6] = PRIVATE;
+    } else {
+        uint64_t bound = UINT64_C(1) << 32;
+        for (r = regions; r; r = r->next) if (r->base > addr && r->base < bound) bound = r->base;
+        info[3] = bound - addr > UINT32_MAX ? UINT32_MAX : (uint32_t)(bound - addr);
+    }
+    pthread_mutex_unlock(&memory_lock);
+    memcpy(P(1), info, sizeof info);
+    return sizeof info;
+}
+
+FN(FlushInstructionCache) {
+    if (A(0) != UINT32_MAX || !P(1) || !A(2)) return xp_error(WIN_INVALID_PARAMETER, 0);
+    xp_invalidate_code(P(1), A(2));
+    xp_code(P(1), A(2));
+    return 1;
+}
+
+xp_win_api xp_memory_api[] = {
+    API(GetProcessHeap, 0), API(GetProcessHeaps, 2), API(HeapAlloc, 3), API(HeapFree, 3), API(HeapSize, 3),
+    API(HeapReAlloc, 4), API(HeapCreate, 3), API(HeapDestroy, 1), API(HeapValidate, 3), API(HeapSetInformation, 4),
+    API(GlobalAlloc, 2), API(GlobalReAlloc, 3), API(GlobalFree, 1), API(GlobalLock, 1), API(GlobalUnlock, 1),
+    API(GlobalSize, 1), API(GlobalFlags, 1), ALIAS(LocalAlloc, GlobalAlloc, 2), ALIAS(LocalReAlloc, GlobalReAlloc, 3),
+    ALIAS(LocalFree, GlobalFree, 1), ALIAS(LocalLock, GlobalLock, 1), ALIAS(LocalUnlock, GlobalUnlock, 1),
+    ALIAS(LocalSize, GlobalSize, 1), ALIAS(LocalFlags, GlobalFlags, 1),
+    API(VirtualAlloc, 4), API(VirtualFree, 3), API(VirtualProtect, 4), API(VirtualQuery, 3), API(FlushInstructionCache, 3),
+    END
+};

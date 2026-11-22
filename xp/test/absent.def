@@ -1,0 +1,3 @@
+LIBRARY xp_absent.dll
+EXPORTS
+    MissingForTest
