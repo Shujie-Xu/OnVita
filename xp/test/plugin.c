@@ -97,6 +97,17 @@ static int strings(void) {
     return 0;
 }
 
+typedef struct {
+    HANDLE ready, exit;
+    DWORD slot;
+} fls_worker_args;
+
+static DWORD WINAPI fls_worker(void* input) {
+    fls_worker_args* params = input;
+    if (!FlsSetValue(params->slot, (void*)42) || !SetEvent(params->ready)) return 1;
+    return WaitForSingleObject(params->exit, 2000);
+}
+
 static int threading(void) {
     SLIST_HEADER list;
     SLIST_ENTRY one, two;
@@ -123,6 +134,16 @@ static int threading(void) {
     CHECK(GetExitCodeThread(thread, &code) && code == 42 && cleaned == 1);
     CHECK(TlsGetValue(tls) == (void*)18 && CloseHandle(thread) && CloseHandle(second) && CloseHandle(signal_event));
     DeleteCriticalSection(&cs);
+    fls_worker_args params = {CreateEventA(NULL, TRUE, FALSE, NULL), CreateEventA(NULL, TRUE, FALSE, NULL),
+                             FlsAlloc(cleanup)};
+    CHECK(params.ready && params.exit && params.slot != FLS_OUT_OF_INDEXES);
+    CHECK(FlsSetValue(params.slot, (void*)42));
+    thread = CreateThread(NULL, 0, fls_worker, &params, 0, NULL);
+    CHECK(thread && WaitForSingleObject(params.ready, 2000) == WAIT_OBJECT_0);
+    CHECK(FlsFree(params.slot) && cleaned == 3);
+    CHECK(SetEvent(params.exit) && WaitForSingleObject(thread, 2000) == WAIT_OBJECT_0 && cleaned == 3);
+    CHECK(GetExitCodeThread(thread, &code) && code == WAIT_OBJECT_0);
+    CHECK(CloseHandle(thread) && CloseHandle(params.ready) && CloseHandle(params.exit));
     HANDLE locks[] = {CreateMutexA(NULL, TRUE, NULL), CreateSemaphoreA(NULL, 0, 1, NULL)};
     CHECK(locks[0] && locks[1] && ReleaseSemaphore(locks[1], 1, NULL));
     CHECK(WaitForMultipleObjects(2, locks, TRUE, 50) == WAIT_OBJECT_0);

@@ -11,7 +11,8 @@
 enum { TLS_INLINE = 64, TLS_SLOTS = 1088, FLS_SLOTS = 128 };
 typedef struct { uint32_t generation, callback; int used; } slot;
 typedef struct { uint32_t generation, value; } slot_value;
-typedef struct {
+typedef struct thread_slots {
+    struct thread_slots* next;
     slot_value tls[TLS_INLINE], fls[FLS_SLOTS];
     slot_value* expansion;
 } thread_slots;
@@ -19,21 +20,30 @@ static pthread_mutex_t slot_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_once_t slot_once = PTHREAD_ONCE_INIT;
 static pthread_key_t slot_key;
 static slot tls_slots[TLS_SLOTS], fls_slots[FLS_SLOTS];
+static thread_slots* slot_threads;
 
 static void slots_destroy(void* data) {
     thread_slots* t = data;
+    pthread_mutex_lock(&slot_lock);
+    thread_slots** link = &slot_threads;
+    while (*link != t) link = &(*link)->next;
+    *link = t->next;
+    pthread_mutex_unlock(&slot_lock);
     free(t->expansion);
     free(t);
 }
 
 static void slots_init(void) { if (pthread_key_create(&slot_key, slots_destroy)) abort(); }
 
+// Caller holds slot_lock across lookup and update.
 static slot_value* thread_slot(int fls, uint32_t i) {
     pthread_once(&slot_once, slots_init);
     thread_slots* t = pthread_getspecific(slot_key);
     if (!t) {
         t = calloc(1, sizeof *t);
         if (!t || pthread_setspecific(slot_key, t)) { free(t); return NULL; }
+        t->next = slot_threads;
+        slot_threads = t;
     }
     if (fls) return &t->fls[i];
     if (i < TLS_INLINE) return &t->tls[i];
@@ -61,12 +71,33 @@ static uint32_t slot_free(int fls, uint32_t i) {
     pthread_mutex_lock(&slot_lock);
     slot* s = (fls ? fls_slots : tls_slots) + i;
     if (!s->used) { pthread_mutex_unlock(&slot_lock); return xp_error(WIN_INVALID_PARAMETER, 0); }
+    uint32_t callback = s->callback;
+    uint32_t* values = NULL;
+    size_t count_values = 0;
+    if (callback) {
+        for (thread_slots* t = slot_threads; t; t = t->next) {
+            slot_value* v = &t->fls[i];
+            if (v->generation == s->generation && v->value) ++count_values;
+        }
+        if (count_values) {
+            values = malloc(count_values * sizeof *values);
+            if (!values) {
+                pthread_mutex_unlock(&slot_lock);
+                return xp_error(WIN_NOT_ENOUGH_MEMORY, 0);
+            }
+            size_t n = 0;
+            for (thread_slots* t = slot_threads; t; t = t->next) {
+                slot_value* v = &t->fls[i];
+                if (v->generation != s->generation || !v->value) continue;
+                values[n++] = v->value;
+                v->value = 0;
+            }
+        }
+    }
     s->used = 0;
-    slot_value* v = fls && s->callback ? thread_slot(1, i) : NULL;
-    uint32_t callback = s->callback, value = v && v->generation == s->generation ? v->value : 0;
-    if (v) v->value = 0;
     pthread_mutex_unlock(&slot_lock);
-    if (value) xp_callv(callback, NULL, 1, &value);
+    for (size_t n = 0; n < count_values; ++n) xp_callv(callback, NULL, 1, &values[n]);
+    free(values);
     return 1;
 }
 
@@ -74,17 +105,18 @@ static uint32_t slot_get_set(int fls, uint32_t i, int set, uint32_t value) {
     if (i >= (fls ? FLS_SLOTS : TLS_SLOTS)) return xp_error(WIN_INVALID_PARAMETER, 0);
     pthread_mutex_lock(&slot_lock);
     slot s = (fls ? fls_slots : tls_slots)[i];
-    pthread_mutex_unlock(&slot_lock);
-    if (!s.used) return xp_error(WIN_INVALID_PARAMETER, 0);
+    if (!s.used) { pthread_mutex_unlock(&slot_lock); return xp_error(WIN_INVALID_PARAMETER, 0); }
     slot_value* v = thread_slot(fls, i);
-    if (!v) return xp_error(WIN_NOT_ENOUGH_MEMORY, 0);
+    if (!v) { pthread_mutex_unlock(&slot_lock); return xp_error(WIN_NOT_ENOUGH_MEMORY, 0); }
     uint32_t* actual = !fls && i < TLS_INLINE ? (uint32_t*)(xp_teb() + 0xe10) + i : &v->value;
     if (v->generation != s.generation) {
         v->generation = s.generation;
         *actual = 0;
     }
-    if (set) { *actual = value; return 1; }
-    return xp_error(0, *actual);
+    if (set) *actual = value;
+    else value = *actual;
+    pthread_mutex_unlock(&slot_lock);
+    return set ? 1 : xp_error(0, value);
 }
 
 void xp_fls_cleanup(void) {
@@ -94,13 +126,14 @@ void xp_fls_cleanup(void) {
     for (unsigned i = 0; i < FLS_SLOTS; ++i) {
         pthread_mutex_lock(&slot_lock);
         slot s = fls_slots[i];
-        pthread_mutex_unlock(&slot_lock);
         slot_value* v = &t->fls[i];
+        uint32_t value = 0;
         if (s.used && s.callback && v->generation == s.generation && v->value) {
-            uint32_t value = v->value;
+            value = v->value;
             v->value = 0;
-            xp_callv(s.callback, NULL, 1, &value);
         }
+        pthread_mutex_unlock(&slot_lock);
+        if (value) xp_callv(s.callback, NULL, 1, &value);
     }
 }
 
