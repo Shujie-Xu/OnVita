@@ -4818,6 +4818,7 @@ void tTVPStringStream::flush() {
         COMPILE_OPTIONS "-fpermissive;-w")
     list(APPEND yuri_plugin_sources
         "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/x86/x86_plugin.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../xp/src/xpk.cpp"
         "${yuri_generated_dir}/FuncStubs.cpp")
 
     if(NOT IS_DIRECTORY "${KRKRVITA_EXTRANS_SOURCE_DIR}")
@@ -5584,7 +5585,12 @@ static void TVPInitRippleTransformFuncs()
         BOOST_LITTLE_ENDIAN=1)
     set(Boost_USE_STATIC_RUNTIME ON)
     find_package(Boost COMPONENTS iostreams filesystem system REQUIRED NO_MODULE)
+    # xpk's interface tables are generated from this engine's headers, and xpk.cpp is built with them
+    # here so that it sees every class exactly as the engine does.
+    set(XPK_ENGINE_SOURCE "${yuri_core}" CACHE PATH "" FORCE)
     add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../xp" xp EXCLUDE_FROM_ALL)
+    add_dependencies(krkrvita-yuri-plugins xpk_tables)
+    target_include_directories(krkrvita-yuri-plugins PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/xp")
     target_link_libraries(krkrvita-yuri-plugins PUBLIC
         xp
         krkrvita-yuri-environ

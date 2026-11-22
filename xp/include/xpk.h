@@ -2,6 +2,8 @@
 #pragma once
 #include "xp.h"
 
+// Whether values of this type are converted at all; the others pass through unchanged.
+bool xpk_converts(const char* type);
 void* xpk_to_host(const char* type, uint32_t value);
 uint32_t xpk_to_guest(const char* type, void* value);
 void xpk_variant(void* value, bool into_host);

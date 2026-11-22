@@ -1,0 +1,27 @@
+# Fetches the Kirikiri 2 plugin SDK headers that x86 plugins were compiled against.
+set(XPK_SDK_ROOT "${CMAKE_CURRENT_BINARY_DIR}/_deps/xpk-sdk")
+set(sdk_files plugins/win32/tp_stub.h plugins/win32/tp_stub.cpp core/tjs2/tjs.h)
+set(sdk_hashes 65adf63a99b2c56bab6aee9ad6cc0021e223f77ba2e780256ed650fad5200f69
+    06a1cbb91353f8d1e2910dee101a7204546a000cbd20333297370a1c426fd988
+    3e32ba482f25c92b09c9cb8e75e2a7b45c43ecb95b8ff01c1fb6b3345292e00f)
+foreach(index RANGE 0 2)
+    list(GET sdk_files ${index} file)
+    list(GET sdk_hashes ${index} expected)
+    if(NOT EXISTS "${XPK_SDK_ROOT}/${file}")
+        get_filename_component(parent "${XPK_SDK_ROOT}/${file}" DIRECTORY)
+        file(MAKE_DIRECTORY "${parent}")
+        file(DOWNLOAD "https://raw.githubusercontent.com/krkrz/krkr2/dec49af97e174d31059c3ccd7efc700ba3c6b788/kirikiri2/branches/2.32stable/kirikiri2/src/${file}"
+            "${XPK_SDK_ROOT}/${file}" STATUS status TLS_VERIFY ON)
+        list(GET status 0 error)
+        if(error)
+            file(REMOVE "${XPK_SDK_ROOT}/${file}")
+            message(FATAL_ERROR "SDK download failed: ${status}")
+        endif()
+    endif()
+    file(SHA256 "${XPK_SDK_ROOT}/${file}" actual)
+    if(NOT actual STREQUAL expected)
+        message(FATAL_ERROR "Pinned SDK checksum mismatch: ${file}")
+    endif()
+endforeach()
+set(XPK_SDK_HEADER "${XPK_SDK_ROOT}/plugins/win32/tp_stub.h")
+set(XPK_SDK_CORE_HEADER "${XPK_SDK_ROOT}/core/tjs2/tjs.h")
