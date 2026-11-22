@@ -180,7 +180,8 @@ unsupported; there is no guest-layout native façade in xpk.
 
 Callbacks use process-lifetime runtime host-code trampolines with no fixed slot limit.
 Hash maps preserve per-type identity and reverse unwrapping; one typed entry handles each
-C++ callback type. The shared current-context pointer assumes single-threaded xpk use.
+C++ callback type. A shared assembly entry preserves the host arguments and selects the
+trampoline's context in thread-local storage before entering the typed callback.
 `xp_host_code` copies host instructions into aligned executable memory, allocated in chunks
 under a mutex (separate 1 MiB VM chunks on Vita, leaving the dynarec's block untouched).
 Empty input or allocation failure returns null.
@@ -195,7 +196,16 @@ reference. Forwarded host AddRef/Release pairs track host ownership locally for 
 Release; the last such Release retires the proxy, even if the plugin retains its own reference.
 Count-returning Release retires at guest count zero. Destruct and deleting destructors retire
 their proxies. Interfaces without lifetime methods remain borrowed/cached; module-unload teardown
-is not implemented. Trampolines and identity maps are single-threaded.
+is not implemented. Cache hits remain borrowed and do not acquire references: a borrowed proxy
+is valid only while an owner holds a reference, including during concurrent calls.
+
+One reader/writer lock protects the proxy, callback, native-provenance and export registries.
+Warm lookups use shared access; registration and retirement use exclusive access. Dispatch
+copies its adapter before releasing the lock and never holds it across native or guest calls.
+Explicit proxy AddRef/Release accounting is atomic, with retirement re-checked under the lock;
+exception state and callback selection are per thread. Callers still own the lifetime and
+synchronization of objects, variants, closures and buffers passed concurrently. Registry locking
+does not make guest/native object implementations thread-safe or permit concurrent module unload.
 
 An aborted guest call throws on the host. Install `xpk_set_rethrow_hook` to rethrow the engine
 marshaller's captured exception before xpk falls back to its generic runtime error. Deleting a

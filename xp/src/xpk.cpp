@@ -1,13 +1,16 @@
 #include "xpk.h"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <exception>
 #include <cxxabi.h>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <stdexcept>
+#include <shared_mutex>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -68,6 +71,7 @@ static_assert(alignof(packed_numbers) == 4 && sizeof(packed_numbers) == 20);
 static_assert(offsetof(packed_numbers, integer) == 4 && offsetof(packed_numbers, real) == 12);
 
 namespace {
+std::shared_mutex registry_mutex;
 template<class T> using bare = std::remove_cv_t<std::remove_reference_t<T>>;
 template<class T> constexpr bool callback = std::is_pointer_v<T> && std::is_function_v<std::remove_pointer_t<T>>;
 template<class T> constexpr bool class_value = std::is_class_v<bare<T>> && !std::is_reference_v<T>;
@@ -92,7 +96,7 @@ template<class T> constexpr size_t callback_words() {
 }
 thread_local std::exception_ptr pending;
 void park_exception() noexcept { if (!pending) pending = std::current_exception(); }
-void (*rethrow_hook)() = nullptr;
+std::atomic<void(*)()> rethrow_hook{nullptr};
 template<class T> struct interface_type { static constexpr int id = -1; };
 template<class T> struct proxy;
 #define XPK_INTERFACE_DECLS
@@ -110,7 +114,7 @@ struct proxy_state {
     int interface;
     void* native;
     void (*dispose)(proxy_state*);
-    uint32_t references = 0;
+    std::atomic<uint32_t> references{0};
     bool retired = false;
     proxy_state(uint32_t g, int i, void* n, void(*d)(proxy_state*)) : guest(g), interface(i), native(n), dispose(d) {}
 };
@@ -126,13 +130,18 @@ void detach_proxy(proxy_state* state) {
     reverse_proxies.erase(state->native);
     state->retired = true;
 }
-void retire_proxy(proxy_state* state) { detach_proxy(state); state->dispose(state); }
 template<class I> I* create_proxy(uint32_t guest) {
     proxy_key key{guest, interface_type<I>::id};
-    auto found = proxies.find(key);
-    if (found != proxies.end()) return static_cast<I*>(found->second->native);
+    {
+        std::shared_lock lock(registry_mutex);
+        auto found = proxies.find(key);
+        if (found != proxies.end()) return static_cast<I*>(found->second->native);
+    }
     auto object = std::make_unique<proxy<I>>(guest);
     object->retired = true;
+    std::unique_lock lock(registry_mutex);
+    auto found = proxies.find(key);
+    if (found != proxies.end()) return static_cast<I*>(found->second->native);
     I* native = object.get();
     proxies.emplace(key, object.get());
     try { reverse_proxies.emplace(native, object.get()); }
@@ -162,11 +171,15 @@ template<class T> T from_pointer(uint32_t address) {
 void register_native(void* object);
 void forget_native(void* object);
 template<class T> uint32_t to_pointer(T value) {
+    if (!value) return 0;
     if constexpr (callback<T>) {
         if (auto guest = callback_bridge<T>::unwrap(value)) return guest;
     } else {
-        auto found = reverse_proxies.find(const_cast<void*>(static_cast<const void*>(value)));
-        if (found != reverse_proxies.end()) return found->second->guest;
+        {
+            std::shared_lock lock(registry_mutex);
+            auto found = reverse_proxies.find(const_cast<void*>(static_cast<const void*>(value)));
+            if (found != reverse_proxies.end()) return found->second->guest;
+        }
         if constexpr (native_interface_pointer<T>)
             if (value && !xp_is_guest_code(**reinterpret_cast<const uintptr_t* const*>(value)))
                 register_native(const_cast<void*>(static_cast<const void*>(value)));
@@ -279,7 +292,7 @@ uint64_t guest_frame(uint32_t address, uint32_t ecx, const uint32_t* words, size
     int ok = xp_call_ex(address, ecx, &result, count, words);
     if (!ok) {
         xpk_rethrow();
-        if (rethrow_hook) rethrow_hook();
+        if (auto hook = rethrow_hook.load()) hook();
         throw std::runtime_error(std::string("xpk: ") + xp_last_failure());
     }
     return result;
@@ -320,14 +333,29 @@ template<class R, class... A> R proxy_call(proxy_state* state, size_t slot, bool
 }
 
 void proxy_lifetime(proxy_state* state, bool add, bool destruct, uint32_t result, bool local) {
-    if (add) ++state->references;
-    else if (destruct ||
-             (local ? (!state->references || --state->references == 0) : result == 0))
-        retire_proxy(state);
+    if (add) { ++state->references; return; }
+    bool last = destruct;
+    if (!destruct) {
+        if (local) {
+            auto count = state->references.load();
+            while (count && !state->references.compare_exchange_weak(count, count - 1)) {}
+            last = count <= 1;
+        } else last = result == 0;
+    }
+    if (!last) return;
+    {
+        std::unique_lock lock(registry_mutex);
+        if (state->retired || (local && !destruct && state->references.load())) return;
+        detach_proxy(state);
+    }
+    state->dispose(state);
 }
 void proxy_destruct(proxy_state* state, int destructor) noexcept {
-    if (state->retired) return;
-    detach_proxy(state);
+    {
+        std::unique_lock lock(registry_mutex);
+        if (state->retired) return;
+        detach_proxy(state);
+    }
     if (destructor < 0) return;
     try {
         auto table = *reinterpret_cast<const uint32_t* const*>(state->guest);
@@ -336,15 +364,34 @@ void proxy_destruct(proxy_state* state, int destructor) noexcept {
     } catch (...) { park_exception(); xp_fail("xpk: guest deleting destructor failed"); }
 }
 
+thread_local void* callback_current;
+extern "C" __attribute__((used, visibility("hidden"))) void* xpk_select_callback(void* context) noexcept {
+    callback_current = context;
+    return *static_cast<void**>(context);
+}
+extern "C" void xpk_callback_enter();
+#if defined(__arm__)
+asm(".text\n.arm\n.p2align 2\n.hidden xpk_callback_enter\n.global xpk_callback_enter\n"
+    ".type xpk_callback_enter,%function\nxpk_callback_enter:\n"
+    "push {r0-r3, ip, lr}\nvpush {d0-d7}\nmov r0, ip\nbl xpk_select_callback\n"
+    "mov ip, r0\nvpop {d0-d7}\npop {r0-r3}\nadd sp, sp, #4\npop {lr}\nbx ip\n"
+    ".size xpk_callback_enter,.-xpk_callback_enter\n");
+#elif defined(__i386__)
+asm(".text\n.p2align 2\n.hidden xpk_callback_enter\n.global xpk_callback_enter\n"
+    ".type xpk_callback_enter,@function\nxpk_callback_enter:\n"
+    "sub $12, %esp\nmov %eax, (%esp)\ncall xpk_select_callback\nadd $12, %esp\njmp *%eax\n"
+    ".size xpk_callback_enter,.-xpk_callback_enter\n");
+#else
+#error Unsupported host callback architecture
+#endif
+
 template<class R, class... A> struct callback_bridge<R(*)(A...)> {
     using F = R(*)(A...);
-    struct context { uint32_t guest; size_t words; F function; };
+    struct context { void* entry; uint32_t guest; size_t words; F function; };
     inline static std::unordered_map<uint32_t, context> guests;
     inline static std::unordered_map<F, uint32_t> reverse;
-    // Trampolines share current: xpk assumes single-threaded use, including reentrant callbacks.
-    inline static context* volatile current;
     static R call(A... args) {
-        context* selected = current;
+        auto selected = static_cast<context*>(callback_current);
         auto values = std::tie(args...);
         crossing_scope converted(values, false);
         constexpr size_t count = (slots<A> + ... + 0);
@@ -359,24 +406,18 @@ template<class R, class... A> struct callback_bridge<R(*)(A...)> {
         else if constexpr (std::is_same_v<R, bool>) return static_cast<uint8_t>(result) != 0;
         else if constexpr (!std::is_void_v<R>) return static_cast<R>(result);
     }
-    inline static const F entry = &call;
     static F emit(context* value) {
+        value->entry = reinterpret_cast<void*>(&call);
+        auto target = reinterpret_cast<uint32_t>(&xpk_callback_enter);
 #if defined(__arm__)
         const uint32_t code[] = {
-            0xe52d0004, 0xe59f000c, 0xe59fc00c, 0xe580c000, 0xe49d0004, 0xe59ff004,
-            reinterpret_cast<uint32_t>(&current), reinterpret_cast<uint32_t>(value),
-            reinterpret_cast<uint32_t>(entry)
+            0xe59fc000, 0xe59ff000, reinterpret_cast<uint32_t>(value), target
         };
 #elif defined(__i386__)
-        uint8_t code[] = {0xc7,0x05,0,0,0,0,0,0,0,0,0xff,0x25,0,0,0,0};
-        uint32_t destination = reinterpret_cast<uint32_t>(&current);
+        uint8_t code[] = {0xb8,0,0,0,0,0xb9,0,0,0,0,0xff,0xe1};
         uint32_t source = reinterpret_cast<uint32_t>(value);
-        uint32_t target = reinterpret_cast<uint32_t>(&entry);
-        std::memcpy(code + 2, &destination, 4);
-        std::memcpy(code + 6, &source, 4);
-        std::memcpy(code + 12, &target, 4);
-#else
-#error Unsupported host callback architecture
+        std::memcpy(code + 1, &source, 4);
+        std::memcpy(code + 6, &target, 4);
 #endif
         auto function = reinterpret_cast<F>(xp_host_code(code, sizeof code));
         if (!function) throw std::bad_alloc();
@@ -384,7 +425,13 @@ template<class R, class... A> struct callback_bridge<R(*)(A...)> {
     }
     static F wrap(uint32_t address, size_t words = (slots<A> + ... + 0)) {
         if (!address) return nullptr;
-        auto [it, inserted] = guests.try_emplace(address, context{address, words, nullptr});
+        {
+            std::shared_lock lock(registry_mutex);
+            auto found = guests.find(address);
+            if (found != guests.end()) return found->second.function;
+        }
+        std::unique_lock lock(registry_mutex);
+        auto [it, inserted] = guests.try_emplace(address, context{nullptr, address, words, nullptr});
         if (inserted) {
             try {
                 it->second.function = emit(&it->second);
@@ -394,6 +441,7 @@ template<class R, class... A> struct callback_bridge<R(*)(A...)> {
         return it->second.function;
     }
     static uint32_t unwrap(F function) {
+        std::shared_lock lock(registry_mutex);
         auto it = reverse.find(function);
         return it == reverse.end() ? 0 : it->second;
     }
@@ -563,6 +611,7 @@ void forget_top(uint32_t top) {
         else ++it;
 }
 void forget_native(void* object) {
+    std::unique_lock lock(registry_mutex);
     auto found = native_receivers.find(reinterpret_cast<uint32_t>(object));
     if (found != native_receivers.end()) forget_top(found->second.top);
 }
@@ -593,9 +642,15 @@ void register_interfaces(const __cxxabiv1::__class_type_info* type, char* object
 }
 void register_native(void* object) {
     auto table = *reinterpret_cast<const uintptr_t* const*>(object);
+    {
+        std::shared_lock lock(registry_mutex);
+        auto found = native_receivers.find(reinterpret_cast<uint32_t>(object));
+        if (found != native_receivers.end() && found->second.layout->vtable == table) return;
+    }
+    std::unique_lock lock(registry_mutex);
     auto found = native_receivers.find(reinterpret_cast<uint32_t>(object));
     if (found != native_receivers.end() && found->second.layout->vtable == table) return;
-    forget_native(object);
+    if (found != native_receivers.end()) forget_top(found->second.top);
     auto top = static_cast<char*>(object) + static_cast<ptrdiff_t>(table[-2]);
     uint32_t address = reinterpret_cast<uint32_t>(top);
     forget_top(address);
@@ -617,14 +672,16 @@ native_method native_candidate(uint32_t receiver, uint32_t target, bool ecx) {
 int foreign_dispatch(uint32_t target, uint32_t* args, uint64_t* result) noexcept {
     try {
         uint32_t receiver = xp_guest_ecx();
+        std::shared_lock lock(registry_mutex);
         auto stack = native_candidate(args[0], target, false);
         auto ecx = native_candidate(receiver, target, true);
         if (stack.ambiguous || ecx.ambiguous || (stack.slot && ecx.slot))
             throw std::runtime_error("xpk: ambiguous native call provenance");
         const auto* selected = ecx.slot ? ecx.slot : stack.slot;
         if (!selected) throw std::runtime_error("xpk: foreign call has no matching typed native provenance");
-        const auto& method = *selected;
+        const auto method = *selected;
         uint32_t self = ecx.slot ? receiver : args[0];
+        lock.unlock();
         if (method.lifetime == native_lifetime::destroy) forget_native(reinterpret_cast<void*>(self));
         if (ecx.slot) {
             std::array<uint32_t, native_frame_words + 1> frame;
@@ -697,6 +754,7 @@ template<class C> uint64_t query_functions(uint32_t* args, void*) noexcept {
                 if (length + 1 == name.size()) too_long = true;
                 else name[length++] = static_cast<char>(*p);
             }
+            std::shared_lock lock(registry_mutex);
             auto found = too_long ? exports.end() : exports.find(std::string_view(name.data(), length));
             output[i] = found == exports.end() ? 0 : found->second;
             complete = complete && output[i] != 0;
@@ -726,7 +784,9 @@ void xpk_add_export(const char* name, void* function) {
     if (!name || !function) throw std::invalid_argument("xpk: null export signature or function");
     for (const auto& item : export_descriptors) if (!std::strcmp(item.name, name)) {
         if (!item.invoke) throw std::runtime_error(std::string("xpk: unsupported export: ") + name);
-        exports[item.name] = xp_host(item.name, item.invoke, function, item.words, XP_STDCALL);
+        auto address = xp_host(item.name, item.invoke, function, item.words, XP_STDCALL);
+        std::unique_lock lock(registry_mutex);
+        exports[item.name] = address;
         return;
     }
     throw std::invalid_argument(std::string("xpk: unknown export signature: ") + name);
@@ -752,7 +812,7 @@ void xpk_rethrow() {
     if (!xp_call_depth()) pending = {};
     if (error) std::rethrow_exception(error);
 }
-size_t xpk_proxy_count() { return proxies.size(); }
+size_t xpk_proxy_count() { std::shared_lock lock(registry_mutex); return proxies.size(); }
 bool xpk_converts(const char* type) {
     auto key = type_key(type);
 #define XPK_INTERFACE_REGISTRY
@@ -784,8 +844,11 @@ void* xpk_to_host(const char* type, uint32_t value) {
 }
 uint32_t xpk_to_guest(const char* type, void* value) {
     if (!value) return 0;
-    auto found = reverse_proxies.find(value);
-    if (found != reverse_proxies.end()) return found->second->guest;
+    {
+        std::shared_lock lock(registry_mutex);
+        auto found = reverse_proxies.find(value);
+        if (found != reverse_proxies.end()) return found->second->guest;
+    }
     auto key = type_key(type);
 #define XPK_INTERFACE_REGISTRY
 #define XPK_INTERFACE_ENTRY(name, I) if (key == name "*" || key == "const" name "*") return to_pointer(reinterpret_cast<I*>(value));
