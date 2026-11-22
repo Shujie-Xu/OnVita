@@ -1,5 +1,6 @@
 // Emulator set-up, traps into host functions, and calls into guest code.
 #include "xp_internal.h"
+#include "xp_win32.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -66,6 +67,7 @@ static guest_thread* current_thread(void) {
 static void free_thread(void* arg) {
     guest_thread* t = arg;
     pthread_setspecific(thread_key, t);
+    xp_user_thread_exit(t->id);
     FreeX86Emu(&t->emu);
     if (t->tls_registered) xp_unregister_image_tls(&t->image_tls);
     pthread_setspecific(thread_key, NULL);

@@ -381,7 +381,7 @@ static int consume(waitable* w, uint32_t self) {
     return 0;
 }
 
-static uint32_t wait_for(uint32_t count, const uint32_t* handles, int all, uint32_t ms) {
+uint32_t xp_wait_for(uint32_t count, const uint32_t* handles, int all, uint32_t ms) {
     if (!count || count > 64 || !handles) return xp_error(WIN_INVALID_PARAMETER, UINT32_MAX);
     waitable* objects_to_wait[64];
     unsigned n = 0;
@@ -430,9 +430,9 @@ done:
     return result;
 }
 
-FN(WaitForSingleObject) { return wait_for(1, args, 0, A(1)); }
+FN(WaitForSingleObject) { return xp_wait_for(1, args, 0, A(1)); }
 FN(WaitForSingleObjectEx) { return WaitForSingleObject(args, NULL); }
-FN(WaitForMultipleObjects) { return wait_for(A(0), P(1), !!A(2), A(3)); }
+FN(WaitForMultipleObjects) { return xp_wait_for(A(0), P(1), !!A(2), A(3)); }
 FN(WaitForMultipleObjectsEx) { return WaitForMultipleObjects(args, NULL); }
 
 static void sleep_ms(uint32_t ms) {

@@ -95,7 +95,7 @@ void xp_handle_put(xp_handle* h) {
 int xp_handle_close(uint32_t id, unsigned type) {
     pthread_mutex_lock(&handle_lock);
     xp_handle* h = handle_find(id, type);
-    if (h && (type || (h->type != XP_FIND && h->type != XP_REGKEY))) handles[id & (HANDLE_SLOTS - 1)].object = NULL;
+    if (h && (type || (h->type != XP_FIND && h->type < XP_REGKEY))) handles[id & (HANDLE_SLOTS - 1)].object = NULL;
     else h = NULL;
     pthread_mutex_unlock(&handle_lock);
     if (!h) return xp_error(WIN_INVALID_HANDLE, 0);
@@ -108,7 +108,7 @@ FN(DuplicateHandle) {
     if (A(0) != UINT32_MAX || A(2) != UINT32_MAX || !P(3)) return xp_error(WIN_INVALID_PARAMETER, 0);
     xp_handle* h = xp_handle_get(A(1), 0);
     if (!h) return 0;
-    uint32_t duplicate = (h->type == XP_FIND || h->type == XP_REGKEY) ? xp_error(WIN_INVALID_HANDLE, 0) : xp_handle_new(h, h->type, h->destroy);
+    uint32_t duplicate = (h->type == XP_FIND || h->type >= XP_REGKEY) ? xp_error(WIN_INVALID_HANDLE, 0) : xp_handle_new(h, h->type, h->destroy);
     if (A(6) & 1) xp_handle_close(A(1), 0);
     xp_handle_put(h);
     if (!duplicate) return 0;
@@ -224,13 +224,14 @@ static xp_win_api process_api[] = {
     API(RaiseException, 4), API(RtlUnwind, 4), END
 };
 
-enum { KERNEL = 1, CRT_DLL, USER, REGISTRY, COM, AUTOMATION };
+enum { KERNEL = 1, CRT_DLL, USER, REGISTRY, COM, AUTOMATION, GDI, SHELL, DIALOG, WINMM };
 static const struct { const char* name; unsigned group; } systems[] = {
     {"kernel32", KERNEL}, {"kernelbase", KERNEL}, {"ntdll", KERNEL},
     {"msvcrt", CRT_DLL}, {"msvcr70", CRT_DLL}, {"msvcr71", CRT_DLL}, {"msvcr80", CRT_DLL},
     {"msvcr90", CRT_DLL}, {"msvcr100", CRT_DLL}, {"msvcr110", CRT_DLL}, {"msvcr120", CRT_DLL},
     {"ucrtbase", CRT_DLL}, {"vcruntime140", CRT_DLL}, {"vcruntime140_1", CRT_DLL},
-    {"user32", USER}, {"advapi32", REGISTRY}, {"ole32", COM}, {"combase", COM}, {"oleaut32", AUTOMATION}
+    {"user32", USER}, {"advapi32", REGISTRY}, {"ole32", COM}, {"combase", COM}, {"oleaut32", AUTOMATION},
+    {"gdi32", GDI}, {"shell32", SHELL}, {"comdlg32", DIALOG}, {"winmm", WINMM}
 };
 
 static const char* dll_basename(const char* dll) {
@@ -260,13 +261,17 @@ uint32_t xp_system_proc(uint32_t module, const char* name) {
     unsigned i = module - 0x100;
     if (i >= sizeof systems / sizeof *systems || GUEST(name) <= UINT16_MAX) return 0;
     xp_win_api* kernel[] = {process_api, xp_memory_api, xp_sync_api, xp_files_api, xp_text_api, xp_module_api, NULL};
-    xp_win_api* other[] = {NULL, NULL};
+    xp_win_api* other[] = {NULL, NULL, NULL};
     switch (systems[i].group) {
     case CRT_DLL: other[0] = xp_crt_api; break;
-    case USER: other[0] = xp_user_api; break;
+    case USER: other[0] = xp_user_api; other[1] = xp_user_desktop_api; break;
     case REGISTRY: other[0] = xp_registry_api; break;
     case COM: other[0] = xp_com_api; break;
     case AUTOMATION: other[0] = xp_automation_api; break;
+    case GDI: other[0] = xp_gdi_api; break;
+    case SHELL: other[0] = xp_shell_api; break;
+    case DIALOG: other[0] = xp_dialog_api; break;
+    case WINMM: other[0] = xp_winmm_api; break;
     }
     static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
     xp_win_api** tables = systems[i].group == KERNEL ? kernel : other;
