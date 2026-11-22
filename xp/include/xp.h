@@ -47,6 +47,8 @@ const char* xp_last_failure(void);
 
 uint32_t xp_win32(const char* dll, const char* name);
 void* xp_alloc(uint32_t size);
+// Copies host instructions into process-lifetime executable memory; NULL on empty input or failure.
+void* xp_host_code(const void* code, size_t size);
 
 #ifdef __cplusplus
 }

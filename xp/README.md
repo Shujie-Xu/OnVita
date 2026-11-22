@@ -135,7 +135,12 @@ engine-only proxy methods fail loudly. Currently `iTVPScanLineProvider` has four
 four SDK-only scanline methods and two engine-only texture methods. Texture adaptation remains
 unsupported; there is no guest-layout native façade in xpk.
 
-Callback pools have 32 entries per C++ callback type and preserve identity/reverse unwrapping.
+Callbacks use process-lifetime runtime host-code trampolines with no fixed slot limit.
+Hash maps preserve per-type identity and reverse unwrapping; one typed entry handles each
+C++ callback type. The shared current-context pointer assumes single-threaded xpk use.
+`xp_host_code` copies host instructions into aligned executable memory, allocated in chunks
+under a mutex (separate 1 MiB VM chunks on Vita, leaving the dynarec's block untouched).
+Empty input or allocation failure returns null.
 The pinned pair provides eight SDK callback typedef spellings (try/finally share a C++ type).
 SDK stack signatures are retained, including the one-argument XP3 extraction filter: an extra
 trailing engine context is not passed to the old SDK callback. Four graphics callback types are
@@ -147,7 +152,7 @@ reference. Forwarded host AddRef/Release pairs track host ownership locally for 
 Release; the last such Release retires the proxy, even if the plugin retains its own reference.
 Count-returning Release retires at guest count zero. Destruct and deleting destructors retire
 their proxies. Interfaces without lifetime methods remain borrowed/cached; module-unload teardown
-is not implemented. Pools and identity maps are single-threaded.
+is not implemented. Trampolines and identity maps are single-threaded.
 
 An aborted guest call throws on the host. Install `xpk_set_rethrow_hook` to rethrow the engine
 marshaller's captured exception before xpk falls back to its generic runtime error. Deleting a
@@ -182,7 +187,7 @@ guest-to-host RTTI dispatch, and a native stream adapter drive the plugin on the
 `xp_foreign` ABI. They call the public xpk conversion API at crossings and are not linked into
 the xpk library. Tests cover poisoned constructor storage, concrete factory base registration,
 failed CreateNew/callback outputs, storage unregister retirement, new event interfaces,
-variants/closures, callback pool exhaustion, 64-bit streams and deleting destructors, and exception
+variants/closures, 10,000 distinct callback trampolines, 64-bit streams and deleting destructors, and exception
 hooks. Generator tests compare SDK slots with Clang's MSVC vtable layout dump.
 
 The plugin build first attempts real SDK C++ exceptions. Without an MSVC CRT, missing

@@ -28,6 +28,20 @@ static int foreign(uint32_t target, uint32_t* args, uint64_t* result) {
 }
 int main(void) {
     xp_init(); xp_foreign(foreign);
+#if defined(__arm__)
+    const uint32_t host_code[] = {0xe2800001, 0xe12fff1e};
+#elif defined(__i386__)
+    const unsigned char host_code[] = {0x8b,0x44,0x24,0x04,0x40,0xc3};
+#endif
+    CHECK(!xp_host_code(NULL, 0));
+    CHECK(!xp_host_code(host_code, 0));
+    CHECK(!xp_host_code(host_code, SIZE_MAX));
+    int (*first)(int) = xp_host_code(host_code, sizeof host_code);
+    int (*second)(int) = xp_host_code(host_code, sizeof host_code);
+    CHECK(first && second && first(41) == 42 && second(6) == 7);
+    CHECK((uintptr_t)first % 16 == 0 && (uintptr_t)second % 16 == 0);
+    CHECK((uintptr_t)second - (uintptr_t)first == 16);
+    puts("PASS xp_host_code execution, alignment, chunk sharing and invalid sizes");
     uint32_t arg = 7; uint64_t wide;
     CHECK(xp_call_ex(integer, 0, &wide, 1, &arg) && wide == UINT64_C(0x1234567800000007));
     const unsigned char ecx[] = {0x89,0xc8,0xba,0x78,0x56,0x34,0x12,0xc2,0x04,0};
