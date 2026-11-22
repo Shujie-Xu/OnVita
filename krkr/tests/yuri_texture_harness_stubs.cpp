@@ -131,12 +131,40 @@ tTJSBinaryStream* TVPCreateBinaryStreamForRead(const ttstr&, const ttstr&) {
     unreachable("TVPCreateBinaryStreamForRead");
 }
 
+// Every face resolves to the host font named by KRKRVITA_HARNESS_FONT.
 tTJSBinaryStream* TVPCreateFontStream(const ttstr&) {
-    unreachable("TVPCreateFontStream");
+    class FileStream : public tTJSBinaryStream {
+        std::FILE* file_;
+    public:
+        explicit FileStream(std::FILE* file) : file_(file) {}
+        ~FileStream() override { std::fclose(file_); }
+        tjs_uint64 TJS_INTF_METHOD Seek(tjs_int64 offset, tjs_int whence) override {
+            std::fseek(file_, static_cast<long>(offset),
+                       whence == TJS_BS_SEEK_CUR ? SEEK_CUR : whence == TJS_BS_SEEK_END ? SEEK_END : SEEK_SET);
+            return static_cast<tjs_uint64>(std::ftell(file_));
+        }
+        tjs_uint TJS_INTF_METHOD Read(void* buffer, tjs_uint size) override {
+            return static_cast<tjs_uint>(std::fread(buffer, 1, size, file_));
+        }
+        tjs_uint TJS_INTF_METHOD Write(const void*, tjs_uint) override { return 0; }
+        tjs_uint64 TJS_INTF_METHOD GetSize() override {
+            const long position = std::ftell(file_);
+            std::fseek(file_, 0, SEEK_END);
+            const long size = std::ftell(file_);
+            std::fseek(file_, position, SEEK_SET);
+            return static_cast<tjs_uint64>(size);
+        }
+    };
+    const char* path = std::getenv("KRKRVITA_HARNESS_FONT");
+    std::FILE* file = path ? std::fopen(path, "rb") : nullptr;
+    if (!file) unreachable("TVPCreateFontStream without KRKRVITA_HARNESS_FONT");
+    return new FileStream(file);
 }
 
-void TVPEncodeUTF8ToUTF16(ttstr&, const std::string&) {
-    unreachable("TVPEncodeUTF8ToUTF16");
+// Font family names in the host harness are ASCII.
+bool TVPEncodeUTF8ToUTF16(ttstr& output, const std::string& source) {
+    output = ttstr(std::basic_string<tjs_char>(source.begin(), source.end()).c_str());
+    return true;
 }
 
 

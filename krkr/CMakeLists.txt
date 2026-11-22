@@ -777,9 +777,9 @@ else()
 
     if(KRKRVITA_BUILD_TESTS)
         enable_testing()
-        add_executable(krkrvita-half-texture tests/test_half_texture.cpp)
-        target_include_directories(krkrvita-half-texture PRIVATE include)
-        add_test(NAME krkrvita-half-texture COMMAND krkrvita-half-texture)
+        add_executable(krkrvita-image-scale tests/test_image_scale.cpp)
+        target_include_directories(krkrvita-image-scale PRIVATE include)
+        add_test(NAME krkrvita-image-scale COMMAND krkrvita-image-scale)
         add_executable(krkrvita-tests tests/test_main.cpp)
         target_link_libraries(krkrvita-tests PRIVATE krkrvita-common)
         target_compile_definitions(krkrvita-tests PRIVATE

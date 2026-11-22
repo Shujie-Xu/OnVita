@@ -23,6 +23,10 @@
 extern "C" bool krkrvita_yuri_get_opengl_texture(
     iTVPTexture2D* texture, unsigned int* name, int* internal_width,
     int* internal_height, float* scale_width, float* scale_height);
+#else
+extern "C" bool krkrvita_yuri_get_software_surface(
+    iTVPTexture2D* texture, const void** pixels, int* pitch, int* width,
+    int* height);
 #endif
 
 namespace {
@@ -51,8 +55,8 @@ public:
     }
 
     void SetPaintBoxSize(tjs_int width, tjs_int height) override {
-        krkrvita::image_canvas_width = width;
-        krkrvita::image_canvas_height = height;
+        krkrvita::canvas_width = width;
+        krkrvita::canvas_height = height;
         const bool size_changed = layer_width_ != std::max<tjs_int>(0, width) ||
                                   layer_height_ != std::max<tjs_int>(0, height);
         layer_width_ = std::max<tjs_int>(0, width);
@@ -265,8 +269,16 @@ public:
             return presented;
         }
 #endif
-        const int pitch = static_cast<int>(present_texture_->GetPitch());
+#ifdef KRKRVITA_YURI_OPENGL_COMPOSITOR
+        int pitch = static_cast<int>(present_texture_->GetPitch());
         const void* pixels = present_texture_->GetScanLineForRead(0);
+        int surface_width = width, surface_height = height;
+#else
+        const void* pixels = nullptr;
+        int pitch = 0, surface_width = 0, surface_height = 0;
+        krkrvita_yuri_get_software_surface(present_texture_, &pixels, &pitch,
+                                           &surface_width, &surface_height);
+#endif
         static bool software_framebuffer_reported = false;
         if (pixels && !software_framebuffer_reported) {
             krkrvita_boot_trace("yuri-software-framebuffer-ready");
@@ -275,9 +287,11 @@ public:
         if (pending_damage_.empty())
             pending_damage_.mark_full(width, height);
         const bool presented =
-            pixels && width > 0 && height > 0 && pitch >= width * 4 &&
+            pixels && surface_width > 0 && surface_height > 0 &&
+            pitch >= surface_width * 4 &&
             krkrvita_vitagl_present_damage(
-                pixels, pitch, width, height, pending_damage_);
+                pixels, pitch, surface_width, surface_height,
+                pending_damage_.resized(surface_width, surface_height));
         if (presented) pending_damage_.configure(width, height);
         surface_updates_.complete(surface_ticket, presented);
         cursor_updates_.complete(cursor_ticket, presented);

@@ -113,6 +113,14 @@ function(krkrvita_set_yuri_backend_target_defaults target)
         "${yuri_freetype_rasterizer_abi_header}")
 endfunction()
 
+function(krkrvita_require_replace variable match replacement)
+    string(REPLACE "${match}" "${replacement}" patched "${${variable}}")
+    if(patched STREQUAL "${${variable}}")
+        message(FATAL_ERROR "Yuri patch no longer applies: ${match}")
+    endif()
+    set(${variable} "${patched}" PARENT_SCOPE)
+endfunction()
+
 function(krkrvita_add_yuri_backend_targets)
     if(NOT VITA)
         message(FATAL_ERROR "The Yuri Vita backend targets require the Vita toolchain")
@@ -2291,17 +2299,17 @@ public:
     if(NOT KRKRVITA_ENABLE_OPENGL_COMPOSITOR)
         string(PREPEND yuri_graphics_loader_patched "#include \"krkrvita/image_scale.hpp\"\n")
         string(REPLACE "\tttstr Name;\n\ttjs_int32 KeyIdx;"
-            "\tbool HalfScale = krkrvita::image_scale_active();\n\tttstr Name;\n\ttjs_int32 KeyIdx;"
+            "\tkrkrvita::BitmapScale Scale = krkrvita::bitmap_scale();\n\tttstr Name;\n\ttjs_int32 KeyIdx;"
             yuri_graphics_loader_patched "${yuri_graphics_loader_patched}")
-        string(REPLACE "return KeyIdx == rhs.KeyIdx" "return HalfScale == rhs.HalfScale && KeyIdx == rhs.KeyIdx"
+        string(REPLACE "return KeyIdx == rhs.KeyIdx" "return Scale == rhs.Scale && KeyIdx == rhs.KeyIdx"
             yuri_graphics_loader_patched "${yuri_graphics_loader_patched}")
-        string(REPLACE "v ^= val.KeyIdx" "v ^= val.HalfScale ? 0x49a23f17u : 0u;\n\t\tv ^= val.KeyIdx"
+        string(REPLACE "v ^= val.KeyIdx" "v ^= val.Scale.num * 0x49a23f17u ^ val.Scale.den;\n\t\tv ^= val.KeyIdx"
             yuri_graphics_loader_patched "${yuri_graphics_loader_patched}")
         string(REPLACE "tjs_uint GetSize() const { return Size; }"
             "tjs_uint GetSize() const { return Texture ? Texture->GetInternalWidth() * Texture->GetInternalHeight() * PixelSize : Size; }"
             yuri_graphics_loader_patched "${yuri_graphics_loader_patched}")
         string(REPLACE "Size =  Width*Height*PixelSize;\n\n\t\tif(!TVPAllocGraphicCacheOnHeap)"
-            "Size =  Width*Height*PixelSize;\n\n\t\tif (bmp->Is32bit() && krkrvita::image_scale_eligible(Width, Height)) {\n\t\t\tTexture = TVPGetRenderManager()->CreateTexture2D(bmp);\n\t\t\treturn;\n\t\t}\n\t\tif(!TVPAllocGraphicCacheOnHeap)"
+            "Size =  Width*Height*PixelSize;\n\n\t\tif (krkrvita::bitmap_scale().reduced()) {\n\t\t\tTexture = TVPGetRenderManager()->CreateTexture2D(bmp);\n\t\t\treturn;\n\t\t}\n\t\tif(!TVPAllocGraphicCacheOnHeap)"
             yuri_graphics_loader_patched "${yuri_graphics_loader_patched}")
         string(REPLACE "tjs_uint64 TVPGetGraphicCacheTotalBytes() {"
             "static void TVPRecountGraphicCache() {\n\tTVPGraphicCacheTotalBytes = 0;\n\tfor (auto i = TVPGraphicCache.GetFirst(); !i.IsNull(); i++)\n\t\tTVPGraphicCacheTotalBytes += i.GetValue().GetObjectNoAddRef()->GetSize();\n}\ntjs_uint64 TVPGetGraphicCacheTotalBytes() {\n\tTVPRecountGraphicCache();"
@@ -3723,35 +3731,41 @@ void iTVPTexture2D::Release() {
         "TVPExecThreadTaskVita(taskNum,"
         yuri_render_manager_patched_4 "${yuri_render_manager_patched_3}")
 
+    # Bitmaps keep their logical size while their pixels are stored at the
+    # display's resolution; see src/engine/vita/logical_texture.inc.
     if(NOT KRKRVITA_ENABLE_OPENGL_COMPOSITOR)
         string(PREPEND yuri_render_manager_patched_4
             "#include \"krkrvita/image_scale.hpp\"\n#include <memory>\n#include <turbojpeg.h>\n")
-        string(REPLACE "class tTVPRenderMethod_Software :"
-            "#include \"${CMAKE_CURRENT_SOURCE_DIR}/src/engine/vita/half_texture.inc\"\n\nclass tTVPRenderMethod_Software :"
-            yuri_render_manager_patched_4 "${yuri_render_manager_patched_4}")
-        string(REPLACE "virtual iTVPTexture2D* CreateTexture2D(tTVPBitmap* bmp) override {"
-            "virtual iTVPTexture2D* CreateTexture2D(tTVPBitmap* bmp) override {\n\t\tif (auto* texture = tTVPSoftwareTexture2D_halfscale::create(bmp)) return texture;"
-            yuri_render_manager_patched_4 "${yuri_render_manager_patched_4}")
-        string(REPLACE "virtual iTVPTexture2D* CreateTexture2D(tTJSBinaryStream* s) {\n\t\treturn nullptr;"
-            "virtual iTVPTexture2D* CreateTexture2D(tTJSBinaryStream* s) {\n\t\treturn tTVPSoftwareTexture2D_halfscale::jpeg(s);"
-            yuri_render_manager_patched_4 "${yuri_render_manager_patched_4}")
-        string(REPLACE "const tRenderTexRectArray &textures) {\n#ifdef _DEBUG"
-            "const tRenderTexRectArray &textures) {\n\t\tif (TVPRenderHalfImages(this, method, tar, reftar, rctar, textures, StretchType == stNearest)) return;\n\t\tfor (size_t i = 0; i < textures.size(); ++i) {\n\t\t\tif (auto* half = dynamic_cast<tTVPSoftwareTexture2D_halfscale*>(textures[i].first); half && half->reduced()) half->GetScanLineForRead(0);\n\t\t}\n#ifdef _DEBUG"
-            yuri_render_manager_patched_4 "${yuri_render_manager_patched_4}")
-        string(REPLACE "tTVPBBStretchType StretchType;" "tTVPBBStretchType StretchType = stNearest;"
-            yuri_render_manager_patched_4 "${yuri_render_manager_patched_4}")
-        string(REPLACE "int sw = rcsrc.get_width(), sh = rcsrc.get_height(),"
-            "tRenderTexRectArray::Element input[] = {{src, rcsrc}};\n\t\tif (TVPRenderHalfImages(this, method, tar, tar, rctar, input, StretchType == stNearest)) return;\n\t\tint sw = rcsrc.get_width(), sh = rcsrc.get_height(),"
-            yuri_render_manager_patched_4 "${yuri_render_manager_patched_4}")
-        string(REPLACE "textures[i].first->GetScanLineForRead(0); // prepare pixel data for compressed texture"
-            "auto* half = dynamic_cast<tTVPSoftwareTexture2D_halfscale*>(textures[i].first);\n\t\t\tif (!half || !half->reduced()) {\n\t\t\t\ttextures[i].first->GetScanLineForRead(0); // prepare pixel data for compressed texture\n\t\t\t}"
-            yuri_render_manager_patched_4 "${yuri_render_manager_patched_4}")
-        string(REPLACE "++_drawCount;\n\t\tassert(textures.size() == 1);"
-            "if (TVPRenderHalfQuads(this, method, nTriangles, target, reftar, rcclip, pttar, textures, false)) return;\n\t\t++_drawCount;\n\t\tassert(textures.size() == 1);"
-            yuri_render_manager_patched_4 "${yuri_render_manager_patched_4}")
-        string(REPLACE "const tRenderTexQuadArray &textures) {\n\t\tassert(textures.size() == 1);"
-            "const tRenderTexQuadArray &textures) {\n\t\tif (TVPRenderHalfQuads(this, method, nQuads, target, reftar, rcclip, pttar, textures, true)) return;\n\t\tassert(textures.size() == 1);"
-            yuri_render_manager_patched_4 "${yuri_render_manager_patched_4}")
+        krkrvita_require_replace(yuri_render_manager_patched_4
+            "class tTVPRenderMethod_Software :"
+            "#include \"${CMAKE_CURRENT_SOURCE_DIR}/src/engine/vita/logical_texture.inc\"\n\nclass tTVPRenderMethod_Software :")
+        krkrvita_require_replace(yuri_render_manager_patched_4
+            "\t\t\treturn new tTVPSoftwareTexture2D(pixel, pitch, w, h, format);"
+            "\t\t\tif (!(flags & krkrvita::physical_texture_flag))\n\t\t\t\tif (auto* texture = tTVPSoftwareTexture2D_logical::create(w, h, format)) return texture;\n\t\t\treturn new tTVPSoftwareTexture2D(pixel, pitch, w, h, format);")
+        krkrvita_require_replace(yuri_render_manager_patched_4
+            "virtual iTVPTexture2D* CreateTexture2D(tTVPBitmap* bmp) override {"
+            "virtual iTVPTexture2D* CreateTexture2D(tTVPBitmap* bmp) override {\n\t\tif (auto* texture = tTVPSoftwareTexture2D_logical::create(bmp)) return texture;")
+        krkrvita_require_replace(yuri_render_manager_patched_4
+            "\t\treturn new tTVPSoftwareTexture2D(tex, neww, newh);"
+            "\t\tif (auto* texture = tTVPSoftwareTexture2D_logical::copy(neww, newh, tex)) return texture;\n\t\treturn new tTVPSoftwareTexture2D(TVPPhysicalTexture(tex), neww, newh);")
+        krkrvita_require_replace(yuri_render_manager_patched_4
+            "virtual iTVPTexture2D* CreateTexture2D(tTJSBinaryStream* s) {\n\t\treturn nullptr;"
+            "virtual iTVPTexture2D* CreateTexture2D(tTJSBinaryStream* s) {\n\t\treturn tTVPSoftwareTexture2D_logical::jpeg(s);")
+        krkrvita_require_replace(yuri_render_manager_patched_4
+            "tempTexture = CreateTexture2D(nullptr, 0, w, h, TVPTextureFormat::RGBA);"
+            "tempTexture = new tTVPSoftwareTexture2D(nullptr, 0, w, h, TVPTextureFormat::RGBA);")
+        krkrvita_require_replace(yuri_render_manager_patched_4
+            "const tRenderTexRectArray &textures) {\n#ifdef _DEBUG"
+            "const tRenderTexRectArray &textures) {\n\t\tif (TVPOperateLogicalRect(this, method, tar, reftar, rctar, textures)) return;\n#ifdef _DEBUG")
+        krkrvita_require_replace(yuri_render_manager_patched_4
+            "tTVPBBStretchType StretchType;"
+            "tTVPBBStretchType StretchType = stNearest;")
+        krkrvita_require_replace(yuri_render_manager_patched_4
+            "++_drawCount;\n\t\tassert(textures.size() == 1);"
+            "if (TVPOperateLogicalQuads<false>(this, method, nTriangles, target, reftar, rcclip, pttar, textures)) return;\n\t\t++_drawCount;\n\t\tassert(textures.size() == 1);")
+        krkrvita_require_replace(yuri_render_manager_patched_4
+            "const tRenderTexQuadArray &textures) {\n\t\tassert(textures.size() == 1);"
+            "const tRenderTexQuadArray &textures) {\n\t\tif (TVPOperateLogicalQuads<true>(this, method, nQuads, target, reftar, rcclip, pttar, textures)) return;\n\t\tassert(textures.size() == 1);")
     endif()
 
     file(CONFIGURE
@@ -4409,6 +4423,34 @@ void tTVPNativeBaseBitmap::GetTextSize(const ttstr & text)
         "${yuri_layer_bitmap_impl_patched_6}")
     if(yuri_layer_bitmap_impl_patched_7 STREQUAL yuri_layer_bitmap_impl_patched_6)
         message(FATAL_ERROR "Yuri dead text shader path removal no longer applies")
+    endif()
+    # Text drawn into a reduced bitmap is rasterised at its physical size.
+    if(NOT KRKRVITA_ENABLE_OPENGL_COMPOSITOR)
+        string(PREPEND yuri_layer_bitmap_impl_patched_7 "#include \"krkrvita/image_scale.hpp\"\n#include <cmath>\n")
+        krkrvita_require_replace(yuri_layer_bitmap_impl_patched_7
+            "\tbool holdalpha;\n\ttTVPBBBltMethod bltmode;\n};\n"
+            "\tbool holdalpha;\n\ttTVPBBBltMethod bltmode;\n\tkrkrvita::BitmapScale scale;\n};\nkrkrvita::BitmapScale TVPGetTextureScale(iTVPTexture2D *texture);\n// Text on a reduced bitmap is laid out and rasterised in its physical pixels.\nstatic void TVPScaleText(iTVPTexture2D *target, tTVPDrawTextData &dtdata,\n\ttTVPFontAndCharacterData &font, tjs_int &x, tjs_int &y, tjs_int &shofsx, tjs_int &shofsy)\n{\n\tconst auto scale = dtdata.scale = TVPGetTextureScale(target);\n\tif (!scale.reduced()) return;\n\tconst auto round = [&](tjs_int v) { return static_cast<tjs_int>(std::lround(scale.map(v))); };\n\tdtdata.rect = tTVPRect(scale.floor(dtdata.rect.left), scale.floor(dtdata.rect.top),\n\t\tscale.end(dtdata.rect.right), scale.end(dtdata.rect.bottom));\n\tfont.Font.Height = round(font.Font.Height);\n\tfont.BlurWidth = round(font.BlurWidth);\n\tx = scale.floor(x);\n\ty = scale.floor(y);\n\tshofsx = round(shofsx);\n\tshofsy = round(shofsy);\n}\n")
+        krkrvita_require_replace(yuri_layer_bitmap_impl_patched_7
+            "\tif(pfont)\n\t\tpitem = pfont->Find(font.Character);"
+            "\tconst bool physical = !(font.Font == bmp->GetFont());\n\tif(pfont && !physical)\n\t\tpitem = pfont->Find(font.Character);")
+        krkrvita_require_replace(yuri_layer_bitmap_impl_patched_7
+            "tTVPCharacterData *data = GetCurrentRasterizer()->GetBitmap( font, aofsx, aofsy );"
+            "if (physical) GetCurrentRasterizer()->ApplyFont(font.Font);\n\t\ttTVPCharacterData *data = GetCurrentRasterizer()->GetBitmap( font, aofsx, aofsy );\n\t\tif (physical) GetCurrentRasterizer()->ApplyFont(bmp, true);")
+        krkrvita_require_replace(yuri_layer_bitmap_impl_patched_7
+            "\tfont.FontHash = FontHash;\n"
+            "\tfont.FontHash = FontHash;\n\tTVPScaleText(Bitmap, dtdata, font, x, y, shofsx, shofsy);\n")
+        krkrvita_require_replace(yuri_layer_bitmap_impl_patched_7
+            "PrerenderedFont, AscentOfsX, AscentOfsY)"
+            "PrerenderedFont, dtdata.scale.floor(AscentOfsX), dtdata.scale.floor(AscentOfsY))")
+        krkrvita_require_replace(yuri_layer_bitmap_impl_patched_7
+            "\tif(srect.top >= srect.bottom) return false; // not drawable\n"
+            "\tif(srect.top >= srect.bottom) return false; // not drawable\n\tconst auto &scale = dtdata->scale;\n\tif (scale.reduced())\n\t\tdrect = tTVPRect(scale.left(drect.left), scale.left(drect.top), scale.right(drect.right), scale.right(drect.bottom));\n")
+        krkrvita_require_replace(yuri_layer_bitmap_impl_patched_7
+            "    tjs_int h = drect.bottom - drect.top;\n    tjs_int w = drect.right - drect.left;\n"
+            "    tjs_int h = srect.bottom - srect.top;\n    tjs_int w = srect.right - srect.left;\n")
+        krkrvita_require_replace(yuri_layer_bitmap_impl_patched_7
+            "CreateTexture2D(nullptr, pitch, w, h, TVPTextureFormat::Gray)"
+            "CreateTexture2D(nullptr, pitch, w, h, TVPTextureFormat::Gray, krkrvita::physical_texture_flag)")
     endif()
     file(CONFIGURE
         OUTPUT "${yuri_generated_dir}/LayerBitmapImpl.cpp"

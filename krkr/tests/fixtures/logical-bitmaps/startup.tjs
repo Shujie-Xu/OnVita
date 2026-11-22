@@ -1,0 +1,98 @@
+// Synthetic 1920x1080 project for reduced-resolution bitmaps. Every value
+// below is logical; results go to logical-bitmaps.txt and *.bmp in the data
+// directory so a scaled run can be compared with an unscaled one.
+var log = [];
+function expect(name, actual, wanted) {
+    log.add((actual == wanted ? "PASS " : "FAIL ") + name + " = " + actual + (actual == wanted ? "" : " (want " + wanted + ")"));
+}
+
+class ArtLayer extends Layer {
+    function ArtLayer(window, parent) { super.Layer(window, parent); }
+    function onTransitionCompleted(dest, src) {
+        super.onTransitionCompleted(...);
+        window.transitionCompleted();
+    }
+}
+
+class TestWindow extends Window {
+    var base, art, message, fader, bitmapProbe;
+
+    function TestWindow() {
+        super.Window();
+        setInnerSize(1920, 1080);
+        add(base = new Layer(this, null));
+        base.setImageSize(1920, 1080);
+        base.setSizeToImageSize();
+        base.fillRect(0, 0, 1920, 1080, 0xff203040);
+
+        art = new ArtLayer(this, base);
+        art.setImageSize(1920, 1080);
+        for (var y = 0; y < 1080; y += 60)
+            for (var x = 0; x < 1920; x += 60)
+                art.fillRect(x, y, 60, 60, 0xff000000 | (x * 255 \ 1920) << 16 | (y * 255 \ 1080) << 8 | ((x + y) \ 60 & 1) * 0x80);
+        art.setMainPixel(7, 9, 0xff123456);
+        expect("getMainPixel", "%08x".sprintf(art.getMainPixel(7, 9)), "ff123456");
+        expect("mainImageBufferPitch >= 4*width", art.mainImageBufferPitch >= 7680, true);
+        expect("mainImageBuffer", art.mainImageBuffer != 0, true);
+        expect("mainImageBufferForWrite", art.mainImageBufferForWrite != 0, true);
+
+        base.copyRect(0, 0, art, 0, 0, 1920, 1080);
+        base.stretchCopy(100, 100, 800, 450, art, 0, 0, 1920, 1080, stFastLinear);
+        base.affineCopy(art, 0, 0, 640, 360, true, 0.9, 0.2, -0.2, 0.9, 1200, 80, stFastLinear);
+        base.operateRect(50, 700, art, 0, 0, 600, 300, omAlpha, 160);
+        base.piledCopy(700, 700, art, 0, 0, 600, 300);
+        base.colorRect(1400, 600, 500, 450, 0x3060c0, 128);
+        expect("layer width", base.imageWidth, 1920);
+        expect("layer height", base.imageHeight, 1080);
+
+        base.face = dfProvince;
+        base.fillRect(400, 300, 400, 200, 3);
+        base.face = dfAlpha;
+        expect("province inside", base.getProvincePixel(500, 400), 3);
+        expect("province outside", base.getProvincePixel(399, 400), 0);
+
+        message = new Layer(this, base);
+        message.type = ltAlpha;
+        message.setImageSize(1920, 648);
+        message.setSizeToImageSize();
+        message.setPos(0, 432);
+        message.fillRect(0, 0, 1920, 648, 0);
+        message.colorRect(40, 40, 1840, 568, 0x101020, 192);
+        message.font.height = 48;
+        message.drawText(80, 80, "Logical 1920x1080 text, physical glyphs", 0xffffff, 255, true, 255, 0, 2, 2, 2);
+        expect("text width", message.font.getTextWidth("1920x1080") > 150, true);
+        message.visible = true;
+        message.hitType = htMask;
+        message.hitThreshold = 1;
+        expect("hit test", base.getLayerAt(100, 520) === message, true);
+        expect("hit miss", base.getLayerAt(10, 440) === base, true);
+
+        fader = new Layer(this, base);
+        fader.setImageSize(1920, 1080);
+        fader.setSizeToImageSize();
+        fader.fillRect(0, 0, 1920, 1080, 0x80000000);
+        fader.opacity = 128;
+        fader.visible = true;
+
+        if (typeof global.Bitmap != "undefined") {
+            bitmapProbe = new Bitmap(1920, 1080);
+            expect("Bitmap width", bitmapProbe.width, 1920);
+        }
+
+        base.saveLayerImage(System.dataPath + "logical-bitmaps-base.bmp", "bmp");
+        message.saveLayerImage(System.dataPath + "logical-bitmaps-message.bmp", "bmp");
+        art.beginTransition("crossfade", true, art, %[time : 1]);
+    }
+
+    var transitions = 0;
+    function transitionCompleted() {
+        log.add("PASS " + (++transitions == 1 ? "crossfade" : "scroll") + " completed");
+        if (transitions == 1)
+            art.beginTransition("scroll", true, art, %[time : 1, from : sttLeft, stay : ststNoStay]);
+        else
+            log.save(System.dataPath + "logical-bitmaps.txt");
+    }
+}
+
+global.testWindow = new TestWindow();
+global.testWindow.visible = true;

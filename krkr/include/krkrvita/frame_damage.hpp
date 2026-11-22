@@ -67,6 +67,17 @@ public:
                 other.rect_.right, other.rect_.bottom);
     }
 
+    // The same damage on a surface of another resolution, rounded outwards.
+    FrameDamageRegion resized(int width, int height) const {
+        FrameDamageRegion result;
+        result.configure(width, height);
+        if (!empty_)
+            result.add(rect_.left * width / width_, rect_.top * height / height_,
+                       (rect_.right * width + width_ - 1) / width_,
+                       (rect_.bottom * height + height_ - 1) / height_);
+        return result;
+    }
+
     bool empty() const { return empty_; }
     bool full() const {
         return !empty_ && rect_.left == 0 && rect_.top == 0 &&
