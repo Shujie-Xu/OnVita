@@ -118,7 +118,8 @@ and CALL/JMP/RET targets, not per instruction. ARM libraries retain `-marm`.
 xpk owns both directions: typed exports, V2Link/exporter, native virtual dispatch and generated
 interface/callback proxies, including COM IStream. Register native exports with
 `xpk_add_export(signature, function)`, then call `xpk_link(module)` (or pass `xpk_exporter()`
-to V2Link). `xpk_init()` installs its foreign handler. Exports are compile-time typed `xp_host`
+to V2Link). A negative signed V2Link HRESULT is failure; nonnegative results, including
+S_FALSE, succeed. `xpk_init()` installs its foreign handler. Exports are compile-time typed `xp_host`
 traps; signature lookup happens only at registration/query, not when the export is called.
 An engine with extra export types can compile xpk with `XPK_EXPORT_HEADER` defined to its
 declarations header (for this engine, `krkrvita/plugin_exports.hpp`); this also instantiates

@@ -110,7 +110,7 @@ bool load_x86_plugin(const ttstr& name) {
     auto base = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(module.base));
     require(xp_call(base + module.entry, &result, 3, base, DLL_PROCESS_ATTACH, 0));
     if (!result) return false;
-    if (xp_export(&module, "V2Link")) xpk_link(&module);
+    if (xp_export(&module, "V2Link") && xpk_link(&module) < 0) return false;
     return true;
 }
 

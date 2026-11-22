@@ -26,6 +26,59 @@ def fixture(rows):
 
 
 class GenerateTests(unittest.TestCase):
+    def test_engine_loader_link_status(self):
+        source = (Path(__file__).resolve().parents[2] / "krkr/src/engine/x86/x86_plugin.cpp").read_text()
+        start = source.index("bool load_x86_plugin(")
+        loader = source[start:source.index("\n}\n", start) + 3]
+        program = """#include <cstdint>
+            #include <cstring>
+            #include <memory>
+            #include <utility>
+            #include <vector>
+            struct ttstr { bool IsEmpty() const { return false; } };
+            struct tTJSBinaryStream {
+                unsigned GetSize() { return 4; }
+                void ReadBuffer(void* data, unsigned size) { std::memset(data, 0, size); }
+            };
+            struct xp_module { uint8_t* base = nullptr; uint32_t entry = 0; };
+            struct engine_error {};
+            int32_t status;
+            bool has_link = true, abort_link = false, complete = true;
+            unsigned links = 0;
+            ttstr plugin_path(const ttstr&) { return {}; }
+            constexpr unsigned TJS_BS_READ = 0;
+            tTJSBinaryStream* TVPCreateStream(const ttstr&, unsigned) { return new tTJSBinaryStream; }
+            void xp_init() {} void xpk_init() {} void TVPExportFunctions() {}
+            void require(int ok) { if (!ok) throw engine_error{}; }
+            int xp_win32(const char*, const char*) { return 0; }
+            int xp_load(xp_module*, const uint8_t*, unsigned, int, decltype(&xp_win32)) { return 1; }
+            int xp_call(uint32_t, uint32_t* result, int, ...) { *result = 1; return complete; }
+            uint32_t xp_export(const xp_module*, const char*) { return has_link; }
+            int32_t xpk_link(const xp_module*) { ++links; if (abort_link) throw engine_error{}; return status; }
+            """ + loader + """
+            int main() {
+                for (int32_t value : {0, 1, INT32_MAX, INT32_MIN, int32_t(0x80004005u)}) {
+                    status = value;
+                    if (load_x86_plugin({}) != (value >= 0)) return 1;
+                }
+                has_link = false;
+                auto before = links;
+                if (!load_x86_plugin({}) || links != before) return 2;
+                has_link = true; abort_link = true;
+                try { load_x86_plugin({}); return 3; } catch (const engine_error&) {}
+                abort_link = false; complete = false;
+                try { load_x86_plugin({}); return 4; } catch (const engine_error&) {}
+                complete = true; status = 0;
+                if (!load_x86_plugin({})) return 5;
+            }
+            """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "loader.cpp"
+            source.write_text(program)
+            subprocess.run(["c++", "-std=c++17", "-O2", "-g", str(source), "-o", str(root / "loader")], check=True)
+            subprocess.run([str(root / "loader")], check=True)
+
     def test_stdcall_spellings(self):
         sources = generator.class_sources("""class COM {
             virtual int STDMETHODCALLTYPE One(int x) = 0;
