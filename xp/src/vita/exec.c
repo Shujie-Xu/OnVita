@@ -32,8 +32,10 @@ void* xp_exec_alloc(size_t size) {
 }
 
 void xp_exec_sync(void* start, void* end) {
+    pthread_mutex_lock(&exec_lock);
     SceUID block = exec_base && (uintptr_t)start - (uintptr_t)exec_base < EXEC_BYTES
         ? exec_block : sceKernelFindMemBlockByAddr(start, 0);
+    pthread_mutex_unlock(&exec_lock);
     sceKernelSyncVMDomain(block, start, (uint8_t*)end - (uint8_t*)start);
 }
 
