@@ -1,11 +1,12 @@
 #include "xp.h"
 #include "xpk.h"
-#include "xpk_marshaller.h"
 #include "tjsCommHead.h"
 #include "tjsNative.h"
 #include "tjsError.h"
 #include "tjsObject.h"
 #include "StorageIntf.h"
+#include "tjsUtils.h"
+#include "combase.h"
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -56,7 +57,28 @@ public:
     void TJS_INTF_METHOD SetEndOfStorage() override {}
     tjs_uint64 TJS_INTF_METHOD GetSize() override { return 4; }
 };
-static tTJSBinaryStream* TVPCreateBinaryStreamAdapter(IStream*) { return new HostStream; }
+class ComStream : public tTJSBinaryStream {
+    IStream* stream;
+public:
+    explicit ComStream(IStream* value) : stream(value) { stream->AddRef(); }
+    ~ComStream() override { stream->Release(); }
+    tjs_uint64 TJS_INTF_METHOD Seek(tjs_int64 offset, tjs_int whence) override {
+        LARGE_INTEGER move; move.QuadPart = offset;
+        ULARGE_INTEGER position{};
+        require(stream->Seek(move, whence, &position) == S_OK, "COM Seek"); return position.QuadPart;
+    }
+    tjs_uint TJS_INTF_METHOD Read(void* data, tjs_uint size) override {
+        ULONG count = 0; require(stream->Read(data, size, &count) == S_OK, "COM Read"); return count;
+    }
+    tjs_uint TJS_INTF_METHOD Write(const void*, tjs_uint) override { return 0; }
+    void TJS_INTF_METHOD SetEndOfStorage() override {}
+    tjs_uint64 TJS_INTF_METHOD GetSize() override {
+        STATSTG stat{}; require(stream->Stat(&stat, STATFLAG_NONAME) == S_OK, "COM Stat"); return stat.cbSize.QuadPart;
+    }
+};
+static tTJSBinaryStream* TVPCreateBinaryStreamAdapter(IStream* value) {
+    return value ? static_cast<tTJSBinaryStream*>(new ComStream(value)) : new HostStream;
+}
 #ifndef __stdcall
 #define __stdcall
 #endif
@@ -118,6 +140,8 @@ int main(int argc, char** argv) {
         auto closure = new HostClosure;
         set_global(u"hostOnlyVariant", tTJSVariant(closure));
         closure->Release();
+        engine->ExecScript(u"var storedHost = guestEcho(hostOnlyVariant);", nullptr, engine->GetGlobalNoAddRef());
+        expression(u"storedHost === hostOnlyVariant", tTJSVariant(1));
         expression(u"guestCallHost(hostOnlyVariant)", tTJSVariant(26));
         require(host_calls == 1, "variant-only host virtual FuncCall");
         expression(u"guestCallHost(function(x) { return x + 30; })", tTJSVariant(36));
@@ -140,6 +164,8 @@ int main(int argc, char** argv) {
         std::puts("PASS octet variants and explicit octet allocation/data/length exchange");
         expression(u"guestReadHost()", tTJSVariant(1));
         require(stream_deletes == 1, "host stream deleting destructor");
+        expression(u"guestReadCom()", tTJSVariant(1));
+        std::puts("PASS guest IStream through native binary stream adapter and raw host-object identity");
         ttstr name; media->GetName(name); require(name == ttstr(u"guest"), "media name");
         Lister lister; media->GetListAt(u"", &lister); require(lister.calls == 1, "lister callback");
         std::unique_ptr<tTJSBinaryStream> stream(media->Open(u"data", 0));

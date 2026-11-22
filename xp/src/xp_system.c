@@ -1,36 +1,17 @@
-// Small User32, COM/OLE and registry surfaces for headless plugins.
+// COM/OLE and process-local registry surfaces.
 #include "xp_win32.h"
-#include <ctype.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-
-FN(CharUpperBuffW) { for (uint32_t i = 0; i < A(1); ++i) ((uint16_t*)P(0))[i] = xp_case(W(0)[i], 1); return A(1); }
-FN(CharLowerBuffW) { for (uint32_t i = 0; i < A(1); ++i) ((uint16_t*)P(0))[i] = xp_case(W(0)[i], 0); return A(1); }
-FN(CharUpperBuffA) { for (uint32_t i = 0; i < A(1); ++i) ((char*)P(0))[i] = toupper(((uint8_t*)P(0))[i]); return A(1); }
-FN(CharLowerBuffA) { for (uint32_t i = 0; i < A(1); ++i) ((char*)P(0))[i] = tolower(((uint8_t*)P(0))[i]); return A(1); }
-FN(CharNextW) { return A(0) + (W(0)[0] ? 2 : 0); }
-FN(CharNextA) { return A(0) + (*(char*)P(0) ? 1 : 0); }
-FN(GetDesktopWindow) { return 0; } // this runtime has no Windows window station
-FN(MessageBoxA) {
-    if (P(1)) fprintf(stderr, "xp MessageBox: %s\n", (const char*)P(1));
-    return xp_error(WIN_NOT_SUPPORTED, 0);
-}
-FN(MessageBoxW) {
-    char* s = P(1) ? xp_utf8(W(1)) : NULL;
-    if (s) { fprintf(stderr, "xp MessageBox: %s\n", s); free(s); }
-    return xp_error(WIN_NOT_SUPPORTED, 0);
-}
-
-xp_win_api xp_user_api[] = {
-    API(CharUpperBuffA, 2), API(CharUpperBuffW, 2), API(CharLowerBuffA, 2), API(CharLowerBuffW, 2),
-    API(CharNextA, 1), API(CharNextW, 1), API(GetDesktopWindow, 0), API(MessageBoxA, 4), API(MessageBoxW, 4), END
-};
+#ifdef __vita__
+#include <psp2/kernel/rng.h>
+#endif
 
 enum { E_INVALIDARG = 0x80070057, E_OUTOFMEMORY = 0x8007000e, REGDB_E_CLASSNOTREG = 0x80040154,
-       RPC_E_CHANGED_MODE = 0x80010106, DISP_E_BADVARTYPE = 0x80020008 };
+       RPC_E_CHANGED_MODE = 0x80010106, DISP_E_BADVARTYPE = 0x80020008, E_NOTIMPL = 0x80004001,
+       E_NOINTERFACE = 0x80004002, CO_E_CLASSSTRING = 0x800401f3 };
 
 FN(CoTaskMemAlloc) { return GUEST(malloc(A(0) ? A(0) : 1)); }
 FN(CoTaskMemRealloc) { return GUEST(realloc(P(0), A(1))); }
@@ -45,6 +26,21 @@ FN(CoInitializeEx) {
 FN(CoInitialize) { uint32_t a[] = {A(0), 2}; return CoInitializeEx(a, NULL); }
 FN(CoUninitialize) { uint32_t* count = (uint32_t*)(xp_teb() + 0xf30); if (*count) --*count; return 0; }
 FN(CoCreateInstance) { if (!P(4)) return E_INVALIDARG; *(uint32_t*)P(4) = 0; return REGDB_E_CLASSNOTREG; }
+FN(CoGetClassObject) { return CoCreateInstance(args, NULL); }
+FN(CoFreeUnusedLibraries) { return 0; }
+FN(OleInitialize) { return CoInitialize(args, NULL); }
+FN(CoSetProxyBlanket) { return A(0) ? E_NOINTERFACE : E_INVALIDARG; }
+FN(OleLockRunning) { return A(0) ? E_NOINTERFACE : E_INVALIDARG; }
+static uint32_t unavailable_interface(uint32_t* out) {
+    if (!out) return E_INVALIDARG;
+    *out = 0;
+    return E_NOTIMPL;
+}
+FN(CreateItemMoniker) { return unavailable_interface(P(2)); }
+FN(CreateStreamOnHGlobal) { return unavailable_interface(P(2)); }
+FN(GetHGlobalFromStream) { return unavailable_interface(P(1)); }
+FN(GetRunningObjectTable) { return A(0) ? E_INVALIDARG : unavailable_interface(P(1)); }
+FN(CLSIDFromProgID);
 
 static unsigned hex_digit(uint16_t c) {
     if (c >= '0' && c <= '9') return c - '0';
@@ -82,7 +78,11 @@ FN(StringFromGUID2) {
 xp_win_api xp_com_api[] = {
     API(CoTaskMemAlloc, 1), API(CoTaskMemRealloc, 2), API(CoTaskMemFree, 1),
     API(CoInitialize, 1), API(CoInitializeEx, 2), API(CoUninitialize, 0), API(CoCreateInstance, 5),
-    API(CLSIDFromString, 2), ALIAS(IIDFromString, CLSIDFromString, 2), API(StringFromGUID2, 3), END
+    API(CLSIDFromString, 2), ALIAS(IIDFromString, CLSIDFromString, 2), API(StringFromGUID2, 3), API(CLSIDFromProgID, 2),
+    API(CoGetClassObject, 5), API(CoFreeUnusedLibraries, 0), API(CoSetProxyBlanket, 8),
+    API(OleInitialize, 1), ALIAS(OleUninitialize, CoUninitialize, 0), API(OleLockRunning, 3),
+    API(CreateItemMoniker, 3), API(CreateStreamOnHGlobal, 3), API(GetHGlobalFromStream, 2),
+    API(GetRunningObjectTable, 2), END
 };
 
 static void* bstr_new(const void* src, uint32_t bytes) {
@@ -155,21 +155,37 @@ typedef struct reg_key {
     struct reg_key *next, *parent;
     char* name;
     reg_value* values;
+    unsigned opens;
+    int deleted;
 } reg_key;
 typedef struct { xp_handle handle; reg_key* key; } reg_handle;
 static reg_key roots[6], *keys;
 static pthread_mutex_t reg_lock = PTHREAD_MUTEX_INITIALIZER;
 
-static reg_key* reg_lookup(uint32_t id) {
+static reg_key* reg_lookup(uint32_t id, xp_handle** ref) {
+    *ref = NULL;
     uint32_t root = id - 0x80000000u;
     if (root < sizeof roots / sizeof *roots) return &roots[root];
     reg_handle* h = (reg_handle*)xp_handle_get(id, XP_REGKEY);
     if (!h) return NULL;
-    reg_key* key = h->key;
-    xp_handle_put(&h->handle);
-    return key;
+    *ref = &h->handle;
+    return h->key;
 }
-static void reg_close(xp_handle* h) { free(h); }
+static void free_reg_key(reg_key* key) {
+    while (key->values) {
+        reg_value* v = key->values;
+        key->values = v->next;
+        free(v->name); free(v);
+    }
+    free(key->name); free(key);
+}
+static void reg_close(xp_handle* h) {
+    reg_key* key = ((reg_handle*)h)->key;
+    pthread_mutex_lock(&reg_lock);
+    if (!--key->opens && key->deleted) free_reg_key(key);
+    pthread_mutex_unlock(&reg_lock);
+    free(h);
+}
 
 static char* reg_name(const void* in, int wide) {
     if (!in) return strdup("");
@@ -182,15 +198,18 @@ static char* reg_name(const void* in, int wide) {
 static uint32_t reg_open(uint32_t root, const void* name, uint32_t* out, int wide, int create, uint32_t* disp) {
     if (!out) return WIN_INVALID_PARAMETER;
     *out = 0;
-    reg_key* key = reg_lookup(root);
-    if (!key) return WIN_INVALID_HANDLE;
     char* sub = reg_name(name, wide);
     if (!sub) return WIN_NOT_ENOUGH_MEMORY;
+    reg_handle* h = calloc(1, sizeof *h);
+    if (!h) { free(sub); return WIN_NOT_ENOUGH_MEMORY; }
+    xp_handle* ref;
+    reg_key* key = reg_lookup(root, &ref);
     reg_key* hit = key;
     uint32_t error = 0, disposition = 2;
     char* save = NULL;
     pthread_mutex_lock(&reg_lock);
-    for (char* part = strtok_r(sub, "\\", &save); part; part = strtok_r(NULL, "\\", &save)) {
+    if (!key || key->deleted) error = key ? 1018 : WIN_INVALID_HANDLE;
+    for (char* part = strtok_r(sub, "\\", &save); part && !error; part = strtok_r(NULL, "\\", &save)) {
         for (hit = keys; hit; hit = hit->next) if (hit->parent == key && !strcasecmp(hit->name, part)) break;
         if (!hit) {
             if (!create) { error = WIN_FILE_NOT_FOUND; break; }
@@ -203,13 +222,12 @@ static uint32_t reg_open(uint32_t root, const void* name, uint32_t* out, int wid
         }
         key = hit;
     }
+    if (!error) { h->key = key; ++key->opens; }
     pthread_mutex_unlock(&reg_lock);
+    if (ref) xp_handle_put(ref);
     free(sub);
-    if (error) return error;
-    reg_handle* h = calloc(1, sizeof *h);
-    if (!h) return WIN_NOT_ENOUGH_MEMORY;
-    h->key = key;
-    if (!(*out = xp_handle_new(&h->handle, XP_REGKEY, reg_close))) { free(h); return WIN_NOT_ENOUGH_MEMORY; }
+    if (error) { free(h); return error; }
+    if (!(*out = xp_handle_new(&h->handle, XP_REGKEY, reg_close))) { reg_close(&h->handle); return WIN_NOT_ENOUGH_MEMORY; }
     if (disp) *disp = disposition;
     return 0;
 }
@@ -221,8 +239,6 @@ FN(RegCloseKey) { return A(0) - 0x80000000u < 6 || xp_handle_close(A(0), XP_REGK
 
 static uint32_t reg_set(uint32_t* args, int wide) {
     if (A(2) || (A(5) && !P(4))) return WIN_INVALID_PARAMETER;
-    reg_key* key = reg_lookup(A(0));
-    if (!key) return WIN_INVALID_HANDLE;
     char* name = reg_name(P(1), wide);
     if (!name) return WIN_NOT_ENOUGH_MEMORY;
     uint32_t bytes = A(5);
@@ -238,26 +254,36 @@ static uint32_t reg_set(uint32_t* args, int wide) {
     value->name = name; value->type = A(3); value->size = bytes;
     if (bytes) memcpy(value->data, src, bytes);
     free(converted);
+    xp_handle* ref;
+    reg_key* key = reg_lookup(A(0), &ref);
     pthread_mutex_lock(&reg_lock);
+    if (!key || key->deleted) {
+        pthread_mutex_unlock(&reg_lock);
+        if (ref) xp_handle_put(ref);
+        free(value->name); free(value);
+        return key ? 1018 : WIN_INVALID_HANDLE;
+    }
     reg_value** prev = &key->values;
     while (*prev && strcasecmp((*prev)->name, name)) prev = &(*prev)->next;
     reg_value* old = *prev;
     value->next = old ? old->next : NULL;
     *prev = value;
     pthread_mutex_unlock(&reg_lock);
+    if (ref) xp_handle_put(ref);
     if (old) { free(old->name); free(old); }
     return 0;
 }
 
 static uint32_t reg_query(uint32_t* args, int wide) {
     if (P(2) || (P(4) && !P(5))) return WIN_INVALID_PARAMETER;
-    reg_key* key = reg_lookup(A(0));
-    if (!key) return WIN_INVALID_HANDLE;
     char* name = reg_name(P(1), wide);
     if (!name) return WIN_NOT_ENOUGH_MEMORY;
     uint32_t error = WIN_FILE_NOT_FOUND;
+    xp_handle* ref;
+    reg_key* key = reg_lookup(A(0), &ref);
     pthread_mutex_lock(&reg_lock);
-    for (reg_value* v = key->values; v; v = v->next) {
+    if (!key || key->deleted) error = key ? 1018 : WIN_INVALID_HANDLE;
+    for (reg_value* v = error == WIN_FILE_NOT_FOUND ? key->values : NULL; v; v = v->next) {
         if (strcasecmp(v->name, name)) continue;
         error = 0;
         int convert = !wide && v->size && (v->type == 1 || v->type == 2 || v->type == 7);
@@ -274,6 +300,7 @@ static uint32_t reg_query(uint32_t* args, int wide) {
         break;
     }
     pthread_mutex_unlock(&reg_lock);
+    if (ref) xp_handle_put(ref);
     free(name);
     return error;
 }
@@ -282,8 +309,201 @@ FN(RegSetValueExW) { return reg_set(args, 1); }
 FN(RegQueryValueExA) { return reg_query(args, 0); }
 FN(RegQueryValueExW) { return reg_query(args, 1); }
 
+
+static reg_key** reg_subkey_link(reg_key* parent, const char* name) {
+    reg_key** link = &keys;
+    while (*link && ((*link)->parent != parent || strcasecmp((*link)->name, name))) link = &(*link)->next;
+    return link;
+}
+
+FN(RegDeleteKeyW) {
+    if (!W(1) || !*W(1)) return WIN_INVALID_PARAMETER;
+    char* path = reg_name(P(1), 1);
+    if (!path) return WIN_NOT_ENOUGH_MEMORY;
+    xp_handle* ref;
+    reg_key* key = reg_lookup(A(0), &ref);
+    uint32_t error = 0;
+    pthread_mutex_lock(&reg_lock);
+    if (!key || key->deleted) error = key ? 1018 : WIN_INVALID_HANDLE;
+    char* save = NULL;
+    reg_key** link = NULL;
+    for (char* part = strtok_r(path, "\\", &save); part && !error; part = strtok_r(NULL, "\\", &save)) {
+        link = reg_subkey_link(key, part);
+        key = *link;
+        if (!key) error = WIN_FILE_NOT_FOUND;
+    }
+    if (!error && !link) error = WIN_INVALID_PARAMETER;
+    if (!error) {
+        for (reg_key* k = keys; k; k = k->next)
+            if (k->parent == key) { error = WIN_ACCESS_DENIED; break; }
+        if (!error) {
+            *link = key->next;
+            key->deleted = 1;
+            if (!key->opens) free_reg_key(key);
+        }
+    }
+    pthread_mutex_unlock(&reg_lock);
+    if (ref) xp_handle_put(ref);
+    free(path);
+    return error;
+}
+
+FN(RegDeleteValueW) {
+    char* name = reg_name(P(1), 1);
+    if (!name) return WIN_NOT_ENOUGH_MEMORY;
+    xp_handle* ref;
+    reg_key* key = reg_lookup(A(0), &ref);
+    uint32_t error = WIN_FILE_NOT_FOUND;
+    pthread_mutex_lock(&reg_lock);
+    if (!key || key->deleted) error = key ? 1018 : WIN_INVALID_HANDLE;
+    else {
+        reg_value** link = &key->values;
+        while (*link && strcasecmp((*link)->name, name)) link = &(*link)->next;
+        if (*link) {
+            reg_value* v = *link;
+            *link = v->next;
+            free(v->name); free(v);
+            error = 0;
+        }
+    }
+    pthread_mutex_unlock(&reg_lock);
+    if (ref) xp_handle_put(ref);
+    free(name);
+    return error;
+}
+
+FN(RegEnumKeyExW) {
+    if (!P(2) || !P(3) || P(4) || (P(5) && !P(6))) return WIN_INVALID_PARAMETER;
+    xp_handle* ref;
+    reg_key* key = reg_lookup(A(0), &ref);
+    uint32_t error = 259; // ERROR_NO_MORE_ITEMS
+    pthread_mutex_lock(&reg_lock);
+    if (!key || key->deleted) error = key ? 1018 : WIN_INVALID_HANDLE;
+    else {
+        uint32_t n = A(1);
+        for (reg_key* k = keys; k; k = k->next) {
+            if (k->parent != key || n--) continue;
+            int len;
+            uint16_t* name = xp_widen(65001, k->name, -1, &len);
+            if (!name) error = WIN_NOT_ENOUGH_MEMORY;
+            else if ((uint32_t)len > *(uint32_t*)P(3) || (P(5) && !*(uint32_t*)P(6))) error = WIN_MORE_DATA;
+            else {
+                memcpy(P(2), name, len * 2);
+                *(uint32_t*)P(3) = len - 1;
+                if (P(5)) *(uint16_t*)P(5) = 0;
+                if (P(6)) *(uint32_t*)P(6) = 0;
+                if (P(7)) memset(P(7), 0, 8);
+                error = 0;
+            }
+            free(name);
+            break;
+        }
+    }
+    pthread_mutex_unlock(&reg_lock);
+    if (ref) xp_handle_put(ref);
+    return error;
+}
+
+static uint32_t wide_length(const char* utf8) {
+    int len = xp_to_wide(65001, 0, utf8, -1, NULL, 0);
+    return len > 0 ? len - 1 : 0;
+}
+
+FN(RegQueryInfoKeyW) {
+    if (P(3) || (P(1) && !P(2))) return WIN_INVALID_PARAMETER;
+    xp_handle* ref;
+    reg_key* key = reg_lookup(A(0), &ref);
+    uint32_t error = 0, stat[7] = {0};
+    pthread_mutex_lock(&reg_lock);
+    if (!key || key->deleted) error = key ? 1018 : WIN_INVALID_HANDLE;
+    else {
+        for (reg_key* k = keys; k; k = k->next) {
+            if (k->parent != key) continue;
+            ++stat[0];
+            uint32_t len = wide_length(k->name);
+            if (len > stat[1]) stat[1] = len;
+        }
+        for (reg_value* v = key->values; v; v = v->next) {
+            ++stat[3];
+            uint32_t len = wide_length(v->name);
+            if (len > stat[4]) stat[4] = len;
+            if (v->size > stat[5]) stat[5] = v->size;
+        }
+        if (P(1)) {
+            if (*(uint32_t*)P(2)) *(uint16_t*)P(1) = 0;
+            else error = WIN_MORE_DATA;
+        }
+        if (P(2)) *(uint32_t*)P(2) = 0;
+        for (unsigned i = 0; i < 7; ++i) if (P(i + 4)) *(uint32_t*)P(i + 4) = stat[i];
+        if (P(11)) memset(P(11), 0, 8);
+    }
+    pthread_mutex_unlock(&reg_lock);
+    if (ref) xp_handle_put(ref);
+    return error;
+}
+
+FN(InitializeSecurityDescriptor) {
+    if (!P(0) || A(1) != 1) return xp_error(WIN_INVALID_PARAMETER, 0);
+    memset(P(0), 0, 20);
+    *(uint8_t*)P(0) = 1;
+    return 1;
+}
+FN(SetSecurityDescriptorDacl) {
+    uint8_t* sd = P(0);
+    if (!sd || sd[0] != 1 || (xp_u16(sd + 2) & 0x8000)) return xp_error(1338, 0);
+    uint16_t control = xp_u16(sd + 2) & ~12;
+    if (A(1)) control |= 4 | (A(3) ? 8 : 0);
+    memcpy(sd + 2, &control, 2);
+    if (A(1)) memcpy(sd + 16, args + 2, 4);
+    return 1;
+}
+FN(SystemFunction036) {
+    if (!A(1)) return 1;
+    if (!P(0)) return 0;
+#ifdef __vita__
+    uint8_t* out = P(0);
+    uint32_t remaining = A(1);
+    while (remaining) {
+        unsigned n = remaining > 64 ? 64 : remaining;
+        if (sceKernelGetRandomNumber(out, n) < 0) return 0;
+        out += n;
+        remaining -= n;
+    }
+    return 1;
+#else
+    FILE* f = fopen("/dev/urandom", "rb");
+    if (!f) return 0;
+    size_t size = fread(P(0), 1, A(1), f);
+    fclose(f);
+    return size == A(1);
+#endif
+}
+
+FN(CLSIDFromProgID) {
+    if (!W(0) || !P(1)) return E_INVALIDARG;
+    static const uint16_t suffix[] = {'\\','C','L','S','I','D',0};
+    size_t len = xp_wlen(W(0));
+    uint16_t* name = malloc(len * 2 + sizeof suffix);
+    if (!name) return E_OUTOFMEMORY;
+    memcpy(name, W(0), len * 2);
+    memcpy(name + len, suffix, sizeof suffix);
+    uint32_t key;
+    uint32_t status = reg_open(0x80000000, name, &key, 1, 0, NULL);
+    free(name);
+    if (status) return CO_E_CLASSSTRING;
+    uint16_t guid[40] = {0};
+    uint32_t type, size = sizeof guid - 2;
+    uint32_t query[] = {key, 0, 0, GUEST(&type), GUEST(guid), GUEST(&size)};
+    status = reg_query(query, 1);
+    xp_handle_close(key, XP_REGKEY);
+    uint32_t parse[] = {GUEST(guid), A(1)};
+    return status || type != 1 ? CO_E_CLASSSTRING : CLSIDFromString(parse, NULL);
+}
+
 xp_win_api xp_registry_api[] = {
     API(RegOpenKeyExA, 5), API(RegOpenKeyExW, 5), API(RegCreateKeyExA, 9), API(RegCreateKeyExW, 9),
     API(RegCloseKey, 1), API(RegSetValueExA, 6), API(RegSetValueExW, 6), API(RegQueryValueExA, 6),
-    API(RegQueryValueExW, 6), END
+    API(RegQueryValueExW, 6), API(RegDeleteKeyW, 2), API(RegDeleteValueW, 2),
+    API(RegEnumKeyExW, 8), API(RegQueryInfoKeyW, 12), API(InitializeSecurityDescriptor, 2),
+    API(SetSecurityDescriptorDacl, 4), API(SystemFunction036, 2), END
 };

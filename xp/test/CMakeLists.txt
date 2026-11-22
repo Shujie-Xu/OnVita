@@ -58,12 +58,33 @@ add_custom_command(OUTPUT ${FIXTURES}/xp_c.dll ${FIXTURES}/xp_dep.dll
 add_custom_command(OUTPUT ${FIXTURES}/xp_static.dll
     COMMAND ${MINGW_CXX} -shared -static -O2 -o ${FIXTURES}/xp_static.dll ${SOURCES}/plugin_static.cpp
     DEPENDS plugin_static.cpp VERBATIM)
-add_custom_target(win32_fixtures DEPENDS ${FIXTURES}/xp_c.dll ${FIXTURES}/xp_dep.dll ${FIXTURES}/xp_static.dll)
+add_custom_command(OUTPUT ${FIXTURES}/xp_input.dll
+    COMMAND ${MINGW_CC} -shared -O2 -o ${FIXTURES}/xp_input.dll ${SOURCES}/plugin_input.c
+            -ldxguid -luuid -lole32 -lwbemuuid
+    DEPENDS plugin_input.c VERBATIM)
+add_custom_target(win32_fixtures DEPENDS ${FIXTURES}/xp_c.dll ${FIXTURES}/xp_dep.dll
+                                         ${FIXTURES}/xp_static.dll ${FIXTURES}/xp_input.dll)
 add_executable(win32_runner win32_runner.c)
 target_link_libraries(win32_runner PRIVATE xp)
 add_dependencies(win32_runner win32_fixtures)
 add_test(NAME xp_win32_c COMMAND win32_runner ${FIXTURES}/xp_c.dll xp_test)
 add_test(NAME xp_win32_static_cpp COMMAND win32_runner ${FIXTURES}/xp_static.dll xp_static)
+add_test(NAME xp_win32_input COMMAND win32_runner ${FIXTURES}/xp_input.dll xp_input)
+set_tests_properties(xp_win32_input PROPERTIES TIMEOUT 15)
+
+find_program(MINGW_WINDRES i686-w64-mingw32-windres)
+if(MINGW_WINDRES)
+    add_custom_command(OUTPUT ${FIXTURES}/xp_window.dll
+        COMMAND ${Python3_EXECUTABLE} ${SOURCES}/plugin_window_resources.py ${FIXTURES}
+        COMMAND ${MINGW_WINDRES} -I ${FIXTURES} -i ${SOURCES}/plugin_window.rc -o ${FIXTURES}/window_res.o
+        COMMAND ${MINGW_CC} -shared -O2 -o ${FIXTURES}/xp_window.dll ${SOURCES}/plugin_window.c
+                ${FIXTURES}/window_res.o -luser32 -lgdi32 -lcomdlg32 -lwinmm
+        DEPENDS plugin_window.c plugin_window.rc plugin_window_resources.py VERBATIM)
+    add_custom_target(win32_window_fixture DEPENDS ${FIXTURES}/xp_window.dll)
+    add_dependencies(win32_runner win32_window_fixture)
+    add_test(NAME xp_win32_window COMMAND win32_runner ${FIXTURES}/xp_window.dll xp_window)
+    set_tests_properties(xp_win32_window PROPERTIES TIMEOUT 15)
+endif()
 
 add_custom_command(OUTPUT ${FIXTURES}/gdiplus_scenes.dll
     COMMAND ${MINGW_CC} -shared -O2 -Wall -Wextra -Wl,--kill-at -o ${FIXTURES}/gdiplus_scenes.dll

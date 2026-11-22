@@ -22,6 +22,9 @@ typedef struct {
 extern xp_win_api xp_memory_api[], xp_sync_api[], xp_files_api[], xp_text_api[], xp_crt_api[], xp_module_api[];
 extern xp_win_api xp_com_api[], xp_automation_api[], xp_registry_api[], xp_user_api[];
 extern xp_win_api gp_geom_api[], gp_paint_api[], gp_image_api[], gp_graphics_api[], gp_text_api[];
+extern xp_win_api xp_user_desktop_api[], xp_gdi_api[], xp_shell_api[], xp_dialog_api[], xp_winmm_api[];
+extern xp_win_api xp_xinput_api[], xp_xinput_enable_api[], xp_xinput_dsound_api[],
+                  xp_xinput_extended_api[], xp_xinput_audio_api[], xp_dinput_api[];
 enum {
     WIN_FILE_NOT_FOUND = 2, WIN_PATH_NOT_FOUND = 3, WIN_ACCESS_DENIED = 5, WIN_INVALID_HANDLE = 6,
     WIN_NOT_ENOUGH_MEMORY = 8, WIN_NO_MORE_FILES = 18, WIN_SHARING_VIOLATION = 32,
@@ -46,7 +49,8 @@ uint16_t xp_case(uint16_t ch, int upper);
 char* xp_path(const char* name, uint32_t cp);
 char* xp_file_path(const void* name, int wide);
 
-enum { XP_FILE = 1, XP_FIND, XP_EVENT, XP_MUTEX, XP_THREAD, XP_SEMAPHORE, XP_REGKEY };
+enum { XP_FILE = 1, XP_FIND, XP_EVENT, XP_MUTEX, XP_THREAD, XP_SEMAPHORE, XP_REGKEY,
+       XP_WINDOW, XP_MENU, XP_ACCEL, XP_ICON, XP_CURSOR, XP_DC, XP_BITMAP, XP_BRUSH, XP_FONT, XP_FONT_RESOURCE };
 typedef struct xp_handle {
     unsigned type, refs;
     char* name;
@@ -59,6 +63,16 @@ void xp_handle_put(xp_handle* h);
 int xp_handle_close(uint32_t id, unsigned type);
 
 uint64_t xp_ticks(void);
+uint32_t xp_wait_for(uint32_t count, const uint32_t* handles, int all, uint32_t ms);
+const void* xp_resource(uint32_t module, uint32_t type, uint32_t name, uint32_t* size);
+uint32_t xp_create_menu(int system);
+int xp_destroy_menu(uint32_t id);
+uint32_t xp_load_bitmap(uint32_t module, uint32_t name, uint32_t flags);
+uint64_t xp_fill_rect(uint32_t* args, void* user);
+uint32_t xp_create_dc(uint32_t window);
+int xp_release_dc(uint32_t dc, uint32_t window);
+int xp_window_rect(uint32_t window, int32_t out[4]);
+void xp_user_thread_exit(uint32_t thread);
 uint32_t xp_get_proc(uint32_t module, const char* name);
 uint16_t xp_u16(const void* ptr);
 uint32_t xp_u32(const void* ptr);

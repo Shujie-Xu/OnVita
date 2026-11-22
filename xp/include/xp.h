@@ -34,11 +34,15 @@ uint32_t xp_export(const xp_module* module, const char* name);
 int xp_call(uint32_t address, uint32_t* result, int nargs, ...);
 // Array-form call with explicit thiscall ECX and the full EDX:EAX result.
 int xp_call_ex(uint32_t address, uint32_t ecx, uint64_t* result, int nargs, const uint32_t* args);
+// Active call boundaries on this thread; an abort persists until the outermost one returns.
+unsigned xp_call_depth(void);
 // Called when guest code jumps to an address that was not declared as code, which is how it calls a
 // method of a host object. The handler returns how many stack arguments the callee removes, or -1.
 // Used by both the interpreter and dynarec.
 typedef int (*xp_foreign_fn)(uint32_t target, uint32_t* args, uint64_t* result);
 void xp_foreign(xp_foreign_fn handler);
+// Current thread's guest ECX, for thiscall methods handled by xp_foreign.
+uint32_t xp_guest_ecx(void);
 // Declares guest code. Only declared code is run as x86; under the dynarec it is translated.
 void xp_code(void* start, size_t size);
 int xp_is_guest_code(uintptr_t address);
@@ -46,6 +50,25 @@ void xp_fail(const char* reason);
 const char* xp_last_failure(void);
 
 uint32_t xp_win32(const char* dll, const char* name);
+
+typedef struct xp_xinput_gamepad {
+    uint16_t buttons; // XINPUT_GAMEPAD_* bitmask
+    uint8_t left_trigger, right_trigger;
+    int16_t left_x, left_y, right_x, right_y;
+} xp_xinput_gamepad;
+
+typedef struct xp_xinput_state {
+    uint32_t packet_number;
+    xp_xinput_gamepad gamepad;
+} xp_xinput_state;
+
+typedef int (*xp_xinput_poll)(void* user, xp_xinput_state* state);
+typedef void (*xp_xinput_vibrate)(void* user, uint16_t left_motor, uint16_t right_motor);
+// Registers XInput user 0. Poll returns nonzero when connected and updates packet_number
+// when input changes. Pass NULL poll to unregister, or NULL vibrate for a pad without rumble.
+// Callbacks run synchronously on the calling thread, one at a time. Do not reenter xp from them.
+void xp_set_xinput(xp_xinput_poll poll, xp_xinput_vibrate vibrate, void* user);
+
 void* xp_alloc(uint32_t size);
 // Copies host instructions into process-lifetime executable memory; NULL on empty input or failure.
 void* xp_host_code(const void* code, size_t size);

@@ -26,6 +26,111 @@ def fixture(rows):
 
 
 class GenerateTests(unittest.TestCase):
+    def test_engine_loader_link_status(self):
+        source = (Path(__file__).resolve().parents[2] / "krkr/src/engine/x86/x86_plugin.cpp").read_text()
+        start = source.index("bool load_x86_plugin(")
+        loader = source[start:source.index("\n}\n", start) + 3]
+        program = """#include <cstdint>
+            #include <cstring>
+            #include <memory>
+            #include <utility>
+            #include <vector>
+            struct ttstr { bool IsEmpty() const { return false; } };
+            struct tTJSBinaryStream {
+                unsigned GetSize() { return 4; }
+                void ReadBuffer(void* data, unsigned size) { std::memset(data, 0, size); }
+            };
+            struct xp_module { uint8_t* base = nullptr; uint32_t entry = 0; };
+            struct engine_error {};
+            int32_t status;
+            bool has_link = true, abort_link = false, complete = true;
+            unsigned links = 0;
+            ttstr plugin_path(const ttstr&) { return {}; }
+            constexpr unsigned TJS_BS_READ = 0;
+            tTJSBinaryStream* TVPCreateStream(const ttstr&, unsigned) { return new tTJSBinaryStream; }
+            void xp_init() {} void xpk_init() {} void TVPExportFunctions() {}
+            void require(int ok) { if (!ok) throw engine_error{}; }
+            int xp_win32(const char*, const char*) { return 0; }
+            int xp_load(xp_module*, const uint8_t*, unsigned, int, decltype(&xp_win32)) { return 1; }
+            int xp_call(uint32_t, uint32_t* result, int, ...) { *result = 1; return complete; }
+            uint32_t xp_export(const xp_module*, const char*) { return has_link; }
+            int32_t xpk_link(const xp_module*) { ++links; if (abort_link) throw engine_error{}; return status; }
+            """ + loader + """
+            int main() {
+                for (int32_t value : {0, 1, INT32_MAX, INT32_MIN, int32_t(0x80004005u)}) {
+                    status = value;
+                    if (load_x86_plugin({}) != (value >= 0)) return 1;
+                }
+                has_link = false;
+                auto before = links;
+                if (!load_x86_plugin({}) || links != before) return 2;
+                has_link = true; abort_link = true;
+                try { load_x86_plugin({}); return 3; } catch (const engine_error&) {}
+                abort_link = false; complete = false;
+                try { load_x86_plugin({}); return 4; } catch (const engine_error&) {}
+                complete = true; status = 0;
+                if (!load_x86_plugin({})) return 5;
+            }
+            """
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "loader.cpp"
+            source.write_text(program)
+            subprocess.run(["c++", "-std=c++17", "-O2", "-g", str(source), "-o", str(root / "loader")], check=True)
+            subprocess.run([str(root / "loader")], check=True)
+
+    def test_stdcall_spellings(self):
+        sources = generator.class_sources("""class COM {
+            virtual int STDMETHODCALLTYPE One(int x) = 0;
+            virtual int __stdcall Two(int x) = 0;
+            virtual int WINAPI Three(int x) = 0;
+        };""")
+        methods = generator.parse_interface("COM", sources)
+        self.assertEqual([m["result"] for m in methods], ["int"] * 3)
+        self.assertEqual([m["convention"] for m in methods], ["stdcall"] * 3)
+
+    def test_native_adapters_ignore_host_slot_layout(self):
+        sdk_text = """class Base { public: virtual ~Base() {}
+            virtual int Over(int value) = 0; virtual int Over(float value) = 0;
+            virtual int Tail() = 0; };"""
+        native_text = """class Base { public: virtual ~Base() {}
+            virtual int Over(int value) { return value + 100; }
+            virtual int Extra() { return 900; }
+            virtual int Over(float value) { return int(value) + 200; }
+            virtual int Tail() { return 300; } };"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sdk, core = root / "sdk.h", root / "core.h"
+            sdk.write_text(sdk_text)
+            core.write_text(native_text)
+            rows = generator.interface_table(sdk, core, [root], ["Base *"])
+            generated = generator.generate_interfaces(rows)
+            program = """#include <algorithm>
+                #include <cstddef>
+                #include <cstdint>
+                #include <stdexcept>
+                #include <typeinfo>
+                template<class T> constexpr size_t slots = (sizeof(T) + 3) / 4;
+                template<class T> struct thunk { static uint64_t invoke(uint32_t*, void*) { return 0; } };
+                enum class convention { cdecl, stdcall, thiscall };
+                enum class native_lifetime { none, destroy, release };
+                struct virtual_slot { uint64_t (*invoke)(uint32_t*, void*); void* function; convention abi; size_t words; native_lifetime lifetime; };
+                struct interface_descriptor { const std::type_info* type; const virtual_slot* slots; size_t count, native_count; };
+                """ + native_text + "\n#define XPK_INTERFACE_METHODS\n" + generated + """
+                int main() {
+                    Base object;
+                    auto table = *reinterpret_cast<void***>(&object);
+                    if (reinterpret_cast<int(*)(Base*)>(table[3])(&object) != 900) return 1;
+                    if (method_Base_1(&object, 7.0f) != 207) return 2;
+                    if (method_Base_2(&object, 7) != 107) return 3;
+                    if (method_Base_3(&object) != 300) return 4;
+                }
+                """
+            source = root / "adapter.cpp"
+            source.write_text(program)
+            subprocess.run(["c++", "-std=c++17", "-O2", "-g", str(source), "-o", str(root / "adapter")], check=True)
+            subprocess.run([str(root / "adapter")], check=True)
+
     def test_transitive_interfaces_and_callbacks(self):
         declarations = """
             typedef iLeaf * (*MakeLeaf)();
@@ -98,7 +203,13 @@ class GenerateTests(unittest.TestCase):
         source = (engine / "base/win32/FuncStubs.cpp").read_text()
         types = [t for _, result, params, _ in generator.extract(source, []) for t in [result] + params]
         rows = generator.interface_table(sdk, core, [engine], types)
-        self.assertEqual(len(rows), 16)
+        self.assertEqual(len(rows), 17)
+        com = next(row for row in rows if row["name"] == "IStream")
+        self.assertEqual(len(com["slots"]), 14)
+        self.assertEqual({m["convention"] for m in com["slots"]}, {"stdcall"})
+        generated = generator.generate_interfaces(rows)
+        self.assertIn("proxy_stat(this, 12, pstatstg, grfStatFlag)", generated)
+        self.assertIn("native_stat(self, pstatstg, grfStatFlag)", generated)
         self.assertIn("tTVPContinuousEventCallbackIntf", {r["name"] for r in rows})
         self.assertTrue({"iTVPDivisibleTransHandler", "iTVPGiveUpdateTransHandler"}
                         <= {r["name"] for r in rows})
@@ -124,7 +235,7 @@ class GenerateTests(unittest.TestCase):
                     program.append(f"~Probe_{name}() override {{}}")
                 else:
                     params = ", ".join(t + " " + n for t, n in method["params"])
-                    convention = "__cdecl " if method["convention"] == "cdecl" else ""
+                    convention = {"cdecl": "__cdecl ", "stdcall": "__stdcall ", "thiscall": ""}[method["convention"]]
                     const = " const" if method["const"] else ""
                     body = "" if method["result"] == "void" else "return {};"
                     program.append(f'{method["result"]} {convention}{method["name"]}({params}){const} override {{{body}}}')

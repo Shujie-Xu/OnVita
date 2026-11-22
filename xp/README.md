@@ -158,6 +158,41 @@ Both solid and varying-color PARGB SourceOver spans now vectorize and skip empty
 The color-span vector loop is checked byte-for-byte against scalar spans, including zero coverage
 and scalar tails. The shader timings above include this compositor improvement.
 
+## Headless desktop
+
+USER32 keeps windows, classes, menus, input state, and message queues in memory. A window belongs
+to its creating guest thread. The owning thread runs its WndProc for synchronous messages, including
+cross-thread sends serviced while it pumps its queue. Window timers deliver `WM_TIMER` through
+the message queue. The multimedia timer worker handles function and event-set callbacks using the
+same monotonic clock. Pending paint is tracked as a bounding rectangle. The virtual display has one
+960×544 monitor and 32-bit color.
+
+| Policy | APIs and behavior |
+| --- | --- |
+| Implemented headlessly | Class registration, window lifecycle and hierarchy, text, long slots, properties, geometry, focus, capture, scroll state, menu and accelerator handles, posted messages, timers, paint invalidation, monitor and device metrics. `MessageBoxA/W` log the text and return the selected default button. |
+| Implemented headlessly | PE resource lookup reads the guest module's type, name, and first available language. `LoadStringW`, `LoadCursorW`, `LoadIconA/W` and resource-based `LoadImageW` use these resources. Stock cursors and icons have shared handles. GDI tracks DC selections, colors, bitmap storage, brush and font descriptors, and memory font registrations. `BitBlt` and `FillRect` succeed with valid handles and leave pixels untouched. |
+| Implemented headlessly | Registry lookup, mutation, enumeration and metadata use the process-local registry. Advapi32 initializes absolute security descriptors and obtains random bytes from the host. COM provides apartment bookkeeping, task allocation and GUID conversion, including ProgID lookup through the registry. `timeBeginPeriod` and `timeEndPeriod` validate the requested period. |
+| Cancelled or unavailable | Modal dialogs return `IDCANCEL` for an existing template. Modeless dialogs return null with `ERROR_CANCELLED`. There is no live dialog for `EndDialog`, `MapDialogRect` or `IsDialogMessageW`. File choosers and popup menus return false with no selection. `CommDlgExtendedError` returns zero. |
+| Cancelled or unavailable | Shell browsing, desktop folder and allocator interfaces, PIDL conversion, file info and file icon extraction report failure. `ShellExecuteExW` reports access denied. Display mode changes, screen locking, keyboard translation, hotkeys and device notifications return unavailable or empty results. |
+| Cancelled or unavailable | File-based `LoadImageW`, unsupported bitmap formats, non-null region operations, file-based fonts, outline metrics and glyph data return failure. COM class activation reports class-not-registered. Proxy operations, OLE monikers, global-memory streams and the running object table report unavailable interfaces. |
+| Aborts loudly | Import calls outside the registered tables still report the DLL and symbol through the missing-import trap. |
+
+The synthetic `xp_win32_window` fixture exercises guest window callbacks and subclassing, queue
+waits, timer dispatch and thread initialization, paint validation, menu and DC state, dialog
+cancellation, and PE string, cursor and bitmap resources on the ARM and x86 test builds.
+
+## Controllers
+
+`xinput1_1.dll` through `xinput1_4.dll` and `xinput9_1_0.dll` expose their documented named
+XInput functions. The host can attach one pad at user index 0 with `xp_set_xinput` and provide
+optional vibration. With no connected pad, queries return `ERROR_DEVICE_NOT_CONNECTED`. The
+virtual controller reports wired power and no audio endpoints. Keystrokes are generated from
+button, trigger, and stick changes observed when the guest polls `XInputGetKeystroke`.
+
+`dinput8.dll!DirectInput8Create` returns an ANSI or Unicode `IDirectInput8` COM interface.
+Enumeration succeeds with an empty device list, and opening a device returns
+`DIERR_DEVICENOTREG`. Control panel and device configuration calls return `E_NOTIMPL`.
+
 ## Measured overhead
 
 `test/bench` on a PS Vita (default clock, optimised build), guest time over native time.
@@ -218,8 +253,16 @@ virtuals/deleting destructors and 64-bit stream results. Both the ARM dynarec an
 interpreter route native targets through the same handler; interpreter checks occur only at entry
 and CALL/JMP/RET targets, not per instruction. ARM libraries retain `-marm`.
 
-The engine owns **guest-to-host** marshalling: V2Link/exporter, exports, native dispatch and
-IStream. xpk owns only **host-to-guest** calls. At initialized interface/callback crossings use
+xpk owns both directions: typed exports, V2Link/exporter, native virtual dispatch and generated
+interface/callback proxies, including COM IStream. Register native exports with
+`xpk_add_export(signature, function)`, then call `xpk_link(module)` (or pass `xpk_exporter()`
+to V2Link). A negative signed V2Link HRESULT is failure; nonnegative results, including
+S_FALSE, succeed. `xpk_init()` installs its foreign handler. Exports are compile-time typed `xp_host`
+traps; signature lookup happens only at registration/query, not when the export is called.
+An engine with extra export types can compile xpk with `XPK_EXPORT_HEADER` defined to its
+declarations header (for this engine, `krkrvita/plugin_exports.hpp`); this also instantiates
+`XPK_REJECTED` rows. Without that header the standalone mock host keeps those rows rejected.
+At initialized interface/callback crossings use
 `xpk_to_host(type, value)` and `xpk_to_guest(type, value)` with the signature's type spelling.
 Whitespace is ignored; native values pass through and proxies reverse-unwrap. Use `xpk_variant`,
 `xpk_closure`, and `xpk_variant_array` for initialized values containing object pointers, with
@@ -227,7 +270,7 @@ Whitespace is ignored; native values pass through and proxies reverse-unwrap. Us
 hidden-return or unwritten output storage to these helpers. Convert outputs only after success.
 
 Generation follows export types, callback typedefs and interface method signatures transitively.
-The pinned SDK/engine pair yields **16 interfaces**, including continuous/compact events,
+The pinned SDK/engine pair yields **17 interfaces**, including COM IStream, continuous/compact events,
 transition providers and handlers, option/image providers and storage listers. The SDK's
 `StartTransition` output contract selects a divisible or give-update handler proxy from the
 returned update type, only after success. The pinned engine rejects give-update transitions,
@@ -260,6 +303,34 @@ is not implemented. Trampolines and identity maps are single-threaded.
 An aborted guest call throws on the host. Install `xpk_set_rethrow_hook` to rethrow the engine
 marshaller's captured exception before xpk falls back to its generic runtime error. Deleting a
 stream proxy cannot throw from its noexcept destructor; call `xpk_rethrow` afterward.
+Native exceptions are parked by xpk and retrieved by `xpk_rethrow`; the optional hook handles
+additional engine-owned exception parking. Parking keeps the first exception, just as xp keeps
+the first abort. Inner boundaries rethrow it without consuming it while `xp_call_depth()` is
+nonzero, even if native code catches it. Only the outermost return consumes the exception, so
+nested aborts retain the original C++ type/message and the next call starts cleanly.
+
+Native objects cross as raw host pointers, including pointers inside shared variants and closures.
+Typed outbound crossings (`to_pointer<I*>`, `xpk_to_guest`, outputs, proxy/callback arguments and
+objects inside converted variants/closures) establish native provenance. Proxies unwrap to their
+guest pointers before registration; already guest-layout objects also bypass registration (including
+aliased shared values converted more than once). At this known-native crossing only, xpk walks Itanium RTTI
+from offset-to-top and enumerates generated public interface subobjects, choosing the most derived
+generated interface at each address. It precomputes adapters by immutable native vtable identity,
+interface and target, bounded by both the native vtable and MSVC slot counts. An adapter invokes
+the native virtual method rather than calling the host entry at the guest's MSVC slot index.
+
+Foreign dispatch treats stack `args[0]` and `xp_guest_ecx()` only as integer provenance keys.
+Only a stack cdecl/stdcall or ECX thiscall candidate is eligible; exactly one method/source must
+match. Unknown receivers, duplicate matching slots and ambiguous sources abort without probing
+unknown pointers. There is no numeric pointer heuristic or target-only cache. The warmed path
+uses receiver and per-layout target hash lookups, without RTTI, allocation or signature parsing.
+Typed re-exposure checks the vtable and replaces stale subobject registrations when it changes;
+generated destruction/Destruct and count-returning terminal Release remove the object's records.
+Incoming native lookups do not grant provenance. Never-exposed raw pointers discovered only in
+shared memory are unsupported and fail clearly: expose a known typed interface first. Destruction
+outside the bridge is not observable; native owners must re-expose replacement objects before use.
+Interface discovery, proxy/callback creation and layout insertion allocate only on first use;
+typed argument enter/leave and warm export/virtual/callback calls need no bridge heap allocation.
 
 ## Reproducing the bridge tests
 
@@ -285,10 +356,8 @@ For ARM use the ARM configuration above plus `-DCMAKE_CXX_COMPILER=arm-linux-gnu
 `-DCMAKE_CXX_FLAGS="$ARM"`, and `-DXPK_E2E=ON`, then prefix each executable with
 `qemu-arm -L /usr/arm-linux-gnueabihf`. QEMU validation is not PSV hardware validation.
 
-`test/xpk_marshaller.h` is deliberately test-only: typed export thunks, exporter/V2Link,
-guest-to-host RTTI dispatch, and a native stream adapter drive the plugin on the owner's
-`xp_foreign` ABI. They call the public xpk conversion API at crossings and are not linked into
-the xpk library. Tests cover poisoned constructor storage, concrete factory base registration,
+The mock host uses the production library for exports, exporter/V2Link and native RTTI dispatch.
+Tests cover poisoned constructor storage, concrete interface subobjects,
 failed CreateNew/callback outputs, storage unregister retirement, new event interfaces,
 variants/closures, 10,000 distinct callback trampolines, 64-bit streams and deleting destructors, and exception
 hooks. Generator tests compare SDK slots with Clang's MSVC vtable layout dump.
@@ -301,5 +370,4 @@ the fetched upstream licenses apply; `test/xpk_tjs.patch` contains standalone bu
 
 Compared with v1, the bridge no longer adds xp_return_pop/xp_return_float/xp_ecx, cached foreign
 traps or per-level aborts. Thread state and guest-code range tracking belong to the runtime.
-The production bridge has no export thunks,
-QueryFunctions/exporter, guest-to-host RTTI dispatch, scanline façade or xpk_report target.
+There is no scanline façade or xpk_report target.
