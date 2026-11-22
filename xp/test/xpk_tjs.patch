@@ -1,0 +1,31 @@
+From: OnVita integration test
+Subject: Standalone Linux TJS2 build fixes for pinned Kirikiroid2Yuri
+
+Upstream: YuriSizuku/Kirikiroid2Yuri@6e61ce3b81416ceb2be3427a5f0471edefab7151
+TJS2 copyright (C) 2000 W.Dee and contributors; upstream LICENSE applies.
+
+--- a/src/core/tjs2/tjsArray.cpp
++++ b/src/core/tjs2/tjsArray.cpp
+@@ -1118,1 +1118,1 @@
+-	stream>Write(TJS_W("(const) [\n"));
++	stream.Write(TJS_W("(const) [\n"));
+--- a/src/core/tjs2/tjsConfig.cpp
++++ b/src/core/tjs2/tjsConfig.cpp
+@@ -21,1 +21,0 @@
+-#define isfinite std::isfinite
+@@ -1457,1 +1456,1 @@
+-int signbit(long double x)
++int tjs_signbit(long double x)
+@@ -1490,1 +1489,1 @@
+-    if (signbit(y)) {
++    if (tjs_signbit(y)) {
+@@ -1498,1 +1497,1 @@
+-    if (!finite(y)) { // ## fix no member named 'isfinite' in namespace 'std'
++    if (!std::isfinite(y)) {
+--- a/src/core/tjs2/tjsString.h
++++ b/src/core/tjs2/tjsString.h
+@@ -422,3 +422,1 @@
+-#ifdef __CODEGUARD__
+-		if(!Ptr) return 0; // tTJSVariantString::GetLength can return zero if 'this' is NULL
+-#endif
++		if(!Ptr) return 0;

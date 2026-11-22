@@ -5,14 +5,16 @@ x86 emulator, so the native engine can use them unmodified instead of needing a 
 
 | Path | Contents |
 | --- | --- |
-| `include/xp.h` | The whole public interface. |
+| `include/xp.h` | Runtime API, retaining the engine's foreign-call ABI. |
+| `include/xpk.h`, `src/xpk.cpp` | Host-to-guest interface proxies and callback trampolines. |
+| `tools/xpk_generate.py` | SDK interface/callback discovery and typed proxy generation. |
 | `src/xp_core.c` | Emulator set-up, traps from guest code into host functions, calls into guest code. |
 | `src/xp_pe.c` | PE loader: sections, relocations, imports, exports. |
 | `src/xp_win32.c` | System DLL resolution and process services. The other Win32 service tables live in `src/xp_*.c`. |
 | `src/xp_box86.c` | Settings and hooks the vendored box86 sources expect. |
 | `src/vita/` | Vita only: executable memory for translated code, and the Linux bits box86 assumes. |
 | `third_party/box86/` | Interpreter and ARM dynarec from box86 (MIT); see its README for the exact subset and patch. |
-| `test/` | Synthetic Win32 DLL fixtures, a fixture runner, and four emulator benchmark kernels. |
+| `test/` | Synthetic Win32 DLL fixtures/runner, foreign-call and xpk tests, MSVC plugin/mock host, and compute benchmark. |
 
 ## Building
 
@@ -66,3 +68,96 @@ The kernels are synthetic stand-ins for plugin hot loops, not real plugins.
 | Windowed multiply-accumulate | 91x | 2.7x |
 
 Timings under qemu-arm or Vita3K do not predict these.
+
+## Engine integration
+
+`xp_foreign` retains the owner's `int handler(target, args, result)` ABI: return the number of
+stack arguments popped, or -1. `xp_return_real` sets x87 ST0; `xp_is_guest_code` queries the
+thread-safe guest-range registry. Calls use per-thread emulator/TLS state and numbered return
+traps; failures unwind to the outermost call on that thread. `xp_call`, `xp_callv` and `xp_call_ex`
+share one call routine. `xp_call_ex` supplies explicit ECX and an EDX:EAX result for thiscall
+virtuals/deleting destructors and 64-bit stream results. Both the ARM dynarec and desktop
+interpreter route native targets through the same handler; interpreter checks occur only at entry
+and CALL/JMP/RET targets, not per instruction. ARM libraries retain `-marm`.
+
+The engine owns **guest-to-host** marshalling: V2Link/exporter, exports, native dispatch and
+IStream. xpk owns only **host-to-guest** calls. At initialized interface/callback crossings use
+`xpk_to_host(type, value)` and `xpk_to_guest(type, value)` with the signature's type spelling.
+Whitespace is ignored; native values pass through and proxies reverse-unwrap. Use `xpk_variant`,
+`xpk_closure`, and `xpk_variant_array` for initialized values containing object pointers, with
+`into_host=true` on entry to the host and false on entry to the guest. Do not pass constructor,
+hidden-return or unwritten output storage to these helpers. Convert outputs only after success.
+
+Generation follows export types, callback typedefs and interface method signatures transitively.
+The pinned SDK/engine pair yields **16 interfaces**, including continuous/compact events,
+transition providers and handlers, option/image providers and storage listers. The SDK's
+`StartTransition` output contract selects a divisible or give-update handler proxy from the
+returned update type, only after success. The pinned engine rejects give-update transitions,
+but both SDK handler interfaces are supported. Empty SDK declarations for concrete native-class
+factory handles resolve to their interface bases, not constructible proxies
+of the concrete engine classes. SDK/engine slot differences are matched by method name/signature;
+engine-only proxy methods fail loudly. Currently `iTVPScanLineProvider` has four common methods,
+four SDK-only scanline methods and two engine-only texture methods. Texture adaptation remains
+unsupported; there is no guest-layout native façade in xpk.
+
+Callback pools have 32 entries per C++ callback type and preserve identity/reverse unwrapping.
+The pinned pair provides eight SDK callback typedef spellings (try/finally share a C++ type).
+SDK stack signatures are retained, including the one-argument XP3 extraction filter: an extra
+trailing engine context is not passed to the old SDK callback. Four graphics callback types are
+absent from this pinned SDK and are rejected loudly for guest addresses, rather than passed raw.
+Other incompatible callback signatures are likewise unsupported.
+
+Proxy conversion is borrowed: it does not AddRef or adopt the plugin's original storage-media
+reference. Forwarded host AddRef/Release pairs track host ownership locally for void/status
+Release; the last such Release retires the proxy, even if the plugin retains its own reference.
+Count-returning Release retires at guest count zero. Destruct and deleting destructors retire
+their proxies. Interfaces without lifetime methods remain borrowed/cached; module-unload teardown
+is not implemented. Pools and identity maps are single-threaded.
+
+An aborted guest call throws on the host. Install `xpk_set_rethrow_hook` to rethrow the engine
+marshaller's captured exception before xpk falls back to its generic runtime error. Deleting a
+stream proxy cannot throw from its noexcept destructor; call `xpk_rethrow` afterward.
+
+## Reproducing the bridge tests
+
+For an existing engine checkout, configure `XPK_ENGINE_SOURCE` to `src/core`, `XPK_SDK_HEADER` to
+the SDK's `plugins/win32/tp_stub.h`, and optionally `XPK_SDK_CORE_HEADER` to its companion
+`core/tjs2/tjs.h`. No engine sources are vendored.
+
+The standalone integration test fetches Kirikiroid2Yuri
+`6e61ce3b81416ceb2be3427a5f0471edefab7151` and krkr2
+`dec49af97e174d31059c3ccd7efc700ba3c6b788` with SHA256 verification at build time. It needs Python3,
+Clang, lld-link, MinGW Windows headers, and 32-bit C/C++ toolchains:
+
+```sh
+cmake -S . -B build-e2e -DXPK_E2E=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DCMAKE_C_FLAGS="-m32 -msse2" -DCMAKE_CXX_FLAGS="-m32 -msse2" -DCMAKE_ASM_FLAGS=-m32
+cmake --build build-e2e --target foreign xpk_test xpk_e2e -j4
+build-e2e/test/foreign
+build-e2e/xpk_test
+build-e2e/xpk_e2e build-e2e/xpk_plugin.dll
+python3 test/xpk_generate.py
+```
+
+For ARM use the ARM configuration above plus `-DCMAKE_CXX_COMPILER=arm-linux-gnueabihf-g++`,
+`-DCMAKE_CXX_FLAGS="$ARM"`, and `-DXPK_E2E=ON`, then prefix each executable with
+`qemu-arm -L /usr/arm-linux-gnueabihf`. QEMU validation is not PSV hardware validation.
+
+`test/xpk_marshaller.h` is deliberately test-only: typed export thunks, exporter/V2Link,
+guest-to-host RTTI dispatch, and a native stream adapter drive the plugin on the owner's
+`xp_foreign` ABI. They call the public xpk conversion API at crossings and are not linked into
+the xpk library. Tests cover poisoned constructor storage, concrete factory base registration,
+failed CreateNew/callback outputs, storage unregister retirement, new event interfaces,
+variants/closures, callback pool exhaustion, 64-bit streams and deleting destructors, and exception
+hooks. Generator tests compare SDK slots with Clang's MSVC vtable layout dump.
+
+The plugin build first attempts real SDK C++ exceptions. Without an MSVC CRT, missing
+`__CxxThrowException`/`__CxxFrameHandler3` symbols trigger the documented throw-to-trap include
+shim. Guest C++ exception unwinding is not implemented; native TVPThrowExceptionMessage to host
+eTJSError and script try/catch is tested. TJS2 copyright belongs to W.Dee and contributors and
+the fetched upstream licenses apply; `test/xpk_tjs.patch` contains standalone build fixes.
+
+Compared with v1, the bridge no longer adds xp_return_pop/xp_return_float/xp_ecx, cached foreign
+traps or per-level aborts. Thread state and guest-code range tracking belong to the runtime.
+The production bridge has no export thunks,
+QueryFunctions/exporter, guest-to-host RTTI dispatch, scanline façade or xpk_report target.

@@ -1,4 +1,6 @@
 # bench: four compute kernels, run natively and as x86 guest code, to measure the emulator's overhead.
+add_executable(foreign foreign.c)
+target_link_libraries(foreign xp)
 if(VITA)
     include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
     add_executable(bench bench.c main_vita.c)
