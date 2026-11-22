@@ -1,6 +1,7 @@
 #include "xpk.h"
 #include "tjsCommHead.h"
 #include "tjsNative.h"
+#include "tjsError.h"
 #include "tjsUtils.h"
 #include "StorageIntf.h"
 #include "XP3Archive.h"
@@ -159,6 +160,43 @@ class concrete : public tTJSDispatch, public iTVPStorageLister {
 public:
     void TJS_INTF_METHOD Add(const ttstr&) override {}
 };
+tTJSNativeClassMethodCallback nested_callback;
+bool catch_nested, nested_caught;
+void throw_engine(const tjs_char* message) { throw eTJSError(message); }
+void nested_engine() {
+    if (!catch_nested) { nested_callback(nullptr, 0, nullptr, nullptr); return; }
+    try { nested_callback(nullptr, 0, nullptr, nullptr); }
+    catch (const eTJSError& error) {
+        require(error.GetMessage() == ttstr(u"original engine exception"), "inner engine exception message");
+        nested_caught = true;
+    }
+}
+uint32_t callback_export(uint32_t target, uint32_t argument = 0, bool has_argument = false) {
+    uint8_t code[] = {0x68,0,0,0,0,0xb8,0,0,0,0,0xff,0xd0,0x31,0xc0,0xc3};
+    std::memcpy(code + 1, &argument, 4); std::memcpy(code + 6, &target, 4);
+    size_t offset = has_argument ? 0 : 5;
+    auto bytes = static_cast<uint8_t*>(xp_alloc(sizeof code - offset));
+    std::memcpy(bytes, code + offset, sizeof code - offset); xp_code(bytes, sizeof code - offset);
+    return address(bytes);
+}
+void nested_exceptions() {
+    xpk_add_export("void ::TVPThrowExceptionMessage(const tjs_char *)", reinterpret_cast<void*>(&throw_engine));
+    xpk_add_export("void ::TVPProcessApplicationMessages()", reinterpret_cast<void*>(&nested_engine));
+    auto entry = callback_export(export_address("void ::TVPThrowExceptionMessage(const tjs_char *)"), address(u"original engine exception"), true);
+    nested_callback = reinterpret_cast<tTJSNativeClassMethodCallback>(xpk_to_host("tTJSNativeClassMethodCallback", entry));
+    auto outer = reinterpret_cast<tTJSNativeClassMethodCallback>(xpk_to_host("tTJSNativeClassMethodCallback", callback_export(export_address("void ::TVPProcessApplicationMessages()"))));
+    auto succeeds = reinterpret_cast<tTJSNativeClassMethodCallback>(xpk_to_host("tTJSNativeClassMethodCallback", blob({0xb8,0x07,0,0,0,0xc3})));
+    for (int depth = 1; depth <= 3; ++depth) {
+        catch_nested = depth == 3;
+        bool caught = false;
+        try { (depth == 1 ? nested_callback : outer)(nullptr, 0, nullptr, nullptr); }
+        catch (const eTJSError& error) { caught = error.GetMessage() == ttstr(u"original engine exception"); }
+        require(caught && (depth != 3 || nested_caught), "outer engine exception type/message at nested boundary");
+        require(succeeds(nullptr, 0, nullptr, nullptr) == 7, "successful call after native exception");
+        xpk_rethrow();
+    }
+    std::puts("PASS original eTJSError type/message at depth 1/2, caught inner failure, and later successful calls");
+}
 void captured_error() { throw std::runtime_error("captured owner error"); }
 int reject(uint32_t, uint32_t*, uint64_t*) { xp_fail("test abort"); return -1; }
 }
@@ -168,6 +206,7 @@ namespace TJS { void TVPConsoleLog(const tjs_char*) {} }
 int main() {
     try {
         xp_init(); xpk_init();
+        nested_exceptions();
         guest_object dispatch(29);
         dispatch.slot(0) = xp_host("AddRef", ref_call, &dispatch, 0, XP_CDECL);
         dispatch.slot(1) = xp_host("Release", ref_call, nullptr, 0, XP_CDECL);

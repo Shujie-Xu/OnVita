@@ -88,6 +88,7 @@ template<class T> constexpr size_t callback_words() {
     return SIZE_MAX;
 }
 thread_local std::exception_ptr pending;
+void park_exception() noexcept { if (!pending) pending = std::current_exception(); }
 void (*rethrow_hook)() = nullptr;
 template<class T> struct interface_type { static constexpr int id = -1; };
 template<class T> struct proxy;
@@ -255,7 +256,7 @@ template<class Tuple, class Owned = std::tuple<>> struct crossing_scope {
     }
     ~crossing_scope() {
         if (!finished) try { finish(false); }
-        catch (...) { pending = std::current_exception(); xp_fail("xpk: object conversion failed"); }
+        catch (...) { park_exception(); xp_fail("xpk: object conversion failed"); }
     }
 };
 uint64_t guest_frame(uint32_t address, uint32_t ecx, const uint32_t* words, size_t count) {
@@ -317,7 +318,7 @@ void proxy_destruct(proxy_state* state, int destructor) noexcept {
         auto table = *reinterpret_cast<const uint32_t* const*>(state->guest);
         uint32_t flags = 1;
         guest_frame(table[destructor], state->guest, &flags, 1);
-    } catch (...) { pending = std::current_exception(); xp_fail("xpk: guest deleting destructor failed"); }
+    } catch (...) { park_exception(); xp_fail("xpk: guest deleting destructor failed"); }
 }
 
 template<class R, class... A> struct callback_bridge<R(*)(A...)> {
@@ -504,7 +505,7 @@ template<class R, class... A, bool Constructs> struct thunk<R(*)(A...), Construc
     template<class T, class V> static void destroy(V& value) { if constexpr (class_value<T>) value.~bare<T>(); }
     static uint64_t invoke(uint32_t* frame, void* function) noexcept {
         try { return call(frame, function, std::index_sequence_for<A...>{}); }
-        catch (...) { pending = std::current_exception(); xp_fail("xpk: native call threw"); return 0; }
+        catch (...) { park_exception(); xp_fail("xpk: native call threw"); return 0; }
     }
 };
 
@@ -570,8 +571,8 @@ int foreign_dispatch(uint32_t target, uint32_t* args, uint64_t* result) noexcept
             *result = method.invoke(frame.data(), method.function);
         } else *result = method.invoke(args, method.function);
         return method.abi == convention::cdecl ? 0 : method.words + (resolved.ecx ? 0 : 1);
-    } catch (const std::exception& error) { pending = std::current_exception(); xp_fail(error.what()); return -1; }
-    catch (...) { pending = std::current_exception(); xp_fail("xpk: native virtual call failed"); return -1; }
+    } catch (const std::exception& error) { park_exception(); xp_fail(error.what()); return -1; }
+    catch (...) { park_exception(); xp_fail("xpk: native virtual call failed"); return -1; }
 }
 
 struct export_descriptor { const char* name; xp_host_fn invoke; size_t words; };
@@ -637,7 +638,7 @@ template<class C> uint64_t query_functions(uint32_t* args, void*) noexcept {
             complete = complete && output[i] != 0;
         }
         return complete;
-    } catch (...) { pending = std::current_exception(); xp_fail("xpk: export query failed"); return 0; }
+    } catch (...) { park_exception(); xp_fail("xpk: export query failed"); return 0; }
 }
 
 std::string type_key(const char* type) {
@@ -682,7 +683,11 @@ int32_t xpk_link(const xp_module* module) {
 }
 
 void xpk_set_rethrow_hook(void (*hook)()) { rethrow_hook = hook; }
-void xpk_rethrow() { if (auto error = std::exchange(pending, {})) std::rethrow_exception(error); }
+void xpk_rethrow() {
+    auto error = pending;
+    if (!xp_call_depth()) pending = {};
+    if (error) std::rethrow_exception(error);
+}
 size_t xpk_proxy_count() { return proxies.size(); }
 bool xpk_converts(const char* type) {
     auto key = type_key(type);

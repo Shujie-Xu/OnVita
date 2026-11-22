@@ -34,6 +34,8 @@ uint32_t xp_export(const xp_module* module, const char* name);
 int xp_call(uint32_t address, uint32_t* result, int nargs, ...);
 // Array-form call with explicit thiscall ECX and the full EDX:EAX result.
 int xp_call_ex(uint32_t address, uint32_t ecx, uint64_t* result, int nargs, const uint32_t* args);
+// Active call boundaries on this thread; an abort persists until the outermost one returns.
+unsigned xp_call_depth(void);
 // Called when guest code jumps to an address that was not declared as code, which is how it calls a
 // method of a host object. The handler returns how many stack arguments the callee removes, or -1.
 // Used by both the interpreter and dynarec.

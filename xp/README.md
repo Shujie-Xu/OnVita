@@ -166,7 +166,10 @@ An aborted guest call throws on the host. Install `xpk_set_rethrow_hook` to reth
 marshaller's captured exception before xpk falls back to its generic runtime error. Deleting a
 stream proxy cannot throw from its noexcept destructor; call `xpk_rethrow` afterward.
 Native exceptions are parked by xpk and retrieved by `xpk_rethrow`; the optional hook handles
-additional engine-owned exception parking.
+additional engine-owned exception parking. Parking keeps the first exception, just as xp keeps
+the first abort. Inner boundaries rethrow it without consuming it while `xp_call_depth()` is
+nonzero, even if native code catches it. Only the outermost return consumes the exception, so
+nested aborts retain the original C++ type/message and the next call starts cleanly.
 
 Native objects cross as raw host pointers, including pointers inside shared variants and closures.
 On a foreign target's first call xpk walks Itanium RTTI from offset-to-top, choosing the most

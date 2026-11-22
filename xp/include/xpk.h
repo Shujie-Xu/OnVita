@@ -17,5 +17,6 @@ void xpk_variant_array(void** values, size_t count, bool into_host);
 // Called after an aborted guest call, before the generic failure is thrown.
 void xpk_set_rethrow_hook(void (*hook)());
 // Check after deleting a stream proxy: its noexcept destructor cannot rethrow.
+// An exception stays parked until the outermost guest call returns.
 void xpk_rethrow();
 size_t xpk_proxy_count();
