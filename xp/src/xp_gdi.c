@@ -124,7 +124,8 @@ static uint32_t new_bitmap(int32_t width, int32_t height, uint32_t planes, uint3
     size_t bytes = pixels || bits ? stride * height : 0;
     if (shared) {
         for (object* obj = shared_bitmaps; obj; obj = obj->next_shared)
-            if (obj->resource == bits && obj->resource_size == bytes && !memcmp(obj->pixels, bits, bytes))
+            if (obj->resource == bits && obj->resource_size == bytes &&
+                !memcmp(obj->bitmap.info, dib, sizeof obj->bitmap.info) && !memcmp(obj->pixels, bits, bytes))
                 return obj->id;
     }
     object* obj = calloc(1, sizeof *obj + bytes);
@@ -145,8 +146,34 @@ static uint32_t new_bitmap(int32_t width, int32_t height, uint32_t planes, uint3
 }
 FN(CreateBitmap) { return new_bitmap(A(0), A(1), A(2), A(3), P(4), NULL, NULL, 0); }
 FN(CreateCompatibleBitmap) {
-    if (!valid_dc(A(0))) return 0;
-    return new_bitmap(A(1), A(2), 1, 32, NULL, NULL, NULL, 0);
+    pthread_mutex_lock(&gdi_lock);
+    dc* d = (dc*)xp_handle_get(A(0), XP_DC);
+    dib_info format = {.bm = {.planes = 1, .bpp = 32}};
+    if (d && d->memory) {
+        if (d->selected[0] == DEFAULT_BITMAP) format.bm.bpp = 1;
+        else {
+            object* bitmap = (object*)xp_handle_get(d->selected[0], XP_BITMAP);
+            if (bitmap) {
+                format = bitmap->bitmap;
+                xp_handle_put(&bitmap->handle);
+            }
+        }
+    }
+    int valid = d != NULL;
+    if (d) xp_handle_put(&d->handle);
+    pthread_mutex_unlock(&gdi_lock);
+    if (!valid) return 0;
+    uint32_t pixels, *out = format.bm.bits && A(1) && A(2) ? &pixels : NULL;
+    format.info[1] = A(1);
+    format.info[2] = (int32_t)format.info[2] < 0 ? 0u - A(2) : A(2);
+    format.info[5] = 0;
+    uint32_t id = new_bitmap(A(1), A(2), format.bm.planes, format.bm.bpp, NULL, out ? format.info : NULL, out, 0);
+    if (id && out && format.info[4] == 3) {
+        object* bitmap = (object*)xp_handle_get(id, XP_BITMAP);
+        memcpy(bitmap->bitmap.masks, format.masks, sizeof format.masks);
+        xp_handle_put(&bitmap->handle);
+    }
+    return id;
 }
 FN(CreateDIBSection) {
     const uint32_t* info = P(1);
