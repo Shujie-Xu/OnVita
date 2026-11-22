@@ -3,6 +3,7 @@
 // CPU produced (insn_x86.h; regenerate it with `insn ref > insn_x86.h` on an x86 host after editing insn.S).
 // Usage: insn [interp] [ref | name]. `interp` disables the dynarec, a name prints every masked result.
 #include "xp.h"
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -131,37 +132,48 @@ static void print_state(const state* s) {
 }
 
 // Guest exceptions must end the call in xp_fail, never in a host signal, and leave the emulator usable.
-static int faults(void) {
-    static const struct { const char *name, *code, *message; } f[] = {
-        {"div 0", "\x31\xc9\xf7\xf1\xc3", "divide error"},
-        {"idiv overflow", "\xb8\x00\x00\x00\x80\x99\xb9\xff\xff\xff\xff\xf7\xf9\xc3", "divide error"},
-        {"aam 0", "\xd4\x00\xc3", "divide error"},
-        {"ud2", "\x0f\x0b\xc3", "invalid or unimplemented instruction"},
-        {"getsec", "\x0f\x37\xc3", "invalid or unimplemented instruction"},
-        {"hlt", "\xf4\xc3", "privileged instruction"},
-        {"int 3", "\xcc\xc3", "breakpoint"},
-        {"jmp 0", "\x31\xc0\xff\xe0", "guest jumped to"},  // only the dynarec checks where it is
-        {"mov eax, 42", "\xb8\x2a\x00\x00\x00\xc3", NULL}};
-    static uint8_t code[sizeof f / sizeof *f][16];  // one each: translations are never invalidated
-    xp_code(code, sizeof code);
-    int bad = 0, n = sizeof f / sizeof *f;
-    for (int i = 0; i < n; ++i) {
+static const struct { const char *name, *code, *message; } fault_cases[] = {
+    {"div 0", "\x31\xc9\xf7\xf1\xc3", "divide error"},
+    {"idiv overflow", "\xb8\x00\x00\x00\x80\x99\xb9\xff\xff\xff\xff\xf7\xf9\xc3", "divide error"},
+    {"aam 0", "\xd4\x00\xc3", "divide error"},
+    {"ud2", "\x0f\x0b\xc3", "invalid or unimplemented instruction"},
+    {"getsec", "\x0f\x37\xc3", "invalid or unimplemented instruction"},
+    {"hlt", "\xf4\xc3", "privileged instruction"},
+    {"int 3", "\xcc\xc3", "breakpoint"},
+    {"jmp 0", "\x31\xc0\xff\xe0", "guest jumped to"},  // only the dynarec checks where it is
+    {"mov eax, 42", "\xb8\x2a\x00\x00\x00\xc3", NULL}};
+enum { FAULTS = sizeof fault_cases / sizeof *fault_cases };
+static uint8_t fault_code[FAULTS][16];  // one each: a failed block stays translated
+
+static void* fault_thread(void* bad) {
+    for (int i = 0; i < FAULTS; ++i) {
 #ifdef __arm__
-        if (!box86_dynarec && !strcmp(f[i].name, "jmp 0")) continue;
+        if (!box86_dynarec && !strcmp(fault_cases[i].name, "jmp 0")) continue;
 #else
-        if (!strcmp(f[i].name, "jmp 0")) continue;
+        if (!strcmp(fault_cases[i].name, "jmp 0")) continue;
 #endif
-        memcpy(code[i], f[i].code, 15);
         uint32_t r = 0;
-        int ok = xp_call((uint32_t)(uintptr_t)code[i], &r, 0);
-        const char* m = f[i].message;
+        int ok = xp_call((uint32_t)(uintptr_t)fault_code[i], &r, 0);
+        const char* m = fault_cases[i].message;
         if (m ? ok || strncmp(xp_last_failure(), m, strlen(m)) : !ok || r != 42) {
-            printf("fault %-14s %s\n", f[i].name, ok ? "did not fail" : xp_last_failure());
-            ++bad;
+            printf("fault %-14s %s\n", fault_cases[i].name, ok ? "did not fail" : xp_last_failure());
+            ++*(int*)bad;
         }
     }
-    printf("faults %s\n", bad ? "FAIL" : "pass");
-    return bad;
+    return NULL;
+}
+
+// Two guest threads fault at once: each failure belongs to its own thread and stops only that one.
+static int faults(void) {
+    for (int i = 0; i < FAULTS; ++i) memcpy(fault_code[i], fault_cases[i].code, 15);
+    xp_code(fault_code, sizeof fault_code);
+    int bad[2] = {0, 0};
+    pthread_t other;
+    if (pthread_create(&other, NULL, fault_thread, &bad[1])) return 1;
+    fault_thread(&bad[0]);
+    pthread_join(other, NULL);
+    printf("faults %s\n", bad[0] || bad[1] ? "FAIL" : "pass");
+    return bad[0] || bad[1];
 }
 
 int main(int argc, char** argv) {

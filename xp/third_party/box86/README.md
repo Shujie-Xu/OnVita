@@ -11,8 +11,9 @@ Local changes are in `onvita.patch` (`diff -u` of each changed file against upst
 `OnVita` in the source):
 
 - Vita: `sigjmp_buf` like Android (`emu/x86emu_private.h`, `dynarec/dynarec.c`, `dynarec/dynablock.c`);
-  translated code comes from the Vita VM block, mutexes are initialised before the first allocation, no `dlsym`
-  (`custommem.c`); `CancelBlock` prototype matches its definition (`include/dynarec_arm.h`).
+  translated code comes from the Vita VM block, mutexes are initialised before the first allocation, no
+  `dlfcn.h` (`custommem.c`; `emu/x86run_private.c` uses the `dladdr` fallback from `src/vita/compat.h`);
+  `CancelBlock` prototype matches its definition (`include/dynarec_arm.h`).
 - Memory: `MAX_INSTS` 32760 -> 2048 (`include/dynarec_arm.h`, `dynarec/dynarec_arm_pass.c` ends a block there),
   which shrinks the dynarec's static pass state from 7.3 MB to 0.46 MB.
 - Faults without host signals: divide errors (including `AAM 0` and `IDIV` overflow) raise through `emit_div0`;

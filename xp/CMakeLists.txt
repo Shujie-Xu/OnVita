@@ -6,7 +6,7 @@ project(xp C ASM)
 
 set(BOX86 ${CMAKE_CURRENT_SOURCE_DIR}/third_party/box86)
 file(GLOB BOX86_SOURCES ${BOX86}/emu/*.c)
-add_library(xp STATIC src/xp_core.c src/xp_pe.c src/xp_box86.c src/xp_win32.c)
+add_library(xp STATIC src/xp_core.c src/xp_pe.c src/xp_box86.c src/xp_win32.c src/xp_memory.c src/xp_sync.c src/xp_modules.c src/xp_text.c src/xp_files.c src/xp_crt.c src/xp_system.c)
 target_include_directories(xp PUBLIC include PRIVATE src ${BOX86}/include ${BOX86} ${BOX86}/emu ${BOX86}/dynarec)
 target_compile_definitions(xp PRIVATE _GNU_SOURCE)
 target_compile_options(xp PRIVATE -Wall -Wextra)
@@ -31,6 +31,8 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^arm")
     endforeach()
 elseif(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
     message(FATAL_ERROR "xp needs a 32-bit target: guest addresses are host addresses (use -DCMAKE_C_FLAGS=-m32)")
+else()
+    set(XP_SSE -msse2 -mfpmath=sse)  # the interpreter emulates SSE with host doubles, which x87 would round twice
 endif()
 
 add_library(xp_box86 OBJECT ${BOX86_SOURCES})
@@ -38,7 +40,7 @@ target_sources(xp PRIVATE $<TARGET_OBJECTS:xp_box86>)
 foreach(target xp_box86 ${BOX86_OBJECTS})
     target_include_directories(${target} PRIVATE $<TARGET_PROPERTY:xp,INCLUDE_DIRECTORIES>)
     target_compile_definitions(${target} PRIVATE $<TARGET_PROPERTY:xp,COMPILE_DEFINITIONS>)
-    target_compile_options(${target} PRIVATE -w ${XP_ARM})  # upstream code, kept unmodified
+    target_compile_options(${target} PRIVATE -w ${XP_ARM} ${XP_SSE})  # upstream code, kept unmodified
     if(VITA)
         target_compile_options(${target} PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/src/vita/compat.h)
     endif()
@@ -55,5 +57,14 @@ if(VITA)
 endif()
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    enable_testing()
     add_subdirectory(test)
 endif()
+
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(XP_NLS_TABLES ${CMAKE_CURRENT_BINARY_DIR}/xp_nls_tables.h)
+add_custom_command(OUTPUT ${XP_NLS_TABLES}
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/src/gen_nls.py ${XP_NLS_TABLES}
+    DEPENDS src/gen_nls.py VERBATIM)
+target_sources(xp PRIVATE ${XP_NLS_TABLES})
+target_include_directories(xp PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
