@@ -307,7 +307,8 @@ void xp_init(void) {
     current_thread();
 }
 
-int xp_callv(uint32_t address, uint32_t* result, unsigned nargs, const uint32_t* args) {
+static int call_guest(uint32_t address, const uint32_t* ecx, uint32_t* result,
+                     uint64_t* wide_result, unsigned nargs, const uint32_t* args) {
     guest_thread* t = current_thread();
     x86emu_t* emu = t->emu;
     if (!t->depth) {
@@ -329,6 +330,7 @@ int xp_callv(uint32_t address, uint32_t* result, unsigned nargs, const uint32_t*
     }
     ++t->depth;
     uintptr_t saved_esp = R_ESP, saved_eip = R_EIP;
+    uint32_t saved_ecx = R_ECX;
     defered_flags_t df = emu->df;
     uint32_t op1 = emu->op1, op2 = emu->op2, res = emu->res, flags = emu->eflags.x32;
     R_ESP -= 4 * (nargs + 1);
@@ -336,6 +338,7 @@ int xp_callv(uint32_t address, uint32_t* result, unsigned nargs, const uint32_t*
     stack[0] = (uintptr_t)(trap_code + t->depth * TRAP_BYTES);
     if (nargs) memcpy(stack + 1, args, 4 * nargs);
     R_EIP = address;
+    if (ecx) R_ECX = *ecx;
     emu->quit = 0;
     DynaRun(emu);
     unsigned return_to = t->return_to, depth = t->depth--;
@@ -343,11 +346,22 @@ int xp_callv(uint32_t address, uint32_t* result, unsigned nargs, const uint32_t*
     t->return_to = 0;
     if (!t->failed && return_to != depth) xp_fail("guest did not return to the call boundary");
     if (result) *result = R_EAX;
+    if (wide_result) *wide_result = (uint64_t)R_EDX << 32 | R_EAX;
     R_ESP = saved_esp;
     R_EIP = saved_eip;
+    if (ecx) R_ECX = saved_ecx;
     emu->df = df; emu->op1 = op1; emu->op2 = op2; emu->res = res; emu->eflags.x32 = flags;
     emu->quit = t->failed;
     return !t->failed;
+}
+
+int xp_callv(uint32_t address, uint32_t* result, unsigned nargs, const uint32_t* args) {
+    return call_guest(address, NULL, result, NULL, nargs, args);
+}
+
+int xp_call_ex(uint32_t address, uint32_t ecx, uint64_t* result, int nargs, const uint32_t* args) {
+    if (nargs < 0) return 0;
+    return call_guest(address, &ecx, NULL, result, nargs, args);
 }
 
 int xp_call(uint32_t address, uint32_t* result, int nargs, ...) {

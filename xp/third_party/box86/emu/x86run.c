@@ -29,6 +29,13 @@
 
 int my_setcontext(x86emu_t* emu, void* ucp);
 
+#ifndef TEST_INTERPRETER  // OnVita: control-transfer targets outside guest code go to the host
+extern int xp_left_guest_code(void);
+#define XP_TARGET() do { R_EIP = addr; while(xp_left_guest_code()) { addr = R_EIP; if(emu->quit) goto fini; } } while(0)
+#else
+#define XP_TARGET()
+#endif
+
 #ifdef TEST_INTERPRETER
 int RunTest(x86test_t *test)
 #else
@@ -77,6 +84,7 @@ int Run(x86emu_t *emu, int step)
     printf_log(LOG_DEBUG, "Run X86 (%p), RIP=%p, Stack=%p\n", emu, (void*)addr, (void*)R_ESP);
 
 x86emurun:
+    XP_TARGET();
 #ifndef TEST_INTERPRETER
     while(1) 
 #endif
@@ -1035,10 +1043,12 @@ x86emurun:
             tmp16u = F16;
             addr = Pop(emu);
             R_ESP += tmp16u;
+            XP_TARGET();
             STEP2;
             break;
         case 0xC3:                      /* RET */
             addr = Pop(emu);
+            XP_TARGET();
             STEP2;
             break;
         case 0xC4:                      /* LES Gd,Ed */
@@ -1103,6 +1113,7 @@ x86emurun:
             emu->segs_serial[_CS] = 0;
             R_ESP += tmp16u;
             // need to check status of CS register!
+            XP_TARGET();
             STEP2;
             break;
         case 0xCB:                      /* FAR RET */
@@ -1110,6 +1121,7 @@ x86emurun:
             emu->segs[_CS] = Pop(emu);    // no check, no use....
             emu->segs_serial[_CS] = 0;
             // need to check status of CS register!
+            XP_TARGET();
             STEP2;
             break;
         case 0xCC:                      /* INT 3 */
@@ -1159,6 +1171,7 @@ x86emurun:
             emu->segs_serial[_CS] = 0;
             emu->eflags.x32 = ((Pop(emu) & 0x3F7FD7)/* & (0xffff-40)*/ ) | 0x2; // mask off res2 and res3 and on res1
             RESET_FLAGS(emu);
+            XP_TARGET();
             break;
         case 0xD0:                      /* GRP2 Eb,1 */
         case 0xD2:                      /* GRP2 Eb,CL */
@@ -1369,19 +1382,20 @@ x86emurun:
             tmp32s = F32S; // call is relative
             Push(emu, addr);
             addr += tmp32s;
-            addr = (uintptr_t)getAlternate((void*)addr);
+            XP_TARGET();
             STEP2;
             break;
         case 0xE9:                      /* JMP Id */
             tmp32s = F32S; // jmp is relative
             addr += tmp32s;
-            addr = (uintptr_t)getAlternate((void*)addr);
+            XP_TARGET();
             STEP2;
             break;
 
         case 0xEB:                      /* JMP Ib */
             tmp32s = F8S; // jump is relative
             addr += tmp32s;
+            XP_TARGET();
             STEP2;
             break;
         case 0xEC:                      /* IN AL, DX */
@@ -1544,9 +1558,10 @@ x86emurun:
                     break;
                 case 2:                 /* CALL NEAR Ed */
                     GET_ED_;
-                    tmp32u = (uintptr_t)getAlternate((void*)ED->dword[0]);
+                    tmp32u = ED->dword[0];
                     Push(emu, addr);
                     addr = tmp32u;
+                    XP_TARGET();
                     STEP2;
                     break;
                 case 3:                 /* CALL FAR Ed */
@@ -1561,14 +1576,15 @@ x86emurun:
                         GET_ED_;
                         Push(emu, R_CS);
                         Push(emu, addr);
-                        addr = (uintptr_t)getAlternate((void*)ED->dword[0]);
+                        addr = ED->dword[0];
                         R_CS = (ED+1)->word[0];
                         goto fini;  // in case there is a change of CS
                     }
                     break;
                 case 4:                 /* JMP NEAR Ed */
                     GET_ED_;
-                    addr = (uintptr_t)getAlternate((void*)ED->dword[0]);
+                    addr = ED->dword[0];
+                    XP_TARGET();
                     STEP2;
                     break;
                 case 5:                 /* JMP FAR Ed */
@@ -1581,8 +1597,9 @@ x86emurun:
                         goto fini;
                     } else {
                         GET_ED_;
-                        addr = (uintptr_t)getAlternate((void*)ED->dword[0]);
+                        addr = ED->dword[0];
                         R_CS = (ED+1)->word[0];
+                        XP_TARGET();
                         STEP2;
                     }
                     break;

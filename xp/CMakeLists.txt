@@ -47,6 +47,50 @@ foreach(target xp_box86 ${BOX86_OBJECTS})
 endforeach()
 
 target_link_libraries(xp PUBLIC m pthread)
+
+option(XPK_E2E "Fetch pinned sources and build the standalone plugin integration test" OFF)
+if(XPK_E2E)
+    include(test/xpk_e2e.cmake)
+endif()
+set(XPK_ENGINE_SOURCE "" CACHE PATH "Kirikiri engine src/core directory (enables host-to-guest proxies)")
+if(XPK_ENGINE_SOURCE)
+    enable_language(CXX)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    if(NOT EXISTS "${XPK_ENGINE_SOURCE}/tjs2/tjsVariant.h")
+        message(FATAL_ERROR "XPK_ENGINE_SOURCE must point at the engine src/core directory")
+    endif()
+    file(GLOB_RECURSE XPK_HEADERS CONFIGURE_DEPENDS "${XPK_ENGINE_SOURCE}/*.h" "${XPK_ENGINE_SOURCE}/*.hpp")
+    set(XPK_STUBS "${XPK_ENGINE_SOURCE}/base/win32/FuncStubs.cpp")
+    set(XPK_SDK_HEADER "" CACHE FILEPATH "Plugin SDK plugins/win32/tp_stub.h")
+    if(NOT EXISTS "${XPK_SDK_HEADER}")
+        message(FATAL_ERROR "XPK_SDK_HEADER must point at the guest plugin SDK tp_stub.h")
+    endif()
+    get_filename_component(XPK_SDK_SOURCE "${XPK_SDK_HEADER}/../../.." ABSOLUTE)
+    set(XPK_SDK_CORE_HEADER "${XPK_SDK_SOURCE}/core/tjs2/tjs.h" CACHE FILEPATH "Companion SDK tjs.h declaring tTJSBinaryStream")
+    set(XPK_TABLE "${CMAKE_CURRENT_BINARY_DIR}/xpk_tables.inc")
+    set(XPK_INTERFACES "${CMAKE_CURRENT_BINARY_DIR}/xpk_interfaces.inc")
+    add_custom_command(OUTPUT "${XPK_TABLE}" "${XPK_INTERFACES}" "${CMAKE_CURRENT_BINARY_DIR}/xpk_callbacks.inc"
+        COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tools/xpk_generate.py"
+            "${XPK_STUBS}" "${XPK_TABLE}" --include-dir "${XPK_ENGINE_SOURCE}"
+            --sdk-header "${XPK_SDK_HEADER}" --sdk-core-header "${XPK_SDK_CORE_HEADER}"
+            --interfaces-output "${XPK_INTERFACES}"
+        DEPENDS tools/xpk_generate.py "${XPK_STUBS}" "${XPK_SDK_HEADER}" "${XPK_SDK_CORE_HEADER}" ${XPK_HEADERS}
+        VERBATIM)
+    add_custom_target(xpk_tables DEPENDS "${XPK_TABLE}" "${XPK_INTERFACES}")
+    add_library(xpk STATIC src/xpk.cpp)
+    target_link_libraries(xpk PUBLIC xp)
+    foreach(target xpk)
+        add_dependencies(${target} xpk_tables)
+        target_compile_features(${target} PRIVATE cxx_std_17)
+        target_compile_options(${target} PRIVATE ${XP_ARM})
+        target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" include
+            "${XPK_ENGINE_SOURCE}/tjs2" "${XPK_ENGINE_SOURCE}/base" "${XPK_ENGINE_SOURCE}/base/win32"
+            "${XPK_ENGINE_SOURCE}/environ" "${XPK_ENGINE_SOURCE}/visual" "${XPK_ENGINE_SOURCE}/utils")
+    endforeach()
+    if(XPK_E2E)
+        xpk_e2e_targets()
+    endif()
+endif()
 if(VITA)
     target_sources(xp PRIVATE src/vita/exec.c)
     target_include_directories(xp PRIVATE src/vita)

@@ -8,7 +8,7 @@ handling and everything else Linux-specific are left out; `src/xp_box86.c` suppl
 would have provided.
 
 Local changes are in `onvita.patch` (`diff -u` of each changed file against upstream; every hunk is marked
-`OnVita` in the source):
+`OnVita` in the source, except the `XP_TARGET` uses in `emu/x86run.c`, whose definition is marked):
 
 - Vita: `sigjmp_buf` like Android (`emu/x86emu_private.h`, `dynarec/dynarec.c`, `dynarec/dynablock.c`);
   translated code comes from the Vita VM block, mutexes are initialised before the first allocation, no
@@ -26,3 +26,5 @@ Local changes are in `onvita.patch` (`diff -u` of each changed file against upst
   `PSRAW`/`PSRAD` large counts, `MIN`/`MAX` operand order, float-to-int range checks.
 - Dynarec fixes: downward `REP MOVS`, packed shifts by a register count, `UNPCKHPD` from memory, carry flag of
   `SAR` by 1 on bytes and words, adjust flag of `SBB` with a small immediate.
+- `emu/x86run.c`: the interpreter routes entry and CALL/JMP/RET targets through the same `xp_left_guest_code`
+  handler as the dynarec (`XP_TARGET`), not sequential instructions.
