@@ -311,12 +311,18 @@ float coverFade(const Game &game)
     return std::min(1.f, (SDL_GetTicks() - game.cover_at) / (float)COVER_FADE);
 }
 
+bool isKirikiri(const std::string &dir)
+{
+    struct stat st;
+    return stat((dir + "/data.xp3").c_str(), &st) == 0 || stat((dir + "/data/startup.tjs").c_str(), &st) == 0;
+}
+
 bool isGame(const std::string &dir)
 {
     struct stat st;
     for (const char *script : SCRIPTS)
         if (stat((dir + "/" + script).c_str(), &st) == 0) return true;
-    return false;
+    return isKirikiri(dir);
 }
 
 // The game's script as plain text. Scripts that need a key from the game's EXE
@@ -1096,6 +1102,18 @@ bool Launcher::handle(const SDL_Event &event)
 
 std::vector<std::string> Launcher::gameArgs() const
 {
+    if (isKirikiri(games[selected].dir)){
+        std::string dir = games[selected].dir;
+        dir.insert(dir.find(':') + 1, "/"); // Kirikiri wants ux0:/onsemu, not ux0:onsemu
+        std::vector<std::string> args = {KIRIKIRI_ARG, dir, "-datapath=" + dir + "/savedata/", "-debugwin=no", "-krkrprofile=app0:krkr.ini", "-forcelog=yes"};
+        // Extra engine options for this game, separated by whitespace.
+        if (FILE *file = fopen((games[selected].dir + "/krkr_args").c_str(), "r")){
+            char option[256];
+            while (fscanf(file, "%255s", option) == 1) args.push_back(option);
+            fclose(file);
+        }
+        return args;
+    }
     std::vector<std::string> args = {"--root", games[selected].dir};
     if (confirm_cross) args.insert(args.end(), {"--confirm", "cross"});
     return args;
