@@ -1000,9 +1000,8 @@ else()
         add_test(NAME krkrvita-yuri-event-arguments
             COMMAND krkrvita-yuri-event-arguments-test)
 
-        # Retail KAG scripts request verbose parser logging unconditionally.
-        # Pin the Vita policy that retains scenario-level diagnostics while
-        # suppressing only the synchronous per-tag/macro/call-stack flood.
+        # Pin the Vita policy that logs every game's KAG scenario lines,
+        # macros and calls whatever debug level its scripts request.
         add_executable(krkrvita-kag-log-policy-test
             tests/test_kag_log_policy.cpp)
         target_include_directories(krkrvita-kag-log-policy-test PRIVATE

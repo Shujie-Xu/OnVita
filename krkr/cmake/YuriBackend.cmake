@@ -1543,13 +1543,9 @@ void TVPLoadPlugin(const ttstr & name)
         "${yuri_core}/utils/win32/*.cpp"
     )
 
-    # KAG's stock Conductor requests tkdlVerbose even in retail games.  The
-    # native parser consequently logs every scenario line, completed macro and
-    # call-stack change.  Vita's console sink opens, appends and closes
-    # engine.log for each fragment, so a large macro library can perform
-    # thousands of synchronous ux0 operations before its first visible frame.
-    # Keep tkdlSimple scenario diagnostics, errors and explicit Debug notices;
-    # clamp only the parser's verbose gates in this Vita-only source overlay.
+    # At tkdlVerbose the native parser logs every scenario line, completed
+    # macro and call-stack change. Route its debug gates through the Vita
+    # policy in kag_log_policy.hpp, which decides the level for every game.
     set(yuri_kag_parser "${yuri_core}/utils/KAGParser.cpp")
     file(READ "${yuri_kag_parser}" yuri_kag_parser_text)
     string(REPLACE
@@ -1654,7 +1650,7 @@ void TVPLoadPlugin(const ttstr & name)
         "if(krkrvita::vita_kag_should_emit_log(DebugLevel, tkdlVerbose))"
         yuri_kag_parser_patched_3 "${yuri_kag_parser_patched_2}")
     if(yuri_kag_parser_patched_3 STREQUAL yuri_kag_parser_patched)
-        message(FATAL_ERROR "Yuri KAG verbose-log clamp patch no longer applies")
+        message(FATAL_ERROR "Yuri KAG log-policy gate patch no longer applies")
     endif()
     set(yuri_kag_constructor [=[
 tTJSNI_KAGParser::tTJSNI_KAGParser()
@@ -1664,7 +1660,7 @@ tTJSNI_KAGParser::tTJSNI_KAGParser()
 tTJSNI_KAGParser::tTJSNI_KAGParser()
 {
 	static const bool policy_reported = [] {
-		krkrvita_boot_trace("yuri-kag-debug-log-disabled");
+		krkrvita_boot_trace("yuri-kag-debug-log-verbose");
 		return true;
 	}();
 	(void)policy_reported;

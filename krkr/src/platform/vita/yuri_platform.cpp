@@ -18,9 +18,13 @@
 
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
 #include <sys/stat.h>
+#include <system_error>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -98,15 +102,66 @@ time_t to_time_t(const SceDateTime& date) {
     return sceRtcGetTime_t(&date, &result) >= 0 ? result : 0;
 }
 
-void append_log(const char* text) {
-    if (!text) return;
-    create_directory_tree(kDataRoot);
-    const SceUID file = sceIoOpen("ux0:data/krkrvita/engine.log",
-                                  SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND,
-                                  0666);
-    if (file < 0) return;
-    sceIoWrite(file, text, std::strlen(text));
-    sceIoClose(file);
+// engine.log sink. A line is copied into memory and a background thread
+// appends the batch to the card every kLogFlushUs, so logging costs the engine
+// thread no storage call and a hang still gets its last lines written. Lines
+// marked flush are written before returning. A crash loses at most the last
+// kLogFlushUs of ordinary lines.
+constexpr SceUInt kLogFlushUs = 200 * 1000;
+constexpr std::size_t kLogPendingLimit = 256 * 1024;
+
+struct EngineLog {
+    std::mutex mutex, writing;
+    std::string pending;
+    SceUID file = -1;
+    bool threaded = false;
+
+    void flush() {
+        std::lock_guard<std::mutex> order(writing);
+        std::string batch;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            batch.swap(pending);
+        }
+        if (batch.empty()) return;
+        if (file < 0) {
+            create_directory_tree(kDataRoot);
+            file = sceIoOpen("ux0:data/krkrvita/engine.log",
+                             SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0666);
+        }
+        if (file >= 0) sceIoWrite(file, batch.data(), batch.size());
+    }
+};
+
+EngineLog& engine_log() {
+    // Never destroyed: the flush thread and the exit handler outlive statics.
+    static EngineLog* const log = [] {
+        auto* created = new EngineLog;
+        std::atexit([] { engine_log().flush(); });
+        try {
+            std::thread([created] {
+                for (;;) {
+                    sceKernelDelayThread(kLogFlushUs);
+                    created->flush();
+                }
+            }).detach();
+            created->threaded = true;
+        } catch (const std::system_error&) {
+        }
+        return created;
+    }();
+    return *log;
+}
+
+void append_log(const std::string& text, bool flush = false) {
+    EngineLog& log = engine_log();
+    std::size_t pending;
+    {
+        std::lock_guard<std::mutex> lock(log.mutex);
+        log.pending += text;
+        pending = log.pending.size();
+    }
+    if (flush || !log.threaded || pending >= kLogPendingLimit) log.flush();
 }
 
 } // namespace
@@ -130,10 +185,8 @@ tjs_int TVPGetSelfUsedMemory() { return 0; }
 
 extern "C" int TVPShowSimpleMessageBox(const char* text, const char* caption,
                                          unsigned int, const char**) {
-    append_log(caption ? caption : "Kirikiri Vita");
-    append_log(": ");
-    append_log(text ? text : "");
-    append_log("\n");
+    append_log(std::string(caption ? caption : "Kirikiri Vita") + ": " +
+               (text ? text : "") + "\n", true);
     krkrvita_write_error(text ? text : "Kirikiri Vita error");
     return 0;
 }
@@ -233,13 +286,11 @@ void TVPFetchSDCardPermission() {}
 
 void TVPRelinquishCPU() { sceKernelDelayThread(1000); }
 
-void TVPPrintLog(const char* text) { append_log(text); }
+void TVPPrintLog(const char* text) { if (text) append_log(text); }
 
 void TVPConsoleLog(const ttstr& message, bool important) {
-    if (important) append_log("[important] ");
-    const std::string text = message.AsStdString();
-    append_log(text.c_str());
-    append_log("\n");
+    append_log((important ? "[important] " : "") + message.AsStdString() + "\n",
+               important);
 }
 
 void TVPOpenPatchLibUrl() {
