@@ -68,6 +68,59 @@ The test executable also accepts `--self-test` or
 
 The rest of this file is the upstream README.
 
+## Reduced-resolution bitmaps
+
+A game whose canvas is larger than the 960x544 display stores every bitmap at
+`min(960 / width, 544 / height)` of its size (1920x1080: one half, so a
+full-screen layer keeps 960x540 pixels). Canvases that fit the display use
+scale 1 and create plain upstream textures.
+
+The scale boundary is the software render manager
+(`src/engine/vita/logical_texture.inc`, wired in by `cmake/YuriBackend.cmake`).
+`tTVPSoftwareTexture2D_logical` reports the logical size to layers, scripts
+and plugins and keeps only the physical pixels. `OperateRect`,
+`OperateTriangles` and `OperatePerspective` map their logical rectangles and
+points onto those pixels, so copy, stretch, affine, operate, fill, colour,
+piled copy, transitions, provinces and masks need no per-call code. An input
+stored at another scale than the target is resampled into a temporary tile of
+the destination size. Loaded images and JPEGs are decoded straight to the
+reduced size, and the window presents the physical surface. Text is laid out
+and rasterised at the physical font size and blended into the physical pixels;
+`getTextWidth` and other metrics stay logical.
+
+Direct pixel access (`mainImageBuffer`, `mainImageBufferForWrite`,
+`mainImageBufferPitch`, `GetScanLineForRead/Write` used by native and x86
+plugins) gets a logical-size shadow expanded from the physical pixels. The
+shadow lives until the next render operation on that bitmap, which folds any
+writes back with the same box filter and frees it. While it exists the bitmap
+costs its full logical size plus the reduced size; a plugin that keeps a
+buffer pointer across render operations reads a released shadow. `getMainPixel`
+and `setMainPixel` address the physical pixel under the logical point
+without a shadow. Detail finer than one physical pixel is lost: a pixel set
+and read back through the shadow round-trips, but after the next render it
+reads the box average of its block.
+
+Verification:
+
+- Desktop (host harness on the generated Vita sources,
+  `scripts/run-texture-aliasing-harness.sh` with
+  `KRKRVITA_HARNESS_TEST=tests/test_yuri_logical_bitmaps.cpp` and
+  `KRKRVITA_HARNESS_FONT` set to a TrueType font): one 1920x1080 scene drawn
+  at scale 1 and at 1/2. Compared with the scale-1 frame box-reduced to
+  960x540, the scene outside text has PSNR 63.6 dB (mean difference 0.02 per
+  channel); the text line differs by design because its glyphs are
+  rasterised at 24 px instead of being shrunk from 48 px. The retail layer set
+  (6 x 1920x1440, 20 x 1920x648, 2 x 3840x360) needs 42.2 MB instead of
+  168.8 MB. With `-O2 -g` on one x86-64 VM over four runs, a composited
+  frame took 2.3-3.5 ms instead of 11.4-13.7 ms, and alpha-compositing 20
+  message layers 12.7-20.6 ms instead of 52-83 ms.
+- `tests/fixtures/logical-bitmaps/startup.tjs` is the same scene as a TJS
+  project for the engine; it records its checks in the data directory. It
+  needs a Vita build to run.
+- Vita: the engine compiles and links with VitaSDK. It has not been run in
+  Vita3K or on hardware with this change; memory and timing on the Vita are
+  not measured.
+
 ---
 
 # Kirikiri Vita

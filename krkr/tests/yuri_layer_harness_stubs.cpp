@@ -20,6 +20,7 @@
 #include "TransIntf.h"
 #include "EventIntf.h"
 #include "MsgIntf.h"
+#include "FontImpl.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -36,6 +37,8 @@ namespace {
 } // namespace
 
 // --- On the fill path: real ------------------------------------------------
+
+TVPFontNamePathInfo* TVPFindFont(const ttstr&) { return nullptr; }
 
 tjs_uint32 TVPToActualColor(tjs_uint32 color) { return color; }
 tjs_uint32 TVPFromActualColor(tjs_uint32 color) { return color; }

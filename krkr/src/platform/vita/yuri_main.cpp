@@ -6,7 +6,6 @@
 #include "krkrvita/retail_bootstrap.hpp"
 #include "krkrvita/threading_self_test.hpp"
 #include "krkrvita/vita_bitmap_allocator.hpp"
-#include "krkrvita/image_scale.hpp"
 #include "krkrvita/vita_memory_budget.hpp"
 #include "krkrvita/vita_thread_policy.hpp"
 #include "krkrvita/vitagl_presenter.hpp"
@@ -123,11 +122,6 @@ int main(int argc, char** argv) {
         if (!krkrvita_vitagl_initialize()) return 1;
         krkrvita_boot_trace("yuri-platform-ready");
 
-#ifndef KRKRVITA_YURI_OPENGL_COMPOSITOR
-        const char* image_scale = option_value(argc, argv, "-imagescale=");
-        krkrvita::half_images = image_scale && std::string(image_scale) == "half";
-        if (krkrvita::half_images) krkrvita_boot_trace("yuri-image-scale-half-enabled");
-#endif
         Application->StartApplication(ttstr(project));
         krkrvita_boot_trace("yuri-start-application-returned");
         if (!TVPStartupSuccess) {

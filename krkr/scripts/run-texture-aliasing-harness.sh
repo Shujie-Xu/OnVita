@@ -78,31 +78,29 @@ includes=(
     -Isrc/platform/vita
 )
 
-g++ -std=gnu++17 -O2 -DNDEBUG -include src/yuri/tjs_compat.hpp "${includes[@]}" \
+# Generated sources carry the Vita patches; use them wherever they exist.
+sources=()
+for source in \
+    visual/RenderManager.cpp visual/LayerBitmapIntf.cpp visual/LayerIntf.cpp \
+    visual/LayerManager.cpp msg/MsgIntf.cpp visual/TransIntf.cpp visual/tvpgl.cpp \
+    visual/ComplexRect.cpp visual/argb.cpp visual/CharacterData.cpp \
+    visual/FontSystem.cpp visual/PrerenderedFont.cpp visual/FreeType.cpp \
+    visual/FreeTypeFontRasterizer.cpp visual/gl/blend_function.cpp \
+    visual/win32/BitmapBitsAlloc.cpp visual/win32/BitmapInfomation.cpp \
+    visual/win32/LayerBitmapImpl.cpp
+do
+    generated=$vita_generated/$(basename "$source")
+    if [ -e "$generated" ]; then sources+=("$generated"); else sources+=("$core/$source"); fi
+done
+
+g++ -std=gnu++17 -O2 -g -DNDEBUG -include src/yuri/tjs_compat.hpp "${includes[@]}" \
     "$harness_test" \
     tests/yuri_texture_harness_stubs.cpp \
     tests/yuri_layer_harness_stubs.cpp \
-    "$vita_generated/RenderManager.cpp" \
-    "$vita_generated/LayerBitmapIntf.cpp" \
-    "$vita_generated/LayerIntf.cpp" \
-    "$vita_generated/LayerManager.cpp" \
-    "$core/msg/MsgIntf.cpp" \
-    "$core/visual/TransIntf.cpp" \
-    "$core/visual/tvpgl.cpp" \
-    "$core/visual/ComplexRect.cpp" \
-    "$core/visual/argb.cpp" \
-    "$core/visual/CharacterData.cpp" \
-    "$core/visual/FontSystem.cpp" \
-    "$core/visual/PrerenderedFont.cpp" \
-    "$core/visual/FreeType.cpp" \
-    "$core/visual/FreeTypeFontRasterizer.cpp" \
-    "$core/visual/gl/blend_function.cpp" \
-    "$core/visual/win32/BitmapBitsAlloc.cpp" \
-    "$core/visual/win32/BitmapInfomation.cpp" \
-    "$core/visual/win32/LayerBitmapImpl.cpp" \
+    "${sources[@]}" \
     "$host_build/libkrkrvita-yuri-tjs.a" \
     "$host_build/_deps/krkrvita_oniguruma-build/libonig.a" \
-    -lfreetype -lpthread \
+    -lfreetype -lturbojpeg -lpthread \
     -o "$out"
 
 echo "built host texture harness: $out"
