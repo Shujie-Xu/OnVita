@@ -119,6 +119,37 @@ struct Members final : tTJSDispatch {
     }
 };
 
+struct NameStorage final : tTJSDispatch {
+    const tTJSVariantString* name = nullptr;
+
+    tjs_error TJS_INTF_METHOD FuncCall(tjs_uint32, const tjs_char*, tjs_uint32*,
+        tTJSVariant* result, tjs_int, tTJSVariant** argv, iTJSDispatch2*) override {
+        name = argv[0]->AsStringNoAddRef();
+        *result = 1;
+        return TJS_S_OK;
+    }
+};
+
+const tTJSVariantString* only_name(iTJSDispatch2* object) {
+    NameStorage storage;
+    tTJSVariantClosure callback(&storage, nullptr);
+    check(object->EnumMembers(TJS_ENUM_NO_VALUE, &callback, object) == TJS_S_OK,
+          "enumerate one member");
+    return storage.name;
+}
+
+void test_shared_names() {
+    Object first(TJSCreateDictionaryObject());
+    Object second(TJSCreateDictionaryObject());
+    set(first.get(), ttstr(TJS_W("repeated key")).c_str(), 1);
+    set(second.get(), ttstr(TJS_W("repeated key")).c_str(), 2);
+    check(only_name(first.get()) && only_name(first.get()) == only_name(second.get()),
+          "equal member names share one string");
+    check(static_cast<tjs_int>(get(first.get(), TJS_W("repeated key"))) == 1 &&
+          static_cast<tjs_int>(get(second.get(), TJS_W("repeated key"))) == 2,
+          "shared names keep separate values");
+}
+
 void test_dictionary() {
     Object dict(TJSCreateDictionaryObject());
     tTJSVariant raw;
@@ -725,6 +756,7 @@ int main(int argc, char** argv) try {
         benchmark(*engine);
     } else {
         test_dictionary();
+        test_shared_names();
         test_native();
         test_reentrant_registration();
         test_replaced_member_error();
