@@ -1,6 +1,7 @@
 #include "krkrvita/bubble.hpp"
 #include "krkrvita/audio_playback_state.hpp"
 #include "krkrvita/deferred_recycle.hpp"
+#include "krkrvita/debug_screenshot.hpp"
 #include "krkrvita/engine_tick_pacer.hpp"
 #include "krkrvita/filter_heuristic.hpp"
 #include "krkrvita/frame_damage.hpp"
@@ -645,6 +646,57 @@ void test_rgba_frame_probe() {
           "visible RGBA pixel was not detected in a pitched frame");
     check(content_probe.center_pixel == 0xff000000u,
           "RGBA frame center probe ignored source pitch");
+}
+
+void test_debug_screenshot() {
+    const auto root = std::filesystem::temp_directory_path() / "krkrvita-screenshot-test";
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+    std::filesystem::create_directories(root);
+    const auto request = (root / "screenshot.req").string();
+    const auto output = (root / "screenshot.png").string();
+    const auto touch = [&] {
+        auto* file = std::fopen(request.c_str(), "wb");
+        check(file != nullptr, "cannot create screenshot request");
+        std::fclose(file);
+    };
+    DebugScreenshot screenshot;
+    check(!screenshot.requested(0, request.c_str()), "absent screenshot was requested");
+    touch();
+    check(!screenshot.requested(499999, request.c_str()) &&
+              std::filesystem::exists(request), "screenshot check was not throttled");
+    check(screenshot.requested(500000, request.c_str()) &&
+              !std::filesystem::exists(request), "screenshot request was not consumed");
+    check(!screenshot.requested(1000000, request.c_str()), "screenshot request repeated");
+
+    check(DebugScreenshot::write(output.c_str(), [](std::uint8_t* pixels) {
+        const int row = DebugScreenshot::width * 4;
+        pixels[0] = 17;
+        pixels[(DebugScreenshot::height - 1) * row + 1] = 239;
+        pixels[(DebugScreenshot::height - 1) * row + row - 2] = 123;
+        return true;
+    }), "screenshot PNG write failed");
+    png_image image{};
+    image.version = PNG_IMAGE_VERSION;
+    check(png_image_begin_read_from_file(&image, output.c_str()), "screenshot PNG read failed");
+    check(image.width == 960 && image.height == 544, "screenshot dimensions changed");
+    image.format = PNG_FORMAT_RGBA;
+    std::vector<std::uint8_t> pixels(PNG_IMAGE_SIZE(image));
+    const bool decoded = png_image_finish_read(&image, nullptr, pixels.data(), 0, nullptr);
+    png_image_free(&image);
+    check(decoded, "screenshot PNG decode failed");
+    check(pixels[1] == 239 && pixels[960 * 4 - 2] == 123 &&
+              pixels[(544 - 1) * 960 * 4] == 17 && pixels[3] == 255,
+          "screenshot orientation, channels or opacity changed");
+    std::filesystem::remove(output);
+    check(!DebugScreenshot::write(output.c_str(), [](std::uint8_t*) { return false; }) &&
+              !std::filesystem::exists(output), "failed readback wrote a screenshot");
+    check(!DebugScreenshot::write((root / "absent" / "shot.png").string().c_str(),
+              [](std::uint8_t*) { return true; }), "invalid screenshot path succeeded");
+    touch();
+    check(screenshot.requested(1500000, request.c_str()), "second screenshot request failed");
+    std::filesystem::remove_all(root, ec);
+    std::cout << "SCREENSHOT_PASS absent/throttle/consume/repeat/PNG960x544/orientation/RGBA/read-error/write-error\n";
 }
 
 void test_frame_update_gate() {
@@ -3021,6 +3073,7 @@ int main(int argc, char** argv) {
         test_ms_gothic_fast_path_primitives();
         test_yuri_text_width_prefix_reuse();
         test_rgba_frame_probe();
+        test_debug_screenshot();
         test_frame_update_gate();
         test_frame_damage_tracking();
         test_presentation_surface_transaction();
