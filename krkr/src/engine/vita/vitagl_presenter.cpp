@@ -1,5 +1,4 @@
 #include "krkrvita/vitagl_presenter.hpp"
-#include "krkrvita/debug_screenshot.hpp"
 #include "krkrvita/frame_probe.hpp"
 #include "krkrvita/presentation_surface_transaction.hpp"
 #include "krkrvita/retail_bootstrap.hpp"
@@ -9,7 +8,6 @@
 #include <vitaGL.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/sysmem.h>
-#include <psp2/kernel/processmgr.h>
 
 #include <cstdio>
 
@@ -343,20 +341,6 @@ bool present_bound_texture(unsigned int texture, int width, int height,
     if (draw_error != GL_NO_ERROR) {
         if (first_present) krkrvita_boot_trace("vitagl-first-game-frame-draw-failed");
         return false;
-    }
-
-    static krkrvita::DebugScreenshot screenshot;
-    if (screenshot.requested(sceKernelGetProcessTimeWide(),
-                             "ux0:data/krkrvita/screenshot.req")) {
-        const bool saved = screenshot.write("ux0:data/krkrvita/screenshot.png",
-            [](std::uint8_t* pixels) {
-                glReadBuffer(GL_BACK);
-                glFinish();
-                glReadPixels(0, 0, kScreenWidth, kScreenHeight,
-                             GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-                return glGetError() == GL_NO_ERROR;
-            });
-        krkrvita_boot_trace(saved ? "screenshot-saved" : "screenshot-failed");
     }
 
     if (contentful && contentful_game_frames == 0)

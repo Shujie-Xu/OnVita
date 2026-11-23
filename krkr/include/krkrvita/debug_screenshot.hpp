@@ -30,7 +30,7 @@ public:
             image.height = height;
             image.format = PNG_FORMAT_RGBA;
             const bool saved = png_image_write_to_file(
-                &image, output_path, 0, pixels.data(), -width * 4, nullptr) != 0;
+                &image, output_path, 0, pixels.data(), width * 4, nullptr) != 0;
             png_image_free(&image);
             if (!saved) std::remove(output_path);
             return saved;

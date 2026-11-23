@@ -1,10 +1,13 @@
 #include "krkrvita/vitagl_presenter.hpp"
+#include "krkrvita/debug_screenshot.hpp"
 #include "krkrvita/frame_probe.hpp"
 #include "krkrvita/retail_bootstrap.hpp"
 #include "krkrvita/vita_video_frame.hpp"
 
 #define SDL_MAIN_HANDLED
 #include <SDL2/SDL.h>
+#include <psp2/gxm.h>
+#include <psp2/kernel/processmgr.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -165,6 +168,17 @@ bool krkrvita_vitagl_redraw() {
         SDL_RenderDrawLine(renderer, x + 4, y + 18, x + 12, y + 14);
     }
     SDL_RenderPresent(renderer);
+    static krkrvita::DebugScreenshot screenshot;
+    if (screenshot.requested(sceKernelGetProcessTimeWide(),
+                             "ux0:data/krkrvita/screenshot.req")) {
+        const bool saved = screenshot.write("ux0:data/krkrvita/screenshot.png",
+            [](std::uint8_t* pixels) {
+                if (sceGxmDisplayQueueFinish() < 0) return false;
+                return SDL_RenderReadPixels(renderer, nullptr, SDL_PIXELFORMAT_ABGR8888,
+                                            pixels, kScreenWidth * 4) == 0;
+            });
+        krkrvita_boot_trace(saved ? "screenshot-saved" : "screenshot-failed");
+    }
     if (!presented_frames) krkrvita_boot_trace("sdl-first-game-frame-presented");
     ++presented_frames;
     if (contentful) ++contentful_frames;

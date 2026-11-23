@@ -685,8 +685,8 @@ void test_debug_screenshot() {
     const bool decoded = png_image_finish_read(&image, nullptr, pixels.data(), 0, nullptr);
     png_image_free(&image);
     check(decoded, "screenshot PNG decode failed");
-    check(pixels[1] == 239 && pixels[960 * 4 - 2] == 123 &&
-              pixels[(544 - 1) * 960 * 4] == 17 && pixels[3] == 255,
+    check(pixels[0] == 17 && pixels[(544 - 1) * 960 * 4 + 1] == 239 &&
+              pixels[544 * 960 * 4 - 2] == 123 && pixels[3] == 255,
           "screenshot orientation, channels or opacity changed");
     std::filesystem::remove(output);
     check(!DebugScreenshot::write(output.c_str(), [](std::uint8_t*) { return false; }) &&
