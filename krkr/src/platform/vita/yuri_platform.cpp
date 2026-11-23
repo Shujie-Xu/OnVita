@@ -6,6 +6,7 @@
 #include "krkrvita/retail_bootstrap.hpp"
 
 #include <psp2/appmgr.h>
+#include <psp2/apputil.h>
 #include <psp2/io/dirent.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
@@ -13,6 +14,7 @@
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/rtc.h>
+#include <psp2/system_param.h>
 
 #include <cerrno>
 #include <cstdio>
@@ -24,6 +26,53 @@
 namespace {
 
 constexpr const char* kDataRoot = "ux0:data/krkrvita";
+
+struct SystemLocale {
+    const char* name;
+    unsigned langid;
+};
+
+const SystemLocale& system_locale() {
+    static const SystemLocale locale = []() -> SystemLocale {
+        SceAppUtilInitParam init{};
+        SceAppUtilBootParam boot{};
+        int language = SCE_SYSTEM_PARAM_LANG_ENGLISH_US;
+        int result = sceAppUtilInit(&init, &boot);
+        if (result >= 0)
+            result = sceAppUtilSystemParamGetInt(SCE_SYSTEM_PARAM_ID_LANG, &language);
+        if (result >= 0) {
+            switch (language) {
+            case SCE_SYSTEM_PARAM_LANG_JAPANESE: return {"ja_jp", 0x0411};
+            case SCE_SYSTEM_PARAM_LANG_ENGLISH_US: return {"en_us", 0x0409};
+            case SCE_SYSTEM_PARAM_LANG_FRENCH: return {"fr_fr", 0x040c};
+            case SCE_SYSTEM_PARAM_LANG_SPANISH: return {"es_es", 0x0c0a};
+            case SCE_SYSTEM_PARAM_LANG_GERMAN: return {"de_de", 0x0407};
+            case SCE_SYSTEM_PARAM_LANG_ITALIAN: return {"it_it", 0x0410};
+            case SCE_SYSTEM_PARAM_LANG_DUTCH: return {"nl_nl", 0x0413};
+            case SCE_SYSTEM_PARAM_LANG_PORTUGUESE_PT: return {"pt_pt", 0x0816};
+            case SCE_SYSTEM_PARAM_LANG_RUSSIAN: return {"ru_ru", 0x0419};
+            case SCE_SYSTEM_PARAM_LANG_KOREAN: return {"ko_kr", 0x0412};
+            case SCE_SYSTEM_PARAM_LANG_CHINESE_T: return {"zh_tw", 0x0404};
+            case SCE_SYSTEM_PARAM_LANG_CHINESE_S: return {"zh_cn", 0x0804};
+            case SCE_SYSTEM_PARAM_LANG_FINNISH: return {"fi_fi", 0x040b};
+            case SCE_SYSTEM_PARAM_LANG_SWEDISH: return {"sv_se", 0x041d};
+            case SCE_SYSTEM_PARAM_LANG_DANISH: return {"da_dk", 0x0406};
+            case SCE_SYSTEM_PARAM_LANG_NORWEGIAN: return {"nb_no", 0x0414};
+            case SCE_SYSTEM_PARAM_LANG_POLISH: return {"pl_pl", 0x0415};
+            case SCE_SYSTEM_PARAM_LANG_PORTUGUESE_BR: return {"pt_br", 0x0416};
+            case SCE_SYSTEM_PARAM_LANG_ENGLISH_GB: return {"en_gb", 0x0809};
+            case SCE_SYSTEM_PARAM_LANG_TURKISH: return {"tr_tr", 0x041f};
+            }
+        }
+        char message[128];
+        std::snprintf(message, sizeof(message),
+            "vita-system-locale-fallback locale=en_us langid=0409 result=%d language=%d",
+            result, language);
+        krkrvita_boot_trace(message);
+        return {"en_us", 0x0409};
+    }();
+    return locale;
+}
 
 std::string narrow(const tjs_char* value) {
     return value ? std::string(tTJSNarrowStringHolder(value)) : std::string();
@@ -223,7 +272,8 @@ void TVP_utime(const char* name, time_t modification_time) {
 }
 
 void TVPSendToOtherApp(const std::string&) {}
-std::string TVPGetCurrentLanguage() { return "ja_jp"; }
+std::string TVPGetCurrentLanguage() { return system_locale().name; }
+unsigned TVPGetCurrentLanguageID() { return system_locale().langid; }
 
 tjs_uint32 TVPGetRoughTickCount32() {
     return static_cast<tjs_uint32>(sceKernelGetProcessTimeWide() / 1000u);

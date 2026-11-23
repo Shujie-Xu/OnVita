@@ -1,12 +1,19 @@
 // UTF-16 guest NLS and Windows code pages. The same table and UTF-8 decoder run on all hosts.
 #include "xp_win32.h"
 #include <limits.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "xp_nls_tables.h"
 
 #define COUNT(a) (sizeof(a) / sizeof(*(a)))
 enum { ACP = 1252, OEMCP = 437, UTF8 = 65001 };
+static uint16_t default_langid = 0x0409;
+void xp_set_default_langid(uint16_t langid) { default_langid = langid ? langid : 0x0409; }
+
+static uint32_t resolve_locale(uint32_t lcid) {
+    return !lcid || lcid == 0x400 || lcid == 0x800 ? default_langid : lcid;
+}
 size_t xp_wlen(const uint16_t* s) { const uint16_t* end = s; while (*end) ++end; return end - s; }
 
 static uint32_t codepage(uint32_t cp) {
@@ -257,7 +264,7 @@ FN(GetStringTypeW) {
 }
 
 static uint32_t locale_cp(uint32_t lcid) {
-    switch (lcid & 0x3ff) {
+    switch (resolve_locale(lcid) & 0x3ff) {
     case 0x11: return 932;
     case 0x04: return 936;
     default: return ACP;
@@ -385,52 +392,89 @@ FN(LCMapStringA) {
     return result;
 }
 
-FN(GetUserDefaultLCID) { return 0x409; }
+FN(GetUserDefaultLCID) { return default_langid; }
 FN(GetThreadLocale) {
     uint32_t lcid = *(uint32_t*)(xp_teb() + 0xc4);
-    return lcid ? lcid : 0x409;
+    return lcid ? lcid : default_langid;
 }
 FN(SetThreadLocale) { if (!A(0)) return xp_error(WIN_INVALID_PARAMETER, 0); *(uint32_t*)(xp_teb() + 0xc4) = A(0); return 1; }
 
-static const char* locale_value(uint32_t lcid, uint32_t kind) {
+typedef struct {
+    uint16_t langid;
+    const char *language, *native_language, *language_abbr, *country, *country_abbr;
+    const char *decimal, *thousands, *currency, *currency_iso, *date;
+} text_locale;
+
+static const text_locale locales[] = {
+    {0x0411, "Japanese", "日本語", "JPN", "Japan", "JPN", ".", ",", "¥", "JPY", "yyyy/MM/dd"},
+    {0x0409, "English", "English", "ENU", "United States", "USA", ".", ",", "$", "USD", "M/d/yyyy"},
+    {0x040c, "French", "français", "FRA", "France", "FRA", ",", " ", "€", "EUR", "dd/MM/yyyy"},
+    {0x0c0a, "Spanish", "español", "ESN", "Spain", "ESP", ",", ".", "€", "EUR", "dd/MM/yyyy"},
+    {0x0407, "German", "Deutsch", "DEU", "Germany", "DEU", ",", ".", "€", "EUR", "dd.MM.yyyy"},
+    {0x0410, "Italian", "italiano", "ITA", "Italy", "ITA", ",", ".", "€", "EUR", "dd/MM/yyyy"},
+    {0x0413, "Dutch", "Nederlands", "NLD", "Netherlands", "NLD", ",", ".", "€", "EUR", "d-M-yyyy"},
+    {0x0816, "Portuguese", "português", "PTG", "Portugal", "PRT", ",", " ", "€", "EUR", "dd/MM/yyyy"},
+    {0x0419, "Russian", "русский", "RUS", "Russia", "RUS", ",", " ", "₽", "RUB", "dd.MM.yyyy"},
+    {0x0412, "Korean", "한국어", "KOR", "Korea", "KOR", ".", ",", "₩", "KRW", "yyyy-MM-dd"},
+    {0x0404, "Chinese", "中文(繁體)", "CHT", "Taiwan", "TWN", ".", ",", "NT$", "TWD", "yyyy/M/d"},
+    {0x0804, "Chinese", "中文(简体)", "CHS", "China", "CHN", ".", ",", "¥", "CNY", "yyyy/M/d"},
+    {0x040b, "Finnish", "suomi", "FIN", "Finland", "FIN", ",", " ", "€", "EUR", "d.M.yyyy"},
+    {0x041d, "Swedish", "svenska", "SVE", "Sweden", "SWE", ",", " ", "kr", "SEK", "yyyy-MM-dd"},
+    {0x0406, "Danish", "dansk", "DAN", "Denmark", "DNK", ",", ".", "kr.", "DKK", "dd-MM-yyyy"},
+    {0x0414, "Norwegian", "norsk (bokmål)", "NOR", "Norway", "NOR", ",", " ", "kr", "NOK", "dd.MM.yyyy"},
+    {0x0415, "Polish", "polski", "PLK", "Poland", "POL", ",", " ", "zł", "PLN", "yyyy-MM-dd"},
+    {0x0416, "Portuguese", "português", "PTB", "Brazil", "BRA", ",", ".", "R$", "BRL", "dd/MM/yyyy"},
+    {0x0809, "English", "English", "ENG", "United Kingdom", "GBR", ".", ",", "£", "GBP", "dd/MM/yyyy"},
+    {0x041f, "Turkish", "Türkçe", "TRK", "Turkey", "TUR", ",", ".", "₺", "TRY", "d.MM.yyyy"},
+};
+
+static const char* locale_value(uint32_t lcid, uint32_t kind, char value[128]) {
+    lcid = resolve_locale(lcid);
+    const text_locale* locale = NULL;
+    for (unsigned i = 0; i < COUNT(locales); ++i)
+        if (locales[i].langid == (lcid & 0xffff)) { locale = &locales[i]; break; }
+    if (!locale) return NULL;
+    lcid = locale->langid;
     switch (kind) {
-    case 1: return "0409"; // ILANGUAGE
-    case 2: return "English (United States)";
-    case 3: return "ENU";
-    case 4: return "English";
-    case 6: return "United States";
-    case 7: return "USA";
+    case 1: snprintf(value, 128, "%04x", locale->langid); return value;
+    case 2: snprintf(value, 128, "%s (%s)", locale->language, locale->country); return value;
+    case 3: return locale->language_abbr;
+    case 4: return locale->native_language;
+    case 6: case 0x1002: return locale->country;
+    case 7: return locale->country_abbr;
     case 0xb: return "437";
-    case 0xe: return ".";
-    case 0xf: return ",";
+    case 0xe: return locale->decimal;
+    case 0xf: return locale->thousands;
     case 0x10: return "3;0";
     case 0x11: return "2";
     case 0x12: return "1";
     case 0x13: return "0123456789";
-    case 0x14: return "$";
-    case 0x15: return "USD";
-    case 0x16: return ".";
-    case 0x17: return ",";
+    case 0x14: return locale->currency;
+    case 0x15: return locale->currency_iso;
+    case 0x16: return locale->decimal;
+    case 0x17: return locale->thousands;
     case 0x18: return "3;0";
-    case 0x19: return "2";
-    case 0x1b: return "0";
+    case 0x19: return lcid == 0x0411 || lcid == 0x0412 ? "0" : "2";
+    case 0x1b: return lcid == 0x0409 ? "0" : "1";
     case 0x1c: return "0";
-    case 0x1d: return "/";
+    case 0x1d: return strchr(locale->date, '.') ? "." : strchr(locale->date, '-') ? "-" : "/";
     case 0x1e: return ":";
-    case 0x1f: return "M/d/yyyy";
-    case 0x20: return "dddd, MMMM d, yyyy";
+    case 0x1f: return locale->date;
+    case 0x20: return lcid == 0x0409 ? "dddd, MMMM d, yyyy" : "dddd, d MMMM yyyy";
     case 0x28: return "AM";
     case 0x29: return "PM";
     case 0x50: return "+";
     case 0x51: return "-";
-    case 0x1003: return "h:mm:ss tt";
+    case 0x1001: return locale->language;
+    case 0x1003: return lcid == 0x0409 ? "h:mm:ss tt" : "HH:mm:ss";
     case 0x1004: return locale_cp(lcid) == 932 ? "932" : locale_cp(lcid) == 936 ? "936" : "1252";
     default: return NULL;
     }
 }
 
 static uint32_t locale_info(uint32_t* args, int wide) {
-    const char* s = locale_value(A(0), A(1) & 0xffff);
+    char value[128];
+    const char* s = locale_value(A(0), A(1) & 0xffff, value);
     int cap = A(3);
     if (!s || cap < 0 || (cap && !P(2))) return xp_error(WIN_INVALID_PARAMETER, 0);
     if (A(1) & 0x20000000) {
@@ -442,11 +486,14 @@ static uint32_t locale_info(uint32_t* args, int wide) {
         if (cap) memcpy(P(2), &v, 4);
         return n;
     }
-    if (wide) return xp_to_wide(ACP, 0, s, -1, P(2), cap);
-    int n = strlen(s) + 1;
-    if (cap && cap < n) return xp_error(WIN_INSUFFICIENT_BUFFER, 0);
-    if (cap) memcpy(P(2), s, n);
-    return n;
+    if (wide) return xp_to_wide(UTF8, 0, s, -1, P(2), cap);
+    int n;
+    uint16_t* text = xp_widen(UTF8, s, -1, &n);
+    if (!text) return 0;
+    uint32_t cp = A(1) & 0x40000000 ? ACP : locale_cp(A(0));
+    uint32_t result = xp_from_wide(cp, 0, text, n, P(2), cap, NULL, NULL);
+    free(text);
+    return result;
 }
 FN(GetLocaleInfoA) { return locale_info(args, 0); }
 FN(GetLocaleInfoW) { return locale_info(args, 1); }
@@ -489,6 +536,7 @@ xp_win_api xp_text_api[] = {
     API(GetLocaleInfoA, 4), API(GetLocaleInfoW, 4), API(GetThreadLocale, 0), API(SetThreadLocale, 1),
     API(GetUserDefaultLCID, 0), ALIAS(GetSystemDefaultLCID, GetUserDefaultLCID, 0),
     ALIAS(GetUserDefaultLangID, GetUserDefaultLCID, 0), ALIAS(GetSystemDefaultLangID, GetUserDefaultLCID, 0),
+    ALIAS(GetUserDefaultUILanguage, GetUserDefaultLCID, 0), ALIAS(GetSystemDefaultUILanguage, GetUserDefaultLCID, 0),
     API(lstrlenA, 1), API(lstrlenW, 1), API(lstrcpyA, 2), API(lstrcpyW, 2), API(lstrcpynA, 3), API(lstrcpynW, 3),
     API(lstrcatA, 2), API(lstrcatW, 2), API(lstrcmpA, 2), API(lstrcmpW, 2), API(lstrcmpiA, 2), API(lstrcmpiW, 2), END
 };
