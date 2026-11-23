@@ -852,6 +852,26 @@ public:
                 "Yuri MS Gothic face-cache header patch no longer applies: ${yuri_freetype_header_contract}")
         endif()
     endforeach()
+    krkrvita_require_replace(yuri_freetype_header_patched_5
+        "#include \"freetype2/freetype.h\""
+        "#include \"freetype2/freetype.h\"\n#include FT_TRUETYPE_TABLES_H\n#include \"krkrvita/font_metrics.hpp\"")
+    set(yuri_freetype_ascent_units [=[
+	tjs_int GetAscentUnits() const {
+		const auto *os2 = FTFace->ascender > FTFace->units_per_EM
+			? static_cast<const TT_OS2*>(FT_Get_Sfnt_Table(FTFace, ft_sfnt_os2)) : nullptr;
+		return krkrvita::font_em_ascent(FTFace->units_per_EM, FTFace->ascender,
+			os2 ? os2->sTypoAscender : 0, os2 ? os2->sTypoDescender : 0);
+	}
+	tjs_int GetAscent() const {
+]=])
+    krkrvita_require_replace(yuri_freetype_header_patched_5
+        "\ttjs_int GetAscent() const {\n" "${yuri_freetype_ascent_units}")
+    krkrvita_require_replace(yuri_freetype_header_patched_5
+        "return FTFace->ascender * ppem / upe;" "return GetAscentUnits() * ppem / upe;")
+    krkrvita_require_replace(yuri_freetype_header_patched_5
+        "(FTFace->ascender-FTFace->underline_position)" "(GetAscentUnits()-FTFace->underline_position)")
+    krkrvita_require_replace(yuri_freetype_header_patched_5
+        "pos = FTFace->ascender * 7 * ppem" "pos = GetAscentUnits() * 7 * ppem")
     file(CONFIGURE
         OUTPUT "${yuri_generated_dir}/FreeType.h"
         CONTENT "${yuri_freetype_header_patched_5}"
@@ -4028,6 +4048,9 @@ void iTVPTexture2D::Release() {
     # limited to the fixed face-zero MS Gothic registry entry.
     set(yuri_freetype_impl "${yuri_core}/visual/FreeType.cpp")
     file(READ "${yuri_freetype_impl}" yuri_freetype_impl_text)
+    krkrvita_require_replace(yuri_freetype_impl_text
+        "int baseline = (int)( FTFace->ascender ) * FTFace->size->metrics.y_ppem / FTFace->units_per_EM;"
+        "int baseline = GetAscent();")
     string(REPLACE
         "#include \"FontImpl.h\""
         "#include \"FontImpl.h\"\n#include \"krkrvita/retail_bootstrap.hpp\""
