@@ -13,7 +13,7 @@
 #include <string_view>
 #include <vector>
 
-#if defined(__GLIBC__)
+#if defined(__GLIBC__) && !defined(__SANITIZE_ADDRESS__)
 #include <malloc.h>
 
 namespace {
@@ -380,6 +380,175 @@ if (released !== 1 || overridden.shadowed() !== 2)
           static_cast<tjs_int>(raw) == 2, "stale hint works across member names");
 }
 
+void test_native_backed_hierarchy(tTJS& engine) {
+    Object native(new NativeClass);
+    set(engine.GetGlobalNoAddRef(), TJS_W("NativeShape"), tTJSVariant(native.get()));
+    engine.ExecScript(ttstr(R"TJS(
+class LayerShape extends NativeShape {
+    var children = [];
+    var attributes = %[];
+    class Nested {
+        function marker() { return 3; }
+    }
+    property size {
+        getter() { return this.shape + this.children.length; }
+    }
+    function read() { return this.size; }
+    function methodA() { return "A"; }
+    function methodB() { return "B"; }
+    function methodC() { return "C"; }
+    function methodD() { return "D"; }
+}
+class MessageShape extends LayerShape {
+    var nested = new this.Nested();
+    function read() { return super.read() + this.nested.marker(); }
+}
+class MenuShape extends MessageShape {
+    function read() { return super.read() + 2; }
+}
+class EarlyShape extends NativeShape {
+    var early = this.pick();
+    function pick() { return 1; }
+}
+class LateShape extends EarlyShape {
+    function pick() { return 2; }
+}
+var late = new LateShape();
+if (late.early !== 1 || late.pick() !== 2)
+    throw "subclass member replaces a materialized superclass member";
+
+// Values installed on a class itself are copied by VM_REGMEMBER, whereas
+// ordinary field initializers above run against each new instance.
+LayerShape.prototypeArray = [];
+LayerShape.prototypeDictionary = %["marker" => 7];
+var foreignSource = new LayerShape();
+LayerShape.foreign = foreignSource.read;
+MessageShape.prototypeClass = LayerShape;
+var shapes = [];
+for (var i = 0; i < 1000; ++i) {
+    shapes.add(new LayerShape());
+    shapes.add(new MessageShape());
+    shapes.add(new MenuShape());
+}
+if (shapes[0].read() !== 9 || shapes[1].read() !== 12 || shapes[2].read() !== 14 ||
+    !(shapes[2] instanceof "NativeShape") || !(shapes[2] instanceof "MenuShape"))
+    throw "native-backed inheritance";
+shapes[0].children.add(10);
+shapes[1].attributes.local = 5;
+if (shapes[0].foreign() !== 10 || shapes[1].children.length !== 0 ||
+    typeof shapes[2].attributes.local !== "undefined")
+    throw "per-instance initializers and script receiver rebinding";
+var prototypeClass = shapes[2].prototypeClass;
+var fromPrototype = new prototypeClass();
+if (shapes[2].prototypeDictionary.marker !== 7 || fromPrototype.read() !== 9)
+    throw "class-owned object values";
+shapes.clear();
+// The foreign method's original receiver is retained by the class.
+delete LayerShape.foreign;
+foreignSource = void;
+)TJS"));
+}
+
+Object container_tree(int depth, bool array) {
+    Object parent(array ? TJSCreateArrayObject() : TJSCreateDictionaryObject());
+    constexpr const tjs_char* keys[] = {
+        TJS_W("count"), TJS_W("clear"), TJS_W("assign"), TJS_W("find"),
+        TJS_W("add"), TJS_W("length")
+    };
+    for (int i = 0; i < 6; ++i) {
+        tTJSVariant value(i);
+        if (depth) {
+            auto child = container_tree(depth - 1, !array);
+            value = tTJSVariant(child.get(), child.get());
+        }
+        const auto result = array
+            ? parent->PropSetByNum(TJS_MEMBERENSURE, i, &value, parent.get())
+            : parent->PropSet(TJS_MEMBERENSURE, keys[i], nullptr, &value, parent.get());
+        check(result == TJS_S_OK, "PSB container insertion");
+    }
+    return parent;
+}
+
+void test_container_ownership(tTJS& engine) {
+    for (int i = 0; i < 24; ++i) {
+        auto tree = container_tree(4, i % 2);
+        set(engine.GetGlobalNoAddRef(), TJS_W("tree"), tTJSVariant(tree.get(), tree.get()));
+        tree.reset();
+        engine.ExecScript(ttstr(R"TJS(
+var saved = [];
+var invalidatedArray = [];
+saved.add(invalidatedArray.add);
+invalidate invalidatedArray;
+saved.clear();
+(function() {
+    var dict = %[];
+    var clear = dict.clear;
+    dict.clear = clear;
+    saved.add(clear);
+    invalidate dict;
+    saved.clear();
+})();
+class TreeNode {
+    var value = 8;
+    function method() { return this.value; }
+    function other() { return 9; }
+}
+for (var n = 0; n < 50; ++n) {
+    var node = new TreeNode();
+    saved.add(node.method);
+    if (n % 2) invalidate node;
+    node = void;
+}
+var a = [];
+a.assign(tree);
+var b = [];
+b.assign(a);
+a.clear();
+var d = %[];
+(Dictionary.assign incontextof d)(%["count" => tree, "clear" => b,
+                                  "assign" => saved, "length" => a]);
+delete d.count;
+(Dictionary.clear incontextof d)();
+var e = %[];
+if (tree instanceof "Dictionary") (Dictionary.assign incontextof e)(tree);
+else (Dictionary.assign incontextof e)(%["root" => tree]);
+(Dictionary.clear incontextof e)();
+b.clear();
+saved.clear();
+tree = void;
+)TJS"));
+    }
+}
+
+void test_array_ownership(tTJS& engine) {
+    engine.ExecScript(ttstr(R"TJS(
+(function() {
+    var array = [];
+    array.add(array.add);
+    array.add(array.clear);
+    array.count = 1;
+    array[0](10);
+    if (array.length !== 2 || array[1] !== 10)
+        throw "shrinking preserves the remaining bound method";
+    array.length = 0;
+
+    array.add(array.add);
+    array.split(",", "a,b");
+    if (array.length !== 2 || array[0] !== "a")
+        throw "split replaces self-bound elements";
+
+    var source = [array.clear, 1];
+    array.assign(source);
+    array.assignStruct(source);
+    array.assign(%["key" => array.add]);
+    source.clear();
+    array[1](10);
+    if (array.length !== 3 || array[2] !== 10)
+        throw "assignment preserves the method and its receiver";
+})();
+)TJS"));
+}
+
 using Clock = std::chrono::steady_clock;
 
 template<class Run>
@@ -395,7 +564,7 @@ void measure_create(const char* label, std::size_t count, Create build) {
     std::vector<Object> objects(count);
     const auto elapsed = ns_per(count, [&](auto i) { objects[i] = build(); });
     std::cout << label << " " << elapsed << " ns/create";
-#if defined(__GLIBC__)
+#if defined(__GLIBC__) && !defined(__SANITIZE_ADDRESS__)
     objects.clear();
     objects.resize(count);
     heap = {};
@@ -409,7 +578,7 @@ void measure_create(const char* label, std::size_t count, Create build) {
     std::cout << '\n';
 }
 
-#if defined(__GLIBC__)
+#if defined(__GLIBC__) && !defined(__SANITIZE_ADDRESS__)
 void measure_container_payload() {
     constexpr int array_count = 51096;
     constexpr int dictionary_count = 33851;
@@ -519,7 +688,7 @@ class BenchmarkLeaf extends BenchmarkMiddle {
               << "script setter " << ns_per(iterations, put) << " ns/set\n"
               << "plain member " << ns_per(iterations, slot) << " ns/get\n"
               << "native Array.length " << ns_per(iterations, length) << " ns/get\n";
-#if defined(__GLIBC__)
+#if defined(__GLIBC__) && !defined(__SANITIZE_ADDRESS__)
     measure_container_payload();
 #endif
 }
@@ -535,8 +704,16 @@ int main(int argc, char** argv) try {
         test_native();
         test_reentrant_registration();
         test_script(*engine);
+        test_native_backed_hierarchy(*engine);
+        test_container_ownership(*engine);
+        test_array_ownership(*engine);
     }
     return 0;
+} catch (const TJS::eTJSScriptError& error) {
+    std::cerr << "script line " << error.GetSourceLine() << ": "
+              << error.GetMessage().AsStdString() << '\n'
+              << error.GetTrace().AsStdString() << '\n';
+    return 1;
 } catch (const TJS::eTJSError& error) {
     std::cerr << error.GetMessage().AsStdString() << '\n';
     return 1;

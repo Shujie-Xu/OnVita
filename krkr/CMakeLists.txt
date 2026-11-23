@@ -565,7 +565,15 @@ file(CONFIGURE
     @ONLY NEWLINE_STYLE UNIX)
 
 # Apply the VM changes to the generated sources and headers used by every
-# engine target. Reconfigure from Yuri's pinned sources whenever the patch changes.
+# engine target. Refresh the patch inputs by content: file(COPY) can skip
+# patched files whose timestamps match the upstream originals.
+foreach(KRKRVITA_TJS_CLASS_MEMBERS_SOURCE IN ITEMS
+    tjsArray.cpp tjsArray.h tjsDictionary.cpp tjsNative.cpp tjsObject.cpp tjsObject.h)
+    configure_file(
+        "${KRKRVITA_YURI_TJS_SOURCE_DIR}/${KRKRVITA_TJS_CLASS_MEMBERS_SOURCE}"
+        "${KRKRVITA_YURI_TJS_GENERATED_DIR}/${KRKRVITA_TJS_CLASS_MEMBERS_SOURCE}"
+        COPYONLY)
+endforeach()
 set(KRKRVITA_TJS_CLASS_MEMBERS_PATCH
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/YuriClassMembers.patch")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS

@@ -1,3 +1,274 @@
+diff --git a/tjsArray.cpp b/tjsArray.cpp
+index ba34e03..d423182 100644
+--- a/tjsArray.cpp
++++ b/tjsArray.cpp
+@@ -270,7 +270,7 @@ TJS_BEGIN_NATIVE_METHOD_DECL(/* func. name */load)
+ 	iTJSTextReadStream * stream = TJSCreateTextStreamForRead(name, mode);
+ 	try
+ 	{
+-		ni->Items.clear();
++		ni->Resize(objthis, 0);
+ 		ttstr content;
+ 		stream->Read(content, 0);
+ 		const tjs_char * p = content.c_str();
+@@ -371,7 +371,7 @@ TJS_BEGIN_NATIVE_METHOD_DECL(/*func. name*/loadStruct)
+ 	ttstr mode;
+ 	if(numparams >= 2 && param[1]->Type() != tvtVoid) mode =*param[1];
+ 
+-	ni->Items.clear();
++	ni->Resize(objthis, 0);
+ 
+ 	tTJSBinaryStream* stream = TJSCreateBinaryStreamForRead(name, mode);
+ 	if( !stream ) return TJS_E_INVALIDPARAM;
+@@ -505,7 +505,7 @@ TJS_BEGIN_NATIVE_METHOD_DECL(/* func.name */split)
+ 
+ 	if(numparams < 2) return TJS_E_BADPARAMCOUNT;
+ 
+-	ni->Items.resize(0);
++	ni->Resize(objthis, 0);
+ 	tTJSString string = *param[1];
+ 	bool purgeempty = false;
+ 
+@@ -752,9 +752,9 @@ TJS_BEGIN_NATIVE_METHOD_DECL(/* func.name */assign)
+ 
+ 	tTJSVariantClosure clo = param[0]->AsObjectClosureNoAddRef();
+ 	if(clo.ObjThis)
+-		ni->Assign(clo.ObjThis);
++		ni->Assign(clo.ObjThis, objthis);
+ 	else if(clo.Object)
+-		ni->Assign(clo.Object);
++		ni->Assign(clo.Object, objthis);
+ 	else TJS_eTJSError(TJSNullAccess);
+ 
+ 	return TJS_S_OK;
+@@ -772,9 +772,9 @@ TJS_BEGIN_NATIVE_METHOD_DECL(/* func.name */assignStruct)
+ 
+ 	tTJSVariantClosure clo = param[0]->AsObjectClosureNoAddRef();
+ 	if(clo.ObjThis)
+-		ni->AssignStructure(clo.ObjThis, stack);
++		ni->AssignStructure(clo.ObjThis, stack, objthis);
+ 	else if(clo.Object)
+-		ni->AssignStructure(clo.Object, stack);
++		ni->AssignStructure(clo.Object, stack, objthis);
+ 	else TJS_eTJSError(TJSNullAccess);
+ 
+ 	return TJS_S_OK;
+@@ -990,7 +990,7 @@ TJS_BEGIN_NATIVE_PROP_DECL(count)
+ 	TJS_BEGIN_NATIVE_PROP_SETTER
+ 	{
+ 		TJS_GET_NATIVE_INSTANCE(/* var. name */ni, /* var. type */tTJSArrayNI);
+-		ni->Items.resize((tjs_uint)(tTVInteger)*param);
++		ni->Resize(objthis, (tjs_uint)(tTVInteger)*param);
+ 		return TJS_S_OK;
+ 	}
+ 	TJS_END_NATIVE_PROP_SETTER
+@@ -1011,7 +1011,7 @@ TJS_BEGIN_NATIVE_PROP_DECL(length)
+ 	TJS_BEGIN_NATIVE_PROP_SETTER
+ 	{
+ 		TJS_GET_NATIVE_INSTANCE(/* var. name */ni, /* var. type */tTJSArrayNI);
+-		ni->Items.resize((tjs_uint)(tTVInteger)*param);
++		ni->Resize(objthis, (tjs_uint)(tTVInteger)*param);
+ 		return TJS_S_OK;
+ 	}
+ 	TJS_END_NATIVE_PROP_SETTER
+@@ -1057,7 +1057,36 @@ tjs_error TJS_INTF_METHOD tTJSArrayNI::Construct(tjs_int numparams, tTJSVariant
+ 	return TJS_S_OK;
+ }
+ //---------------------------------------------------------------------------
+-void tTJSArrayNI::Assign(iTJSDispatch2 * dsp)
++namespace
++{
++bool HasArrayReceiver(const tTJSVariant &value, iTJSDispatch2 *owner)
++{
++	return value.Type() == tvtObject && value.AsObjectThisNoAddRef() == owner;
++}
++}
++
++void tTJSArrayNI::Resize(iTJSDispatch2 *owner, tjs_uint size)
++{
++	if(size >= Items.size())
++	{
++		Items.resize(size);
++		return;
++	}
++
++	// Restore discounted receiver refs before removing the entries. Release
++	// the removed values only after the Array is consistent for finalizers.
++	std::vector<tTJSVariant> removed;
++	if(size)
++		removed.assign(Items.begin() + size, Items.end());
++	else
++		removed.swap(Items);
++	for(const auto &item : removed)
++		if(HasArrayReceiver(item, owner)) owner->AddRef();
++	Items.resize(size);
++	for(auto &item : removed) item.Clear();
++}
++//---------------------------------------------------------------------------
++void tTJSArrayNI::Assign(iTJSDispatch2 *dsp, iTJSDispatch2 *owner)
+ {
+ 	// copy members from "dsp" to "Owner"
+ 
+@@ -1067,16 +1096,18 @@ void tTJSArrayNI::Assign(iTJSDispatch2 * dsp)
+ 		ClassID_Array, (iTJSNativeInstance**)&arrayni)) )
+ 	{
+ 		// copy from array
+-		Items.clear();
+-
++		Resize(owner, 0);
+ 		Items.assign(arrayni->Items.begin(), arrayni->Items.end());
++		for(const auto &item : Items)
++			if(HasArrayReceiver(item, owner)) owner->Release();
+ 	}
+ 	else
+ 	{
+ 		// convert from dictionary or others
+-		Items.clear();
++		Resize(owner, 0);
+ 		tDictionaryEnumCallback callback;
+ 		callback.Items = &Items;
++		callback.Owner = owner;
+         tTJSVariantClosure clo(&callback, NULL);
+ 		dsp->EnumMembers(TJS_IGNOREPROP, &clo, dsp);
+ 
+@@ -1104,6 +1135,7 @@ tjs_error TJS_INTF_METHOD tTJSArrayNI::tDictionaryEnumCallback::FuncCall(
+ 
+ 	Items->push_back(*param[0]);
+ 	Items->push_back(*param[2]);
++	if(HasArrayReceiver(Items->back(), Owner)) Owner->Release();
+ 
+ 	if(result) *result = (tjs_int)1;
+ 	return TJS_S_OK;
+@@ -1262,7 +1294,7 @@ void tTJSArrayNI::SaveStructuredBinaryForObject(iTJSDispatch2 *dsp,
+ }
+ //---------------------------------------------------------------------------
+ void tTJSArrayNI::AssignStructure(iTJSDispatch2 * dsp,
+-	std::vector<iTJSDispatch2 *> &stack)
++	std::vector<iTJSDispatch2 *> &stack, iTJSDispatch2 *owner)
+ {
+ 	// assign structured data from dsp
+ 	tTJSArrayNI *arrayni = NULL;
+@@ -1273,7 +1305,7 @@ void tTJSArrayNI::AssignStructure(iTJSDispatch2 * dsp,
+ 		stack.push_back(dsp);
+ 		try
+ 		{
+-			Items.clear();
++			Resize(owner, 0);
+ 
+ 			tArrayItemIterator i;
+ 			for(i = arrayni->Items.begin(); i != arrayni->Items.end(); i++)
+@@ -1348,7 +1380,7 @@ void tTJSArrayNI::AssignStructure(iTJSDispatch2 * dsp,
+ 							if(TJS_SUCCEEDED(newobj->NativeInstanceSupport(TJS_NIS_GETINSTANCE,
+ 								TJSGetArrayClassID(), (iTJSNativeInstance**)&newni)) )
+ 							{
+-								newni->AssignStructure(dsp, stack);
++								newni->AssignStructure(dsp, stack, newobj);
+ 							}
+ 						}
+ 					}
+@@ -1356,6 +1388,7 @@ void tTJSArrayNI::AssignStructure(iTJSDispatch2 * dsp,
+ 					{
+ 						// other object types
+ 						Items.push_back(*i);
++						if(HasArrayReceiver(Items.back(), owner)) owner->Release();
+ 					}
+ 				}
+ 				else
+@@ -1424,45 +1457,7 @@ void tTJSArrayObject::Finalize()
+ //---------------------------------------------------------------------------
+ void tTJSArrayObject::Clear(tTJSArrayNI * ni)
+ {
+-	// clear members
+-
+-	std::vector<iTJSDispatch2*> vector;
+-	try
+-	{
+-		tjs_uint i;
+-		for(i=0; i<ni->Items.size(); i++)
+-		{
+-			if(ni->Items[i].Type() == tvtObject)
+-			{
+-				CheckObjectClosureRemove(ni->Items[i]);
+-				tTJSVariantClosure clo =
+-					ni->Items[i].AsObjectClosureNoAddRef();
+-				clo.AddRef();
+-				if(clo.Object) vector.push_back(clo.Object);
+-				if(clo.ObjThis) vector.push_back(clo.ObjThis);
+-				ni->Items[i].Clear();
+-			}
+-		}
+-		ni->Items.clear();
+-	}
+-	catch(...)
+-	{
+-		std::vector<iTJSDispatch2*>::iterator i;
+-		for(i = vector.begin(); i != vector.end(); i++)
+-		{
+-			(*i)->Release();
+-		}
+-
+-		throw;
+-	}
+-
+-	// release all objects
+-	std::vector<iTJSDispatch2*>::iterator i;
+-	for(i = vector.begin(); i != vector.end(); i++)
+-	{
+-		(*i)->Release();
+-	}
+-
++	ni->Resize(this, 0);
+ }
+ //---------------------------------------------------------------------------
+ void tTJSArrayObject::Add(tTJSArrayNI * ni, const tTJSVariant &val)
+@@ -1914,4 +1909,3 @@ tjs_int TJSCopyArrayElementTo(iTJSDispatch2 * dsp,
+ } // namespace TJS
+ 
+ 
+-
+diff --git a/tjsArray.h b/tjsArray.h
+index 8df08e3..7158a76 100644
+--- a/tjsArray.h
++++ b/tjsArray.h
+@@ -93,12 +93,14 @@ public:
+ 	tjs_error TJS_INTF_METHOD Construct(tjs_int numparams, tTJSVariant **params,
+ 		iTJSDispatch2 *tjsobj);
+ 
+-	void Assign(iTJSDispatch2 *dsp);
++	void Resize(iTJSDispatch2 *owner, tjs_uint size);
++	void Assign(iTJSDispatch2 *dsp, iTJSDispatch2 *owner);
+ 
+ private:
+ 	struct tDictionaryEnumCallback : public tTJSDispatch
+ 	{
+ 		std::vector<tTJSVariant> * Items;
++		iTJSDispatch2 *Owner;
+ 		
+ 		tjs_error TJS_INTF_METHOD
+ 		FuncCall(tjs_uint32 flag, const tjs_char * membername,
+@@ -117,7 +119,8 @@ public:
+ 	static void SaveStructuredBinaryForObject(iTJSDispatch2 *dsp,
+ 		std::vector<iTJSDispatch2 *> &stack, tTJSBinaryStream &stream );
+ 
+-	void AssignStructure(iTJSDispatch2 * dsp, std::vector<iTJSDispatch2 *> &stack);
++	void AssignStructure(iTJSDispatch2 *dsp, std::vector<iTJSDispatch2 *> &stack,
++		iTJSDispatch2 *owner);
+ //---------------------------------------------------------------------------
+ };
+ 
+diff --git a/tjsDictionary.cpp b/tjsDictionary.cpp
+index e49043f..ed1797d 100644
+--- a/tjsDictionary.cpp
++++ b/tjsDictionary.cpp
+@@ -666,7 +666,7 @@ tjs_error TJS_INTF_METHOD tTJSDictionaryNI::tAssignStructCallback::FuncCall(
+ 				if(TJS_SUCCEEDED(newobj->NativeInstanceSupport(TJS_NIS_GETINSTANCE,
+ 					TJSGetArrayClassID(), (iTJSNativeInstance**)&newni)) )
+ 				{
+-					newni->AssignStructure(dsp, *Stack);
++					newni->AssignStructure(dsp, *Stack, newobj);
+ 				}
+ 			}
+ 		}
 diff --git a/tjsInterCodeExec.cpp b/tjsInterCodeExec.cpp
 index 09dd96b..e96353e 100644
 --- a/tjsInterCodeExec.cpp
@@ -104,7 +375,7 @@ index 59bbed4..37b87cf 100644
  	return TJS_S_OK;
  }
 diff --git a/tjsObject.cpp b/tjsObject.cpp
-index 61ef697..24f3477 100644
+index 61ef697..d7bd4a9 100644
 --- a/tjsObject.cpp
 +++ b/tjsObject.cpp
 @@ -16,6 +16,13 @@
@@ -121,7 +392,7 @@ index 61ef697..24f3477 100644
  
  
  namespace TJS
-@@ -387,6 +394,278 @@ void tTJSCustomObject::tTJSSymbolData::ReShare()
+@@ -387,6 +394,314 @@ void tTJSCustomObject::tTJSSymbolData::ReShare()
  //---------------------------------------------------------------------------
  
  //---------------------------------------------------------------------------
@@ -131,6 +402,7 @@ index 61ef697..24f3477 100644
 +	tjs_uint32 Flags;
 +	ttstr Name;
 +	tTJSVariant Value;
++	bool Eager = false;
 +
 +	bool operator<(const ClassMember &other) const
 +	{
@@ -150,6 +422,7 @@ index 61ef697..24f3477 100644
 +	// or be invalidated while instances still use the registered values.
 +	std::shared_ptr<const Version> Identity;
 +	std::vector<ClassMember> Entries;
++	bool HasEagerEntries = false;
 +
 +	explicit ClassMembers(std::shared_ptr<const Version> version = std::make_shared<Version>())
 +		: Identity(std::move(version)) {}
@@ -236,7 +509,7 @@ index 61ef697..24f3477 100644
 +		type == typeid(tTJSArrayObject) || type == typeid(tTJSDictionaryObject))
 +	{
 +		auto &target = *static_cast<tTJSCustomObject *>(dest);
-+		if(&target != this && target.DeferClassMembers(*this)) return;
++		if(&target != this && target.DeferClassMembers(*this, rebind)) return;
 +	}
 +
 +	ClassMemberCopier copier;
@@ -246,7 +519,7 @@ index 61ef697..24f3477 100644
 +	EnumMembers(TJS_IGNOREPROP, &closure, this);
 +}
 +
-+bool tTJSCustomObject::DeferClassMembers(tTJSCustomObject &source)
++bool tTJSCustomObject::DeferClassMembers(tTJSCustomObject &source, bool rebind)
 +{
 +	if(!GetValidity() || CallMissing) return false;
 +	if(!source.Registration)
@@ -254,6 +527,22 @@ index 61ef697..24f3477 100644
 +		struct Collector : tTJSDispatch
 +		{
 +			std::shared_ptr<ClassMembers> Members = std::make_shared<ClassMembers>();
++
++			static bool CanDefer(const tTJSVariant &value)
++			{
++				if(value.Type() != tvtObject) return true;
++				if(value.AsObjectThisNoAddRef()) return false;
++				auto *object = value.AsObjectNoAddRef();
++				if(!object) return true;
++				const auto &type = typeid(*object);
++				if(type == typeid(tTJSNativeClassMethod) ||
++					type == typeid(tTJSNativeClassConstructor) ||
++					type == typeid(tTJSNativeClassProperty)) return true;
++				auto *code = dynamic_cast<tTJSInterCodeContext *>(object);
++				return code && (code->GetContextType() == ctFunction ||
++					code->GetContextType() == ctExprFunction ||
++					code->GetContextType() == ctProperty);
++			}
 +
 +			tjs_error TJS_INTF_METHOD FuncCall(tjs_uint32, const tjs_char *, tjs_uint32 *,
 +				tTJSVariant *result, tjs_int, tTJSVariant **args, iTJSDispatch2 *) override
@@ -264,35 +553,21 @@ index 61ef697..24f3477 100644
 +
 +				ttstr name(args[0]->AsStringNoAddRef());
 +				const auto first = static_cast<tjs_uint>(name.c_str()[0]);
-+				const auto &value = *args[2];
 +				if((first <= 0xff && (std::isspace(first) || std::isdigit(first))) ||
-+					first == TJS_W('+') || first == TJS_W('-') || !CanDefer(value))
++					first == TJS_W('+') || first == TJS_W('-'))
 +				{
 +					*result = 0;
 +					Members.reset();
 +					return TJS_S_OK;
 +				}
++				// Arbitrary objects and bound closures can run finalizers
++				// or retain the class. Keep ownership in the local table.
++				const bool eager = !CanDefer(*args[2]);
++				Members->HasEagerEntries |= eager;
 +				const auto hash = tTJSHashFunc<tjs_char *>::Make(name.c_str());
-+				Members->Entries.push_back({hash, flags, name, value});
++				Members->Entries.push_back({hash, flags, name,
++					eager ? tTJSVariant() : *args[2], eager});
 +				return TJS_S_OK;
-+			}
-+
-+			static bool CanDefer(const tTJSVariant &value)
-+			{
-+				if(value.Type() != tvtObject) return true;
-+				if(value.AsObjectThisNoAddRef()) return false;
-+				auto *object = value.AsObjectNoAddRef();
-+				if(!object) return true;
-+				// Keep arbitrary objects and pre-bound closures in the local
-+				// table, where eager reference ownership and teardown still apply.
-+				const auto &type = typeid(*object);
-+				if(type == typeid(tTJSNativeClassMethod) ||
-+					type == typeid(tTJSNativeClassConstructor) ||
-+					type == typeid(tTJSNativeClassProperty)) return true;
-+				auto *code = dynamic_cast<tTJSInterCodeContext *>(object);
-+				return code && (code->GetContextType() == ctFunction ||
-+					code->GetContextType() == ctExprFunction ||
-+					code->GetContextType() == ctProperty);
 +			}
 +		} collector;
 +		tTJSVariantClosure closure(&collector, nullptr);
@@ -307,55 +582,86 @@ index 61ef697..24f3477 100644
 +		source.Registration = std::move(registration);
 +	}
 +
-+	auto &registration = *source.Registration;
-+	const auto &own = registration.Own;
++	const auto own = source.Registration->Own;
 +	if(!own) return false;
 +	if(own->Entries.empty()) return true;
++	ClassMutation mutation(Registration);
++	std::vector<ClassMember> eager;
++	if(own->HasEagerEntries)
++	{
++		for(const auto &entry : own->Entries)
++		{
++			if(!entry.Eager) continue;
++			auto value = entry;
++			if(TJS_FAILED(source.PropGet(TJS_IGNOREPROP, entry.Name.c_str(), nullptr,
++				&value.Value, &source))) return false;
++			if(rebind) value.Value.ChangeClosureObjThis(this);
++			eager.push_back(std::move(value));
++		}
++	}
 +
-+	// An override of a local value must go through normal assignment, which
-+	// can release objects or invoke a custom setter on the destination.
++	// Class members replace local values of the same name, such as members
++	// materialized from a superclass. Keep the replaced values until the
++	// snapshot is installed, as releasing them can run finalizers.
++	std::vector<std::pair<ttstr, tTJSVariant>> replaced;
 +	for(tjs_int i = 0; Count && i < HashSize; ++i)
 +	{
 +		for(auto *data = Symbols + i; data; data = data->Next)
 +			if((data->SymFlags & TJS_SYMBOL_USING) && own->Find(data->GetName(), data->Hash))
-+				return false;
++				replaced.emplace_back(data->GetName(), *reinterpret_cast<tTJSVariant *>(&data->Value));
 +	}
 +
-+	if(!DeferredMembers)
++	std::shared_ptr<const ClassMembers> members = own;
++	if(DeferredMembers || own->HasEagerEntries)
 +	{
-+		DeferredMembers = own;
-+		return true;
-+	}
-+
-+	// VM_REGMEMBER runs after the superclass initializers. Reuse the combined
-+	// snapshot for the common case where the same versions are used again.
-+	auto version = registration.CombinedVersion;
-+	if(version && version->Base == DeferredMembers->Identity)
-+	{
-+		if(auto combined = registration.Combined.lock())
++		// VM_REGMEMBER runs after the superclass initializers. Reuse the combined
++		// snapshot for the common case where the same versions are used again.
++		auto &registration = *source.Registration;
++		auto version = registration.CombinedVersion;
++		const auto baseVersion = DeferredMembers ? DeferredMembers->Identity : nullptr;
++		members.reset();
++		if(version && version->Base == baseVersion)
 +		{
-+			DeferredMembers = std::move(combined);
-+			return true;
++			members = registration.Combined.lock();
++		}
++		else
++		{
++			// Keep the version of the input even if its member table expires.
++			// Descendant snapshots retain identities without retaining values.
++			version = std::make_shared<ClassMembers::Version>(
++				ClassMembers::Version{baseVersion});
++		}
++
++		// Keep one entry per name. Retaining the shadowed entry could keep
++		// objects reachable from an overridden script function alive.
++		if(!members)
++		{
++			auto combined = std::make_shared<ClassMembers>(version);
++			if(DeferredMembers)
++			{
++				const auto &base = DeferredMembers->Entries;
++				combined->Entries.reserve(own->Entries.size() + base.size());
++				std::set_union(own->Entries.begin(), own->Entries.end(), base.begin(), base.end(),
++					std::back_inserter(combined->Entries));
++			}
++			else
++			{
++				combined->Entries = own->Entries;
++			}
++			auto &entries = combined->Entries;
++			if(own->HasEagerEntries)
++				entries.erase(std::remove_if(entries.begin(), entries.end(),
++					[](const ClassMember &entry) { return entry.Eager; }), entries.end());
++			registration.CombinedVersion = std::move(version);
++			registration.Combined = combined;
++			members = std::move(combined);
 +		}
 +	}
-+	else
-+	{
-+		// Keep the version of the input even if its member table expires.
-+		// Descendant snapshots retain identities without retaining values.
-+		version = std::make_shared<ClassMembers::Version>(
-+			ClassMembers::Version{DeferredMembers->Identity});
-+	}
 +
-+	// Keep one entry per name. Retaining the shadowed entry could keep
-+	// objects reachable from an overridden script function alive.
-+	auto combined = std::make_shared<ClassMembers>(version);
-+	const auto &base = DeferredMembers->Entries;
-+	combined->Entries.reserve(own->Entries.size() + base.size());
-+	std::set_union(own->Entries.begin(), own->Entries.end(), base.begin(), base.end(),
-+		std::back_inserter(combined->Entries));
-+	registration.CombinedVersion = std::move(version);
-+	registration.Combined = combined;
-+	DeferredMembers = std::move(combined);
++	for(const auto &member : replaced) DeleteByName(member.first.c_str(), nullptr);
++	DeferredMembers.swap(members); // keep the previous table until registration is complete
++	for(const auto &entry : eager)
++		MaterializeClassMember(entry)->SymFlags &= ~TJS_SYMBOL_DEFERRED;
 +	return true;
 +}
 +
@@ -377,7 +683,8 @@ index 61ef697..24f3477 100644
 +	auto *data = AddMissing(entry.Name.AsVariantStringNoAddRef(), entry.Hash);
 +	auto &value = *reinterpret_cast<tTJSVariant *>(&data->Value);
 +	value.CopyRef(entry.Value);
-+	if(value.Type() == tvtObject) value.ChangeClosureObjThis(this);
++	if(value.Type() == tvtObject && !value.AsObjectThisNoAddRef())
++		value.ChangeClosureObjThis(this);
 +	data->SymFlags |= TJS_SYMBOL_DEFERRED;
 +	if(entry.Flags & TJS_HIDDENMEMBER) data->SymFlags |= TJS_SYMBOL_HIDDEN;
 +	CheckObjectClosureAdd(value);
@@ -400,7 +707,7 @@ index 61ef697..24f3477 100644
  tTJSCustomObject::tTJSCustomObject(tjs_int hashbits)
  {
  	if(TJSObjectHashMapEnabled()) TJSAddObjectHashRecord(this);
-@@ -395,8 +674,7 @@ tTJSCustomObject::tTJSCustomObject(tjs_int hashbits)
+@@ -395,8 +710,7 @@ tTJSCustomObject::tTJSCustomObject(tjs_int hashbits)
  	if(hashbits > TJSObjectHashBitsLimit) hashbits = TJSObjectHashBitsLimit;
  	HashSize = (1 << hashbits);
  	HashMask = HashSize - 1;
@@ -410,7 +717,7 @@ index 61ef697..24f3477 100644
  	IsInvalidated = false;
  	IsInvalidating = false;
  	CallFinalize = true;
-@@ -466,7 +744,7 @@ void tTJSCustomObject::Finalize(void)
+@@ -466,7 +780,7 @@ void tTJSCustomObject::Finalize(void)
  			if(ClassInstances[i]) ClassInstances[i]->Invalidate();
  		}
  	}
@@ -419,7 +726,7 @@ index 61ef697..24f3477 100644
  }
  //---------------------------------------------------------------------------
  void tTJSCustomObject::BeforeDestruction(void)
-@@ -569,141 +847,37 @@ bool tTJSCustomObject::CallSetMissing(const tjs_char *name, const tTJSVariant &v
+@@ -569,141 +883,37 @@ bool tTJSCustomObject::CallSetMissing(const tjs_char *name, const tTJSVariant &v
  	return res;
  }
  //---------------------------------------------------------------------------
@@ -581,7 +888,7 @@ index 61ef697..24f3477 100644
  	tTJSSymbolData *lv1 = newdata + (hash & newhashmask);
  	tTJSSymbolData *data;
  
-@@ -765,6 +939,12 @@ void tTJSCustomObject::RebuildHash( tjs_int requestcount )
+@@ -765,6 +975,12 @@ void tTJSCustomObject::RebuildHash( tjs_int requestcount )
  
  
  	if(newhashsize == HashSize) return;
@@ -594,7 +901,7 @@ index 61ef697..24f3477 100644
  
  	tjs_int newhashmask = newhashsize - 1;
  	tjs_int orgcount = Count;
-@@ -790,12 +970,12 @@ void tTJSCustomObject::RebuildHash( tjs_int requestcount )
+@@ -790,12 +1006,12 @@ void tTJSCustomObject::RebuildHash( tjs_int requestcount )
  				if(d->SymFlags & TJS_SYMBOL_USING)
  				{
  //					d->ReShare();
@@ -610,7 +917,7 @@ index 61ef697..24f3477 100644
  						CheckObjectClosureAdd(GetValue(data));
  					}
  				}
-@@ -805,12 +985,12 @@ void tTJSCustomObject::RebuildHash( tjs_int requestcount )
+@@ -805,12 +1021,12 @@ void tTJSCustomObject::RebuildHash( tjs_int requestcount )
  			if(lv1->SymFlags & TJS_SYMBOL_USING)
  			{
  //				lv1->ReShare();
@@ -626,7 +933,7 @@ index 61ef697..24f3477 100644
  					CheckObjectClosureAdd(GetValue(data));
  				}
  			}
-@@ -895,8 +1075,18 @@ bool tTJSCustomObject::DeleteByName(const tjs_char * name, tjs_uint32 *hint)
+@@ -895,8 +1111,18 @@ bool tTJSCustomObject::DeleteByName(const tjs_char * name, tjs_uint32 *hint)
  	return false;
  }
  //---------------------------------------------------------------------------
@@ -645,7 +952,7 @@ index 61ef697..24f3477 100644
  	// delete all members
  	if(Count <= 10) return _DeleteAllMembers();
  
-@@ -1088,97 +1278,65 @@ void tTJSCustomObject::_DeleteAllMembers(void)
+@@ -1088,97 +1314,65 @@ void tTJSCustomObject::_DeleteAllMembers(void)
  
  }
  //---------------------------------------------------------------------------
@@ -787,7 +1094,7 @@ index 61ef697..24f3477 100644
  }
  //---------------------------------------------------------------------------
  bool tTJSCustomObject::CallEnumCallbackForData(
-@@ -1212,6 +1370,8 @@ void tTJSCustomObject::InternalEnumMembers(tjs_uint32 flags,
+@@ -1212,6 +1406,8 @@ void tTJSCustomObject::InternalEnumMembers(tjs_uint32 flags,
  	// enumlate members by calling callback.
  	// note that member changes(delete or insert) through this function is not guaranteed.
  	if(!callback) return;
@@ -796,7 +1103,7 @@ index 61ef697..24f3477 100644
  
  	tTJSVariant name;
  	tTJSVariant newflags;
-@@ -1328,7 +1488,23 @@ tTJSCustomObject::FuncCall(tjs_uint32 flag, const tjs_char * membername, tjs_uin
+@@ -1328,7 +1524,24 @@ tTJSCustomObject::FuncCall(tjs_uint32 flag, const tjs_char * membername, tjs_uin
  		return TJS_E_INVALIDTYPE; // so returns TJS_E_INVALIDTYPE
  	}
  
@@ -812,7 +1119,8 @@ index 61ef697..24f3477 100644
 +			if(IsInvalidating)
 +			{
 +				tTJSVariant value(entry->Value);
-+				if(value.Type() == tvtObject) value.ChangeClosureObjThis(this);
++				if(value.Type() == tvtObject && !value.AsObjectThisNoAddRef())
++					value.ChangeClosureObjThis(this);
 +				return TJSDefaultFuncCall(flag, value, result, numparams, param, objthis);
 +			}
 +			data = MaterializeClassMember(*entry);
@@ -821,7 +1129,7 @@ index 61ef697..24f3477 100644
  
  	if(!data)
  	{
-@@ -1426,7 +1602,8 @@ tTJSCustomObject::PropGet(tjs_uint32 flag, const tjs_char * membername, tjs_uint
+@@ -1426,7 +1639,8 @@ tTJSCustomObject::PropGet(tjs_uint32 flag, const tjs_char * membername, tjs_uint
  	if(!data && flag & TJS_MEMBERENSURE)
  	{
  		// create a member when TJS_MEMBERENSURE is specified
@@ -831,7 +1139,7 @@ index 61ef697..24f3477 100644
  	}
  
  	if(!data) return TJS_E_MEMBERNOTFOUND; // not found
-@@ -1487,23 +1664,18 @@ tTJSCustomObject::PropSet(tjs_uint32 flag, const tjs_char *membername, tjs_uint3
+@@ -1487,23 +1701,18 @@ tTJSCustomObject::PropSet(tjs_uint32 flag, const tjs_char *membername, tjs_uint3
  		return TJS_E_INVALIDTYPE;
  	}
  
@@ -864,7 +1172,7 @@ index 61ef697..24f3477 100644
  	if(!data) return TJS_E_MEMBERNOTFOUND; // not found
  
  	if(flag & TJS_HIDDENMEMBER)
-@@ -1540,6 +1712,8 @@ tTJSCustomObject::PropSet(tjs_uint32 flag, const tjs_char *membername, tjs_uint3
+@@ -1540,6 +1749,8 @@ tTJSCustomObject::PropSet(tjs_uint32 flag, const tjs_char *membername, tjs_uint3
  
  	if(!param) return TJS_E_INVALIDPARAM;
  
@@ -873,7 +1181,7 @@ index 61ef697..24f3477 100644
  	CheckObjectClosureRemove(GetValue(data));
  	try
  	{
-@@ -1564,6 +1738,7 @@ tTJSCustomObject::GetCount(tjs_int *result, const tjs_char *membername, tjs_uint
+@@ -1564,6 +1775,7 @@ tTJSCustomObject::GetCount(tjs_int *result, const tjs_char *membername, tjs_uint
  
  	if(!result) return TJS_E_INVALIDPARAM;
  
@@ -881,7 +1189,7 @@ index 61ef697..24f3477 100644
  	*result = Count;
  
  	return TJS_S_OK;
-@@ -1582,23 +1757,20 @@ tTJSCustomObject::PropSetByVS(tjs_uint32 flag, tTJSVariantString *membername,
+@@ -1582,23 +1794,20 @@ tTJSCustomObject::PropSetByVS(tjs_uint32 flag, tTJSVariantString *membername,
  		return TJS_E_INVALIDTYPE;
  	}
  
@@ -915,7 +1223,7 @@ index 61ef697..24f3477 100644
  	if(!data) return TJS_E_MEMBERNOTFOUND; // not found
  
  	if(flag & TJS_HIDDENMEMBER)
-@@ -1635,6 +1807,8 @@ tTJSCustomObject::PropSetByVS(tjs_uint32 flag, tTJSVariantString *membername,
+@@ -1635,6 +1844,8 @@ tTJSCustomObject::PropSetByVS(tjs_uint32 flag, tTJSVariantString *membername,
  
  	if(!param) return TJS_E_INVALIDPARAM;
  
@@ -924,7 +1232,7 @@ index 61ef697..24f3477 100644
  	CheckObjectClosureRemove(GetValue(data));
  	try
  	{
-@@ -1672,7 +1846,9 @@ tTJSCustomObject::DeleteMember(tjs_uint32 flag, const tjs_char *membername, tjs_
+@@ -1672,7 +1883,9 @@ tTJSCustomObject::DeleteMember(tjs_uint32 flag, const tjs_char *membername, tjs_
  		return TJS_E_MEMBERNOTFOUND;
  	}
  
@@ -935,7 +1243,7 @@ index 61ef697..24f3477 100644
  
  	return TJS_S_OK;
  }
-@@ -2049,6 +2225,8 @@ tTJSCustomObject::Operation(tjs_uint32 flag, const tjs_char *membername, tjs_uin
+@@ -2049,6 +2262,8 @@ tTJSCustomObject::Operation(tjs_uint32 flag, const tjs_char *membername, tjs_uin
  	}
  
  
@@ -944,13 +1252,13 @@ index 61ef697..24f3477 100644
  	CheckObjectClosureRemove(GetValue(data));
  
  	tTJSVariant &tmp = GetValue(data);
-@@ -2168,4 +2346,3 @@ iTJSDispatch2 * TJSCreateCustomObject()
+@@ -2168,4 +2383,3 @@ iTJSDispatch2 * TJSCreateCustomObject()
  
  
  }
 -
 diff --git a/tjsObject.h b/tjsObject.h
-index 1c8b260..893b5f8 100644
+index 1c8b260..95c36ab 100644
 --- a/tjsObject.h
 +++ b/tjsObject.h
 @@ -11,6 +11,7 @@
@@ -1005,7 +1313,7 @@ index 1c8b260..893b5f8 100644
 +	void MaterializeClassMembers();
 +	tTJSSymbolData *MaterializeClassMember(const ClassMember &entry);
 +	tTJSSymbolData *MaterializeClassMember(const tjs_char *name, tjs_uint32 *hint);
-+	bool DeferClassMembers(tTJSCustomObject &source);
++	bool DeferClassMembers(tTJSCustomObject &source, bool rebind);
 +	void AllocateSymbols();
 +
  	void BeforeDestruction(void);
