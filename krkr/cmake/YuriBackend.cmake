@@ -5758,6 +5758,7 @@ static void TVPInitRippleTransformFuncs()
         src/platform/vita/yuri_main.cpp
         src/engine/vita/vita_launch.cpp
         src/engine/vita/early_boot_trace.c
+        ../src/common/devlink.c
     )
     krkrvita_set_yuri_backend_target_defaults(krkrvita-yuri)
     target_link_options(krkrvita-yuri PRIVATE -Wl,--strip-debug
