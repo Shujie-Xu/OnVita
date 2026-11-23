@@ -564,6 +564,25 @@ file(CONFIGURE
     CONTENT "${KRKRVITA_TJS_INTERCODE_PATCHED}"
     @ONLY NEWLINE_STYLE UNIX)
 
+# Apply the VM changes to the generated sources and headers used by every
+# engine target. Reconfigure from Yuri's pinned sources whenever the patch changes.
+set(KRKRVITA_TJS_CLASS_MEMBERS_PATCH
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/YuriClassMembers.patch")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${KRKRVITA_TJS_CLASS_MEMBERS_PATCH}")
+find_program(KRKRVITA_PATCH_EXECUTABLE patch REQUIRED)
+execute_process(
+    COMMAND "${KRKRVITA_PATCH_EXECUTABLE}" -p1 --batch --forward --fuzz=0
+        --input "${KRKRVITA_TJS_CLASS_MEMBERS_PATCH}"
+    WORKING_DIRECTORY "${KRKRVITA_YURI_TJS_GENERATED_DIR}"
+    RESULT_VARIABLE KRKRVITA_TJS_CLASS_MEMBERS_RESULT
+    OUTPUT_VARIABLE KRKRVITA_TJS_CLASS_MEMBERS_OUTPUT
+    ERROR_VARIABLE KRKRVITA_TJS_CLASS_MEMBERS_ERROR)
+if(NOT KRKRVITA_TJS_CLASS_MEMBERS_RESULT STREQUAL "0")
+    message(FATAL_ERROR "Yuri class member patch failed\n"
+        "${KRKRVITA_TJS_CLASS_MEMBERS_OUTPUT}${KRKRVITA_TJS_CLASS_MEMBERS_ERROR}")
+endif()
+
 file(GLOB KRKRVITA_YURI_TJS_SOURCES CONFIGURE_DEPENDS
     "${KRKRVITA_YURI_TJS_GENERATED_DIR}/*.cpp")
 
@@ -777,6 +796,12 @@ else()
 
     if(KRKRVITA_BUILD_TESTS)
         enable_testing()
+        add_executable(krkrvita-yuri-class-members-test tests/test_yuri_class_members.cpp)
+        target_compile_options(krkrvita-yuri-class-members-test PRIVATE
+            -include${CMAKE_CURRENT_SOURCE_DIR}/src/yuri/tjs_compat.hpp)
+        target_link_libraries(krkrvita-yuri-class-members-test PRIVATE krkrvita-yuri-tjs)
+        add_test(NAME krkrvita-yuri-class-members COMMAND krkrvita-yuri-class-members-test)
+
         add_executable(krkrvita-evb tests/test_evb.cpp src/engine/evb_archive.cpp)
         target_include_directories(krkrvita-evb PRIVATE include)
         add_test(NAME krkrvita-evb COMMAND krkrvita-evb --self-test)
@@ -1003,7 +1028,6 @@ else()
             "${KRKRVITA_YURI_SOURCE_DIR}/src/core/environ"
             "${KRKRVITA_YURI_SOURCE_DIR}/src/core/msg"
             "${KRKRVITA_YURI_SOURCE_DIR}/src/core/msg/win32"
-            "${KRKRVITA_YURI_SOURCE_DIR}/src/core/tjs2"
             "${KRKRVITA_YURI_SOURCE_DIR}/src/core/utils"
             "${KRKRVITA_YURI_SOURCE_DIR}/src/core/utils/win32"
             "${KRKRVITA_YURI_SOURCE_DIR}/src/plugins"
@@ -1053,7 +1077,6 @@ else()
             "${KRKRVITA_YURI_SOURCE_DIR}/src/core/environ"
             "${KRKRVITA_YURI_SOURCE_DIR}/src/core/msg"
             "${KRKRVITA_YURI_SOURCE_DIR}/src/core/msg/win32"
-            "${KRKRVITA_YURI_SOURCE_DIR}/src/core/tjs2"
             "${KRKRVITA_YURI_SOURCE_DIR}/src/core/utils"
             "${KRKRVITA_YURI_SOURCE_DIR}/src/core/utils/win32"
             "${KRKRVITA_YURI_SOURCE_DIR}/src/plugins"

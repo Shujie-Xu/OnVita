@@ -67,7 +67,6 @@ function(krkrvita_set_yuri_backend_target_defaults target)
         "${yuri_core}/movie/ffmpeg"
         "${yuri_core}/sound"
         "${yuri_core}/sound/win32"
-        "${yuri_core}/tjs2"
         "${yuri_core}/utils"
         "${yuri_core}/utils/encoding"
         "${yuri_core}/utils/minizip"
