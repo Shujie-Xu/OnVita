@@ -1,0 +1,1366 @@
+diff --git a/tjsArray.cpp b/tjsArray.cpp
+index ba34e03..d423182 100644
+--- a/tjsArray.cpp
++++ b/tjsArray.cpp
+@@ -270,7 +270,7 @@ TJS_BEGIN_NATIVE_METHOD_DECL(/* func. name */load)
+ 	iTJSTextReadStream * stream = TJSCreateTextStreamForRead(name, mode);
+ 	try
+ 	{
+-		ni->Items.clear();
++		ni->Resize(objthis, 0);
+ 		ttstr content;
+ 		stream->Read(content, 0);
+ 		const tjs_char * p = content.c_str();
+@@ -371,7 +371,7 @@ TJS_BEGIN_NATIVE_METHOD_DECL(/*func. name*/loadStruct)
+ 	ttstr mode;
+ 	if(numparams >= 2 && param[1]->Type() != tvtVoid) mode =*param[1];
+ 
+-	ni->Items.clear();
++	ni->Resize(objthis, 0);
+ 
+ 	tTJSBinaryStream* stream = TJSCreateBinaryStreamForRead(name, mode);
+ 	if( !stream ) return TJS_E_INVALIDPARAM;
+@@ -505,7 +505,7 @@ TJS_BEGIN_NATIVE_METHOD_DECL(/* func.name */split)
+ 
+ 	if(numparams < 2) return TJS_E_BADPARAMCOUNT;
+ 
+-	ni->Items.resize(0);
++	ni->Resize(objthis, 0);
+ 	tTJSString string = *param[1];
+ 	bool purgeempty = false;
+ 
+@@ -752,9 +752,9 @@ TJS_BEGIN_NATIVE_METHOD_DECL(/* func.name */assign)
+ 
+ 	tTJSVariantClosure clo = param[0]->AsObjectClosureNoAddRef();
+ 	if(clo.ObjThis)
+-		ni->Assign(clo.ObjThis);
++		ni->Assign(clo.ObjThis, objthis);
+ 	else if(clo.Object)
+-		ni->Assign(clo.Object);
++		ni->Assign(clo.Object, objthis);
+ 	else TJS_eTJSError(TJSNullAccess);
+ 
+ 	return TJS_S_OK;
+@@ -772,9 +772,9 @@ TJS_BEGIN_NATIVE_METHOD_DECL(/* func.name */assignStruct)
+ 
+ 	tTJSVariantClosure clo = param[0]->AsObjectClosureNoAddRef();
+ 	if(clo.ObjThis)
+-		ni->AssignStructure(clo.ObjThis, stack);
++		ni->AssignStructure(clo.ObjThis, stack, objthis);
+ 	else if(clo.Object)
+-		ni->AssignStructure(clo.Object, stack);
++		ni->AssignStructure(clo.Object, stack, objthis);
+ 	else TJS_eTJSError(TJSNullAccess);
+ 
+ 	return TJS_S_OK;
+@@ -990,7 +990,7 @@ TJS_BEGIN_NATIVE_PROP_DECL(count)
+ 	TJS_BEGIN_NATIVE_PROP_SETTER
+ 	{
+ 		TJS_GET_NATIVE_INSTANCE(/* var. name */ni, /* var. type */tTJSArrayNI);
+-		ni->Items.resize((tjs_uint)(tTVInteger)*param);
++		ni->Resize(objthis, (tjs_uint)(tTVInteger)*param);
+ 		return TJS_S_OK;
+ 	}
+ 	TJS_END_NATIVE_PROP_SETTER
+@@ -1011,7 +1011,7 @@ TJS_BEGIN_NATIVE_PROP_DECL(length)
+ 	TJS_BEGIN_NATIVE_PROP_SETTER
+ 	{
+ 		TJS_GET_NATIVE_INSTANCE(/* var. name */ni, /* var. type */tTJSArrayNI);
+-		ni->Items.resize((tjs_uint)(tTVInteger)*param);
++		ni->Resize(objthis, (tjs_uint)(tTVInteger)*param);
+ 		return TJS_S_OK;
+ 	}
+ 	TJS_END_NATIVE_PROP_SETTER
+@@ -1057,7 +1057,36 @@ tjs_error TJS_INTF_METHOD tTJSArrayNI::Construct(tjs_int numparams, tTJSVariant
+ 	return TJS_S_OK;
+ }
+ //---------------------------------------------------------------------------
+-void tTJSArrayNI::Assign(iTJSDispatch2 * dsp)
++namespace
++{
++bool HasArrayReceiver(const tTJSVariant &value, iTJSDispatch2 *owner)
++{
++	return value.Type() == tvtObject && value.AsObjectThisNoAddRef() == owner;
++}
++}
++
++void tTJSArrayNI::Resize(iTJSDispatch2 *owner, tjs_uint size)
++{
++	if(size >= Items.size())
++	{
++		Items.resize(size);
++		return;
++	}
++
++	// Restore discounted receiver refs before removing the entries. Release
++	// the removed values only after the Array is consistent for finalizers.
++	std::vector<tTJSVariant> removed;
++	if(size)
++		removed.assign(Items.begin() + size, Items.end());
++	else
++		removed.swap(Items);
++	for(const auto &item : removed)
++		if(HasArrayReceiver(item, owner)) owner->AddRef();
++	Items.resize(size);
++	for(auto &item : removed) item.Clear();
++}
++//---------------------------------------------------------------------------
++void tTJSArrayNI::Assign(iTJSDispatch2 *dsp, iTJSDispatch2 *owner)
+ {
+ 	// copy members from "dsp" to "Owner"
+ 
+@@ -1067,16 +1096,18 @@ void tTJSArrayNI::Assign(iTJSDispatch2 * dsp)
+ 		ClassID_Array, (iTJSNativeInstance**)&arrayni)) )
+ 	{
+ 		// copy from array
+-		Items.clear();
+-
++		Resize(owner, 0);
+ 		Items.assign(arrayni->Items.begin(), arrayni->Items.end());
++		for(const auto &item : Items)
++			if(HasArrayReceiver(item, owner)) owner->Release();
+ 	}
+ 	else
+ 	{
+ 		// convert from dictionary or others
+-		Items.clear();
++		Resize(owner, 0);
+ 		tDictionaryEnumCallback callback;
+ 		callback.Items = &Items;
++		callback.Owner = owner;
+         tTJSVariantClosure clo(&callback, NULL);
+ 		dsp->EnumMembers(TJS_IGNOREPROP, &clo, dsp);
+ 
+@@ -1104,6 +1135,7 @@ tjs_error TJS_INTF_METHOD tTJSArrayNI::tDictionaryEnumCallback::FuncCall(
+ 
+ 	Items->push_back(*param[0]);
+ 	Items->push_back(*param[2]);
++	if(HasArrayReceiver(Items->back(), Owner)) Owner->Release();
+ 
+ 	if(result) *result = (tjs_int)1;
+ 	return TJS_S_OK;
+@@ -1262,7 +1294,7 @@ void tTJSArrayNI::SaveStructuredBinaryForObject(iTJSDispatch2 *dsp,
+ }
+ //---------------------------------------------------------------------------
+ void tTJSArrayNI::AssignStructure(iTJSDispatch2 * dsp,
+-	std::vector<iTJSDispatch2 *> &stack)
++	std::vector<iTJSDispatch2 *> &stack, iTJSDispatch2 *owner)
+ {
+ 	// assign structured data from dsp
+ 	tTJSArrayNI *arrayni = NULL;
+@@ -1273,7 +1305,7 @@ void tTJSArrayNI::AssignStructure(iTJSDispatch2 * dsp,
+ 		stack.push_back(dsp);
+ 		try
+ 		{
+-			Items.clear();
++			Resize(owner, 0);
+ 
+ 			tArrayItemIterator i;
+ 			for(i = arrayni->Items.begin(); i != arrayni->Items.end(); i++)
+@@ -1348,7 +1380,7 @@ void tTJSArrayNI::AssignStructure(iTJSDispatch2 * dsp,
+ 							if(TJS_SUCCEEDED(newobj->NativeInstanceSupport(TJS_NIS_GETINSTANCE,
+ 								TJSGetArrayClassID(), (iTJSNativeInstance**)&newni)) )
+ 							{
+-								newni->AssignStructure(dsp, stack);
++								newni->AssignStructure(dsp, stack, newobj);
+ 							}
+ 						}
+ 					}
+@@ -1356,6 +1388,7 @@ void tTJSArrayNI::AssignStructure(iTJSDispatch2 * dsp,
+ 					{
+ 						// other object types
+ 						Items.push_back(*i);
++						if(HasArrayReceiver(Items.back(), owner)) owner->Release();
+ 					}
+ 				}
+ 				else
+@@ -1424,45 +1457,7 @@ void tTJSArrayObject::Finalize()
+ //---------------------------------------------------------------------------
+ void tTJSArrayObject::Clear(tTJSArrayNI * ni)
+ {
+-	// clear members
+-
+-	std::vector<iTJSDispatch2*> vector;
+-	try
+-	{
+-		tjs_uint i;
+-		for(i=0; i<ni->Items.size(); i++)
+-		{
+-			if(ni->Items[i].Type() == tvtObject)
+-			{
+-				CheckObjectClosureRemove(ni->Items[i]);
+-				tTJSVariantClosure clo =
+-					ni->Items[i].AsObjectClosureNoAddRef();
+-				clo.AddRef();
+-				if(clo.Object) vector.push_back(clo.Object);
+-				if(clo.ObjThis) vector.push_back(clo.ObjThis);
+-				ni->Items[i].Clear();
+-			}
+-		}
+-		ni->Items.clear();
+-	}
+-	catch(...)
+-	{
+-		std::vector<iTJSDispatch2*>::iterator i;
+-		for(i = vector.begin(); i != vector.end(); i++)
+-		{
+-			(*i)->Release();
+-		}
+-
+-		throw;
+-	}
+-
+-	// release all objects
+-	std::vector<iTJSDispatch2*>::iterator i;
+-	for(i = vector.begin(); i != vector.end(); i++)
+-	{
+-		(*i)->Release();
+-	}
+-
++	ni->Resize(this, 0);
+ }
+ //---------------------------------------------------------------------------
+ void tTJSArrayObject::Add(tTJSArrayNI * ni, const tTJSVariant &val)
+@@ -1914,4 +1909,3 @@ tjs_int TJSCopyArrayElementTo(iTJSDispatch2 * dsp,
+ } // namespace TJS
+ 
+ 
+-
+diff --git a/tjsArray.h b/tjsArray.h
+index 8df08e3..7158a76 100644
+--- a/tjsArray.h
++++ b/tjsArray.h
+@@ -93,12 +93,14 @@ public:
+ 	tjs_error TJS_INTF_METHOD Construct(tjs_int numparams, tTJSVariant **params,
+ 		iTJSDispatch2 *tjsobj);
+ 
+-	void Assign(iTJSDispatch2 *dsp);
++	void Resize(iTJSDispatch2 *owner, tjs_uint size);
++	void Assign(iTJSDispatch2 *dsp, iTJSDispatch2 *owner);
+ 
+ private:
+ 	struct tDictionaryEnumCallback : public tTJSDispatch
+ 	{
+ 		std::vector<tTJSVariant> * Items;
++		iTJSDispatch2 *Owner;
+ 		
+ 		tjs_error TJS_INTF_METHOD
+ 		FuncCall(tjs_uint32 flag, const tjs_char * membername,
+@@ -117,7 +119,8 @@ public:
+ 	static void SaveStructuredBinaryForObject(iTJSDispatch2 *dsp,
+ 		std::vector<iTJSDispatch2 *> &stack, tTJSBinaryStream &stream );
+ 
+-	void AssignStructure(iTJSDispatch2 * dsp, std::vector<iTJSDispatch2 *> &stack);
++	void AssignStructure(iTJSDispatch2 *dsp, std::vector<iTJSDispatch2 *> &stack,
++		iTJSDispatch2 *owner);
+ //---------------------------------------------------------------------------
+ };
+ 
+diff --git a/tjsDictionary.cpp b/tjsDictionary.cpp
+index e49043f..ed1797d 100644
+--- a/tjsDictionary.cpp
++++ b/tjsDictionary.cpp
+@@ -666,7 +666,7 @@ tjs_error TJS_INTF_METHOD tTJSDictionaryNI::tAssignStructCallback::FuncCall(
+ 				if(TJS_SUCCEEDED(newobj->NativeInstanceSupport(TJS_NIS_GETINSTANCE,
+ 					TJSGetArrayClassID(), (iTJSNativeInstance**)&newni)) )
+ 				{
+-					newni->AssignStructure(dsp, *Stack);
++					newni->AssignStructure(dsp, *Stack, newobj);
+ 				}
+ 			}
+ 		}
+diff --git a/tjsInterCodeExec.cpp b/tjsInterCodeExec.cpp
+index 09dd96b..e96353e 100644
+--- a/tjsInterCodeExec.cpp
++++ b/tjsInterCodeExec.cpp
+@@ -2977,47 +2977,7 @@ void tTJSInterCodeContext::InstanceOf(const tTJSVariant &name, tTJSVariant &targ
+ //---------------------------------------------------------------------------
+ void tTJSInterCodeContext::RegisterObjectMember(iTJSDispatch2 * dest)
+ {
+-	// register this object member to 'dest' (destination object).
+-	// called when new object is to be created.
+-	// a class to receive member callback from class
+-
+-	class tCallback : public tTJSDispatch
+-	{
+-	public:
+-		iTJSDispatch2 * Dest; // destination object
+-		tjs_error TJS_INTF_METHOD FuncCall(
+-			tjs_uint32 flag, const tjs_char * membername, tjs_uint32 *hint,
+-			tTJSVariant *result, tjs_int numparams, tTJSVariant **param,
+-			iTJSDispatch2 *objthis)
+-		{
+-			// *param[0] = name   *param[1] = flags   *param[2] = value
+-			tjs_uint32 flags = (tjs_int)*param[1];
+-			if(!(flags & TJS_STATICMEMBER))
+-			{
+-				tTJSVariant val = *param[2];
+-				if(val.Type() == tvtObject)
+-				{
+-					// change object's objthis if the object's objthis is null
+-//					if(val.AsObjectThisNoAddRef() == NULL)
+-						val.ChangeClosureObjThis(Dest);
+-				}
+-
+-				if(Dest->PropSetByVS(TJS_MEMBERENSURE|TJS_IGNOREPROP|flags,
+-					param[0]->AsStringNoAddRef(), &val, Dest) == TJS_E_NOTIMPL)
+-					Dest->PropSet(TJS_MEMBERENSURE|TJS_IGNOREPROP|flags,
+-					param[0]->GetString(), NULL, &val, Dest);
+-			}
+-			if(result) *result = (tjs_int)(1); // returns true
+-			return TJS_S_OK;
+-		}
+-	};
+-
+-	tCallback callback;
+-	callback.Dest = dest;
+-
+-	// enumerate members
+-    tTJSVariantClosure clo(&callback, (iTJSDispatch2*)NULL);
+-	EnumMembers(TJS_IGNOREPROP, &clo, this);
++	RegisterClassMembers(dest, true);
+ }
+ //---------------------------------------------------------------------------
+ #define TJS_DO_SUPERCLASS_PROXY_BEGIN \
+diff --git a/tjsNative.cpp b/tjsNative.cpp
+index 59bbed4..37b87cf 100644
+--- a/tjsNative.cpp
++++ b/tjsNative.cpp
+@@ -332,46 +332,7 @@ tTJSNativeClass::FuncCall(tjs_uint32 flag, const tjs_char * membername,
+ 	// even if "nativeptr" is null
+ 	objthis->NativeInstanceSupport(TJS_NIS_REGISTER, _ClassID, &nativeptr);
+ 
+-	// register members to "objthis"
+-
+-	// a class to receive member callback from class
+-	class tCallback : public tTJSDispatch
+-	{
+-	public:
+-		iTJSDispatch2 * Dest; // destination object
+-		tjs_error TJS_INTF_METHOD FuncCall(
+-			tjs_uint32 flag, const tjs_char * membername, tjs_uint32 *hint,
+-			tTJSVariant *result, tjs_int numparams, tTJSVariant **param,
+-			iTJSDispatch2 *objthis)
+-		{
+-			// *param[0] = name   *param[1] = flags   *param[2] = value
+-			tjs_uint32 flags = (tjs_int)*param[1];
+-			if(!(flags & TJS_STATICMEMBER))
+-			{
+-				tTJSVariant val = *param[2];
+-				if(val.Type() == tvtObject)
+-				{
+-					// change object's objthis if the object's objthis is null
+-					if(val.AsObjectThisNoAddRef() == NULL)
+-						val.ChangeClosureObjThis(Dest);
+-				}
+-
+-				if(Dest->PropSetByVS(TJS_MEMBERENSURE|TJS_IGNOREPROP|flags,
+-					param[0]->AsStringNoAddRef(), &val, Dest) == TJS_E_NOTIMPL)
+-					Dest->PropSet(TJS_MEMBERENSURE|TJS_IGNOREPROP|flags,
+-					param[0]->GetString(), NULL, &val, Dest);
+-			}
+-			if(result) *result = (tjs_int)(1); // returns true
+-			return TJS_S_OK;
+-		}
+-	};
+-
+-	tCallback callback;
+-	callback.Dest = objthis;
+-
+-	// enumerate members
+-    tTJSVariantClosure clo(&callback, (iTJSDispatch2*)NULL);
+-	EnumMembers(TJS_IGNOREPROP, &clo, this);
++	RegisterClassMembers(objthis, false);
+ 
+ 	return TJS_S_OK;
+ }
+diff --git a/tjsObject.cpp b/tjsObject.cpp
+index 61ef697..cd7ef34 100644
+--- a/tjsObject.cpp
++++ b/tjsObject.cpp
+@@ -16,6 +16,13 @@
+ #include "tjsHashSearch.h"
+ #include "tjsGlobalStringMap.h"
+ #include "tjsDebug.h"
++#include "tjsArray.h"
++#include "tjsDictionary.h"
++#include "tjsInterCodeGen.h"
++
++#include <algorithm>
++#include <cctype>
++#include <iterator>
+ 
+ 
+ namespace TJS
+@@ -387,6 +394,316 @@ void tTJSCustomObject::tTJSSymbolData::ReShare()
+ //---------------------------------------------------------------------------
+ 
+ //---------------------------------------------------------------------------
++struct tTJSCustomObject::ClassMember
++{
++	tjs_uint32 Hash;
++	tjs_uint32 Flags;
++	ttstr Name;
++	tTJSVariant Value;
++	bool Eager = false;
++
++	bool operator<(const ClassMember &other) const
++	{
++		if(Hash != other.Hash) return Hash < other.Hash;
++		return TJS_strcmp(Name.c_str(), other.Name.c_str()) < 0;
++	}
++};
++
++struct tTJSCustomObject::ClassMembers
++{
++	struct Version
++	{
++		std::shared_ptr<const Version> Base;
++	};
++
++	// Snapshots are independent of the source dispatch, which can change
++	// or be invalidated while instances still use the registered values.
++	std::shared_ptr<const Version> Identity;
++	std::vector<ClassMember> Entries;
++	bool HasEagerEntries = false;
++
++	explicit ClassMembers(std::shared_ptr<const Version> version = std::make_shared<Version>())
++		: Identity(std::move(version)) {}
++
++	const ClassMember *Find(const tjs_char *name, tjs_uint32 hash) const
++	{
++		auto it = std::lower_bound(Entries.begin(), Entries.end(), hash,
++			[](const ClassMember &entry, tjs_uint32 hash) { return entry.Hash < hash; });
++		for(; it != Entries.end() && it->Hash == hash; ++it)
++			if(!TJS_strcmp(it->Name.c_str(), name)) return &*it;
++		return nullptr;
++	}
++
++	const ClassMember *Find(const tjs_char *name, tjs_uint32 *hint) const
++	{
++		if(hint && *hint)
++			if(const auto *entry = Find(name, *hint)) return entry;
++		const auto hash = tTJSHashFunc<tjs_char *>::Make(name);
++		if(hint)
++		{
++			if(*hint == hash) return nullptr;
++			*hint = hash;
++		}
++		return Find(name, hash);
++	}
++};
++
++struct tTJSCustomObject::ClassRegistration
++{
++	std::shared_ptr<const ClassMembers> Own;
++	std::shared_ptr<const ClassMembers::Version> CombinedVersion;
++	std::weak_ptr<const ClassMembers> Combined;
++};
++
++// Releasing a variant can run a finalizer that registers the class again
++// while its symbol table is changing. Drop that intermediate snapshot too.
++struct tTJSCustomObject::ClassMutation
++{
++	std::unique_ptr<ClassRegistration> &Registration;
++
++	explicit ClassMutation(std::unique_ptr<ClassRegistration> &registration)
++		: Registration(registration)
++	{
++		Registration.reset();
++	}
++
++	~ClassMutation() { Registration.reset(); }
++};
++
++namespace
++{
++// Other dispatch objects can implement registration through their setters.
++struct ClassMemberCopier : tTJSDispatch
++{
++	iTJSDispatch2 *Dest;
++	bool Rebind;
++
++	tjs_error TJS_INTF_METHOD FuncCall(tjs_uint32, const tjs_char *, tjs_uint32 *,
++		tTJSVariant *result, tjs_int, tTJSVariant **args, iTJSDispatch2 *) override
++	{
++		const auto flags = static_cast<tjs_uint32>(static_cast<tjs_int>(*args[1]));
++		if(!(flags & TJS_STATICMEMBER))
++		{
++			tTJSVariant val(*args[2]);
++			if(val.Type() == tvtObject && (Rebind || !val.AsObjectThisNoAddRef()))
++				val.ChangeClosureObjThis(Dest);
++			const auto set = TJS_MEMBERENSURE | TJS_IGNOREPROP | flags;
++			if(Dest->PropSetByVS(set, args[0]->AsStringNoAddRef(), &val, Dest) == TJS_E_NOTIMPL)
++				Dest->PropSet(set, args[0]->GetString(), nullptr, &val, Dest);
++		}
++		if(result) *result = 1;
++		return TJS_S_OK;
++	}
++};
++}
++
++void tTJSCustomObject::RegisterClassMembers(iTJSDispatch2 *dest, bool rebind)
++{
++	if(!GetValidity() || !dest) return;
++	const auto &type = typeid(*dest);
++	// These dispatches use the ordinary named symbol table. Array routes
++	// numeric names separately, so the collector below rejects such names.
++	if(type == typeid(tTJSCustomObject) || type == typeid(tTJSExtendableObject) ||
++		type == typeid(tTJSArrayObject) || type == typeid(tTJSDictionaryObject))
++	{
++		auto &target = *static_cast<tTJSCustomObject *>(dest);
++		if(&target != this && target.DeferClassMembers(*this, rebind)) return;
++	}
++
++	ClassMemberCopier copier;
++	copier.Dest = dest;
++	copier.Rebind = rebind;
++	tTJSVariantClosure closure(&copier, nullptr);
++	EnumMembers(TJS_IGNOREPROP, &closure, this);
++}
++
++bool tTJSCustomObject::DeferClassMembers(tTJSCustomObject &source, bool rebind)
++{
++	if(!GetValidity() || CallMissing) return false;
++	if(!source.Registration)
++	{
++		struct Collector : tTJSDispatch
++		{
++			std::shared_ptr<ClassMembers> Members = std::make_shared<ClassMembers>();
++
++			static bool CanDefer(const tTJSVariant &value)
++			{
++				if(value.Type() != tvtObject) return true;
++				if(value.AsObjectThisNoAddRef()) return false;
++				auto *object = value.AsObjectNoAddRef();
++				if(!object) return true;
++				const auto &type = typeid(*object);
++				if(type == typeid(tTJSNativeClassMethod) ||
++					type == typeid(tTJSNativeClassConstructor) ||
++					type == typeid(tTJSNativeClassProperty)) return true;
++				auto *code = dynamic_cast<tTJSInterCodeContext *>(object);
++				return code && (code->GetContextType() == ctFunction ||
++					code->GetContextType() == ctExprFunction ||
++					code->GetContextType() == ctProperty);
++			}
++
++			tjs_error TJS_INTF_METHOD FuncCall(tjs_uint32, const tjs_char *, tjs_uint32 *,
++				tTJSVariant *result, tjs_int, tTJSVariant **args, iTJSDispatch2 *) override
++			{
++				const auto flags = static_cast<tjs_uint32>(static_cast<tjs_int>(*args[1]));
++				*result = 1;
++				if(flags & TJS_STATICMEMBER) return TJS_S_OK;
++
++				ttstr name(args[0]->AsStringNoAddRef());
++				const auto first = static_cast<tjs_uint>(name.c_str()[0]);
++				if((first <= 0xff && (std::isspace(first) || std::isdigit(first))) ||
++					first == TJS_W('+') || first == TJS_W('-'))
++				{
++					*result = 0;
++					Members.reset();
++					return TJS_S_OK;
++				}
++				// Arbitrary objects and bound closures can run finalizers
++				// or retain the class. Keep ownership in the local table.
++				const bool eager = !CanDefer(*args[2]);
++				Members->HasEagerEntries |= eager;
++				const auto hash = tTJSHashFunc<tjs_char *>::Make(name.c_str());
++				Members->Entries.push_back({hash, flags, name,
++					eager ? tTJSVariant() : *args[2], eager});
++				return TJS_S_OK;
++			}
++		} collector;
++		tTJSVariantClosure closure(&collector, nullptr);
++		if(TJS_FAILED(source.EnumMembers(TJS_IGNOREPROP, &closure, &source))) return false;
++		auto registration = std::make_unique<ClassRegistration>();
++		if(collector.Members)
++		{
++			auto &entries = collector.Members->Entries;
++			std::sort(entries.begin(), entries.end());
++			registration->Own = std::move(collector.Members);
++		}
++		source.Registration = std::move(registration);
++	}
++
++	const auto own = source.Registration->Own;
++	if(!own) return false;
++	if(own->Entries.empty()) return true;
++	ClassMutation mutation(Registration);
++	std::vector<ClassMember> eager;
++	if(own->HasEagerEntries)
++	{
++		for(const auto &entry : own->Entries)
++		{
++			if(!entry.Eager) continue;
++			auto value = entry;
++			if(TJS_FAILED(source.PropGet(TJS_IGNOREPROP, entry.Name.c_str(), nullptr,
++				&value.Value, &source))) return false;
++			if(rebind) value.Value.ChangeClosureObjThis(this);
++			eager.push_back(std::move(value));
++		}
++	}
++
++	// Class members replace local values of the same name, such as members
++	// materialized from a superclass. Keep the replaced values until the
++	// snapshot is installed, as releasing them can run finalizers.
++	std::vector<std::pair<ttstr, tTJSVariant>> replaced;
++	for(tjs_int i = 0; Count && i < HashSize; ++i)
++	{
++		for(auto *data = Symbols + i; data; data = data->Next)
++			if((data->SymFlags & TJS_SYMBOL_USING) && own->Find(data->GetName(), data->Hash))
++				replaced.emplace_back(data->GetName(), *reinterpret_cast<tTJSVariant *>(&data->Value));
++	}
++
++	std::shared_ptr<const ClassMembers> members = own;
++	if(DeferredMembers || own->HasEagerEntries)
++	{
++		// VM_REGMEMBER runs after the superclass initializers. Reuse the combined
++		// snapshot for the common case where the same versions are used again.
++		auto &registration = *source.Registration;
++		auto version = registration.CombinedVersion;
++		const auto baseVersion = DeferredMembers ? DeferredMembers->Identity : nullptr;
++		members.reset();
++		if(version && version->Base == baseVersion)
++		{
++			members = registration.Combined.lock();
++		}
++		else
++		{
++			// Keep the version of the input even if its member table expires.
++			// Descendant snapshots retain identities without retaining values.
++			version = std::make_shared<ClassMembers::Version>(
++				ClassMembers::Version{baseVersion});
++		}
++
++		// Keep one entry per name. Retaining the shadowed entry could keep
++		// objects reachable from an overridden script function alive.
++		if(!members)
++		{
++			auto combined = std::make_shared<ClassMembers>(version);
++			if(DeferredMembers)
++			{
++				const auto &base = DeferredMembers->Entries;
++				combined->Entries.reserve(own->Entries.size() + base.size());
++				std::set_union(own->Entries.begin(), own->Entries.end(), base.begin(), base.end(),
++					std::back_inserter(combined->Entries));
++			}
++			else
++			{
++				combined->Entries = own->Entries;
++			}
++			auto &entries = combined->Entries;
++			if(own->HasEagerEntries)
++				entries.erase(std::remove_if(entries.begin(), entries.end(),
++					[](const ClassMember &entry) { return entry.Eager; }), entries.end());
++			registration.CombinedVersion = std::move(version);
++			registration.Combined = combined;
++			members = std::move(combined);
++		}
++	}
++
++	for(const auto &member : replaced) DeleteByName(member.first.c_str(), nullptr);
++	DeferredMembers.swap(members); // keep the previous table until registration is complete
++	for(const auto &entry : eager)
++		MaterializeClassMember(entry)->SymFlags &= ~TJS_SYMBOL_DEFERRED;
++	// Release outside destructors so finalizer errors reach the caller.
++	for(auto &member : replaced) member.second.Clear();
++	return true;
++}
++
++bool tTJSCustomObject::IsDeferredMember(const tjs_char *name, tjs_uint32 *hint) const
++{
++	return DeferredMembers && DeferredMembers->Find(name, hint);
++}
++
++tTJSCustomObject::tTJSSymbolData *tTJSCustomObject::MaterializeClassMember(
++	const tjs_char *name, tjs_uint32 *hint)
++{
++	const auto *entry = DeferredMembers->Find(name, hint);
++	return entry ? MaterializeClassMember(*entry) : nullptr;
++}
++
++tTJSCustomObject::tTJSSymbolData *tTJSCustomObject::MaterializeClassMember(
++	const ClassMember &entry)
++{
++	auto *data = AddMissing(entry.Name.AsVariantStringNoAddRef(), entry.Hash);
++	auto &value = *reinterpret_cast<tTJSVariant *>(&data->Value);
++	value.CopyRef(entry.Value);
++	if(value.Type() == tvtObject && !value.AsObjectThisNoAddRef())
++		value.ChangeClosureObjThis(this);
++	data->SymFlags |= TJS_SYMBOL_DEFERRED;
++	if(entry.Flags & TJS_HIDDENMEMBER) data->SymFlags |= TJS_SYMBOL_HIDDEN;
++	CheckObjectClosureAdd(value);
++	return data;
++}
++
++void tTJSCustomObject::MaterializeClassMembers()
++{
++	if(!DeferredMembers) return;
++	for(const auto &entry : DeferredMembers->Entries)
++	{
++		auto hash = entry.Hash;
++		auto *data = FindLocal(entry.Name.c_str(), &hash);
++		if(!data) data = MaterializeClassMember(entry);
++		data->SymFlags &= ~TJS_SYMBOL_DEFERRED;
++	}
++	DeferredMembers.reset();
++}
++
+ tTJSCustomObject::tTJSCustomObject(tjs_int hashbits)
+ {
+ 	if(TJSObjectHashMapEnabled()) TJSAddObjectHashRecord(this);
+@@ -395,8 +712,7 @@ tTJSCustomObject::tTJSCustomObject(tjs_int hashbits)
+ 	if(hashbits > TJSObjectHashBitsLimit) hashbits = TJSObjectHashBitsLimit;
+ 	HashSize = (1 << hashbits);
+ 	HashMask = HashSize - 1;
+-	Symbols = new tTJSSymbolData[HashSize];
+-	memset(Symbols, 0, sizeof(tTJSSymbolData) * HashSize);
++	Symbols = nullptr;
+ 	IsInvalidated = false;
+ 	IsInvalidating = false;
+ 	CallFinalize = true;
+@@ -466,7 +782,7 @@ void tTJSCustomObject::Finalize(void)
+ 			if(ClassInstances[i]) ClassInstances[i]->Invalidate();
+ 		}
+ 	}
+-	DeleteAllMembers();
++	Clear();
+ }
+ //---------------------------------------------------------------------------
+ void tTJSCustomObject::BeforeDestruction(void)
+@@ -569,141 +885,37 @@ bool tTJSCustomObject::CallSetMissing(const tjs_char *name, const tTJSVariant &v
+ 	return res;
+ }
+ //---------------------------------------------------------------------------
+-tTJSCustomObject::tTJSSymbolData * tTJSCustomObject::Add(const tjs_char * name,
+-	tjs_uint32 *hint)
++void tTJSCustomObject::AllocateSymbols()
+ {
+-	// add a data element named "name".
+-	// return existing element if the element named "name" is already alive.
+-
+-	if(name == NULL)
+-	{
+-		return NULL;
+-	}
+-
+-	tTJSSymbolData *data;
+-	data = Find(name, hint);
+-	if(data)
+-	{
+-		// the element is already alive
+-		return data;
+-	}
+-
+-	tjs_uint32 hash;
+-	if(hint && *hint)
+-		hash = *hint;  // hint must be hash because of previous calling of "Find"
+-	else
+-		hash = tTJSHashFunc<tjs_char *>::Make(name);
+-
+-	tTJSSymbolData *lv1 = Symbols + (hash & HashMask);
+-
+-	if((lv1->SymFlags & TJS_SYMBOL_USING))
+-	{
+-		// lv1 is using
+-		// make a chain and insert it after lv1
+-
+-		data = new tTJSSymbolData;
+-
+-		data->SelfClear();
+-
+-		data->Next = lv1->Next;
+-		lv1->Next = data;
+-
+-		data->SetName(name, hash);
+-		data->SymFlags |= TJS_SYMBOL_USING;
+-	}
+-	else
+-	{
+-		// lv1 is unused
+-		if(!(lv1->SymFlags & TJS_SYMBOL_INIT))
+-		{
+-			lv1->SelfClear();
+-		}
+-
+-		lv1->SetName(name, hash);
+-		lv1->SymFlags |= TJS_SYMBOL_USING;
+-		data = lv1;
+-	}
+-
+-	Count++;
+-
+-
+-	return data;
+-
++	Symbols = new tTJSSymbolData[HashSize];
++	memset(Symbols, 0, sizeof(tTJSSymbolData) * HashSize);
+ }
+ //---------------------------------------------------------------------------
+-tTJSCustomObject::tTJSSymbolData * tTJSCustomObject::Add(tTJSVariantString * name)
++tTJSCustomObject::tTJSSymbolData *tTJSCustomObject::AddMissing(
++	const tjs_char *name, tjs_uint32 *hint)
+ {
+-	// tTJSVariantString version of above
+-
+-	if(name == NULL)
+-	{
+-		return NULL;
+-	}
+-
+-	tTJSSymbolData *data;
+-	data = Find((const tjs_char *)(*name), name->GetHint());
+-	if(data)
+-	{
+-		// the element is already alive
+-		return data;
+-	}
+-
+-	tjs_uint32 hash;
+-	if(*(name->GetHint()))
+-		hash = *(name->GetHint());  // hint must be hash because of previous calling of "Find"
+-	else
+-		hash = tTJSHashFunc<tjs_char *>::Make((const tjs_char *)(*name));
+-
+-	tTJSSymbolData *lv1 = Symbols + (hash & HashMask);
+-
+-	if((lv1->SymFlags & TJS_SYMBOL_USING))
+-	{
+-		// lv1 is using
+-		// make a chain and insert it after lv1
+-
+-		data = new tTJSSymbolData;
+-
+-		data->SelfClear();
+-
+-		data->Next = lv1->Next;
+-		lv1->Next = data;
+-
+-		data->SetName(name, hash);
+-		data->SymFlags |= TJS_SYMBOL_USING;
+-	}
+-	else
+-	{
+-		// lv1 is unused
+-		if(!(lv1->SymFlags & TJS_SYMBOL_INIT))
+-		{
+-			lv1->SelfClear();
+-		}
+-
+-		lv1->SetName(name, hash);
+-		lv1->SymFlags |= TJS_SYMBOL_USING;
+-		data = lv1;
+-	}
+-
+-	Count++;
+-
+-
++	if(!*name) TJS_eTJSError(TJSIDExpected);
++	const auto hash = tTJSHashFunc<tjs_char *>::Make(name);
++	if(hint) *hint = hash;
++	ttstr key(name);
++	return AddMissing(key.AsVariantStringNoAddRef(), hash);
++}
++//---------------------------------------------------------------------------
++tTJSCustomObject::tTJSSymbolData *tTJSCustomObject::AddMissing(
++	tTJSVariantString *name, tjs_uint32 hash)
++{
++	Registration.reset();
++	if(!Symbols) AllocateSymbols();
++	auto *data = AddTo(name, hash, Symbols, HashMask);
++	++Count;
+ 	return data;
+ }
+ //---------------------------------------------------------------------------
+ tTJSCustomObject::tTJSSymbolData * tTJSCustomObject::AddTo(tTJSVariantString *name,
+-		tTJSSymbolData *newdata, tjs_int newhashmask)
++		tjs_uint32 hash, tTJSSymbolData *newdata, tjs_int newhashmask)
+ {
+-	// similar to Add, except for adding member to new hash space.
+-	if(name == NULL)
+-	{
+-		return NULL;
+-	}
+-
+ 	// at this point, the member must not exist in destination hash space
+ 
+-	tjs_uint32 hash;
+-	hash = tTJSHashFunc<tjs_char *>::Make((const tjs_char *)(*name));
+-
+ 	tTJSSymbolData *lv1 = newdata + (hash & newhashmask);
+ 	tTJSSymbolData *data;
+ 
+@@ -765,6 +977,12 @@ void tTJSCustomObject::RebuildHash( tjs_int requestcount )
+ 
+ 
+ 	if(newhashsize == HashSize) return;
++	if(!Symbols)
++	{
++		HashSize = newhashsize;
++		HashMask = HashSize - 1;
++		return;
++	}
+ 
+ 	tjs_int newhashmask = newhashsize - 1;
+ 	tjs_int orgcount = Count;
+@@ -790,12 +1008,12 @@ void tTJSCustomObject::RebuildHash( tjs_int requestcount )
+ 				if(d->SymFlags & TJS_SYMBOL_USING)
+ 				{
+ //					d->ReShare();
+-					tTJSSymbolData *data = AddTo(d->Name, newsymbols, newhashmask);
++					tTJSSymbolData *data = AddTo(d->Name, d->Hash, newsymbols, newhashmask);
+ 					if(data)
+ 					{
+ 						GetValue(data).CopyRef(*(tTJSVariant*)(&(d->Value)));
+-						data->SymFlags &= ~ (TJS_SYMBOL_HIDDEN | TJS_SYMBOL_STATIC);
+-						data->SymFlags |= d->SymFlags & (TJS_SYMBOL_HIDDEN | TJS_SYMBOL_STATIC);
++						data->SymFlags &= ~ (TJS_SYMBOL_HIDDEN | TJS_SYMBOL_STATIC | TJS_SYMBOL_DEFERRED);
++						data->SymFlags |= d->SymFlags & (TJS_SYMBOL_HIDDEN | TJS_SYMBOL_STATIC | TJS_SYMBOL_DEFERRED);
+ 						CheckObjectClosureAdd(GetValue(data));
+ 					}
+ 				}
+@@ -805,12 +1023,12 @@ void tTJSCustomObject::RebuildHash( tjs_int requestcount )
+ 			if(lv1->SymFlags & TJS_SYMBOL_USING)
+ 			{
+ //				lv1->ReShare();
+-				tTJSSymbolData *data = AddTo(lv1->Name, newsymbols, newhashmask);
++				tTJSSymbolData *data = AddTo(lv1->Name, lv1->Hash, newsymbols, newhashmask);
+ 				if(data)
+ 				{
+ 					GetValue(data).CopyRef(*(tTJSVariant*)(&(lv1->Value)));
+-					data->SymFlags &= ~ (TJS_SYMBOL_HIDDEN | TJS_SYMBOL_STATIC);
+-					data->SymFlags |= lv1->SymFlags & (TJS_SYMBOL_HIDDEN | TJS_SYMBOL_STATIC);
++					data->SymFlags &= ~ (TJS_SYMBOL_HIDDEN | TJS_SYMBOL_STATIC | TJS_SYMBOL_DEFERRED);
++					data->SymFlags |= lv1->SymFlags & (TJS_SYMBOL_HIDDEN | TJS_SYMBOL_STATIC | TJS_SYMBOL_DEFERRED);
+ 					CheckObjectClosureAdd(GetValue(data));
+ 				}
+ 			}
+@@ -895,8 +1113,18 @@ bool tTJSCustomObject::DeleteByName(const tjs_char * name, tjs_uint32 *hint)
+ 	return false;
+ }
+ //---------------------------------------------------------------------------
++void tTJSCustomObject::Clear()
++{
++	// Hide deferred members before releasing local closures. Their destructors
++	// can call back into this object, just as in the ordinary clear path.
++	ClassMutation mutation(Registration);
++	auto members = std::move(DeferredMembers);
++	DeleteAllMembers();
++}
++//---------------------------------------------------------------------------
+ void tTJSCustomObject::DeleteAllMembers(void)
+ {
++	if(!Symbols) return;
+ 	// delete all members
+ 	if(Count <= 10) return _DeleteAllMembers();
+ 
+@@ -1088,97 +1316,65 @@ void tTJSCustomObject::_DeleteAllMembers(void)
+ 
+ }
+ //---------------------------------------------------------------------------
+-tTJSCustomObject::tTJSSymbolData * tTJSCustomObject::Find(const tjs_char * name,
+-	tjs_uint32 *hint)
++inline tTJSCustomObject::tTJSSymbolData *tTJSCustomObject::FindLocal(
++	const tjs_char *name, tjs_uint32 *hint)
+ {
+-	// searche an element named "name" and return its "SymbolData".
+-	// return NULL if the element is not found.
+-
+-	if(!name) return NULL;
+-
+-	if(hint && *hint)
++	if(!Symbols) return nullptr;
++	auto findHash = [this, name](tjs_uint32 hash) -> tTJSSymbolData *
+ 	{
+-		// try finding via hint
+-		// search over the chain
+-		tjs_uint32 hash = *hint;
+-		tjs_int cnt = 0;
+-		tTJSSymbolData * lv1 = Symbols + (hash & HashMask);
+-		tTJSSymbolData * prevd = lv1;
+-		tTJSSymbolData * d = lv1->Next;
+-		for(; d; prevd = d, d=d->Next, cnt++)
++		auto *head = Symbols + (hash & HashMask);
++		if(head->Hash == hash && (head->SymFlags & TJS_SYMBOL_USING) && head->NameMatch(name))
++			return head;
++
++		tjs_int depth = 0;
++		auto *prev = head;
++		for(auto *data = head->Next; data; prev = data, data = data->Next, ++depth)
+ 		{
+-			if(d->Hash == hash && (d->SymFlags & TJS_SYMBOL_USING))
++			if(data->Hash == hash && (data->SymFlags & TJS_SYMBOL_USING) && data->NameMatch(name))
+ 			{
+-				if(d->NameMatch(name))
++				if(depth > 2)
+ 				{
+-					if(cnt>2)
+-					{
+-						// move to first
+-						prevd->Next = d->Next;
+-						d->Next = lv1->Next;
+-						lv1->Next = d;
+-					}
+-					return d;
++					prev->Next = data->Next;
++					data->Next = head->Next;
++					head->Next = data;
+ 				}
++				return data;
+ 			}
+ 		}
++		return nullptr;
++	};
+ 
+-		if(lv1->Hash == hash && (lv1->SymFlags & TJS_SYMBOL_USING))
+-		{
+-			if(lv1->NameMatch(name))
+-			{
+-				return lv1;
+-			}
+-		}
+-	}
+-
+-	tjs_uint32 hash = tTJSHashFunc<tjs_char *>::Make(name);
+ 	if(hint && *hint)
+-	{
+-		if(*hint == hash) return NULL;
+-			// given hint was not differ from the hash;
+-			// we already know that the member was not found.
+-	}
++		if(auto *data = findHash(*hint)) return data;
+ 
+-	if(hint) *hint = hash;
+-
+-	tTJSSymbolData * lv1 = Symbols + (hash & HashMask);
+-
+-	if(!(lv1->SymFlags & TJS_SYMBOL_USING) && lv1->Next == NULL)
+-		return NULL; // lv1 is unused and does not have any chains
+-
+-	// search over the chain
+-	tjs_int cnt = 0;
+-	tTJSSymbolData * prevd = lv1;
+-	tTJSSymbolData * d = lv1->Next;
+-	for(; d; prevd = d, d=d->Next, cnt++)
++	const auto hash = tTJSHashFunc<tjs_char *>::Make(name);
++	if(hint)
+ 	{
+-		if(d->Hash == hash && (d->SymFlags & TJS_SYMBOL_USING))
+-		{
+-			if(d->NameMatch(name))
+-			{
+-				if(cnt>2)
+-				{
+-					// move to first
+-					prevd->Next = d->Next;
+-					d->Next = lv1->Next;
+-					lv1->Next = d;
+-				}
+-				return d;
+-			}
+-		}
++		if(*hint == hash) return nullptr;
++		*hint = hash;
+ 	}
+-
+-	if(lv1->Hash == hash && (lv1->SymFlags & TJS_SYMBOL_USING))
++	return findHash(hash);
++}
++//---------------------------------------------------------------------------
++inline tTJSCustomObject::tTJSSymbolData *tTJSCustomObject::Find(
++	const tjs_char *name, tjs_uint32 *hint)
++{
++	if(!name) return nullptr;
++	if(Symbols && hint && *hint)
+ 	{
+-		if(lv1->NameMatch(name))
+-		{
+-			return lv1;
+-		}
++		auto *head = Symbols + (*hint & HashMask);
++		if(head->Hash == *hint && (head->SymFlags & TJS_SYMBOL_USING) && head->NameMatch(name))
++			return head;
+ 	}
+-
+-	return NULL;
+-
++	return FindAfterHintMiss(name, hint);
++}
++//---------------------------------------------------------------------------
++tTJSCustomObject::tTJSSymbolData *tTJSCustomObject::FindAfterHintMiss(
++	const tjs_char *name, tjs_uint32 *hint)
++{
++	auto *data = FindLocal(name, hint);
++	if(data || !DeferredMembers) return data;
++	return MaterializeClassMember(name, hint);
+ }
+ //---------------------------------------------------------------------------
+ bool tTJSCustomObject::CallEnumCallbackForData(
+@@ -1212,6 +1408,8 @@ void tTJSCustomObject::InternalEnumMembers(tjs_uint32 flags,
+ 	// enumlate members by calling callback.
+ 	// note that member changes(delete or insert) through this function is not guaranteed.
+ 	if(!callback) return;
++	MaterializeClassMembers();
++	if(!Symbols) return;
+ 
+ 	tTJSVariant name;
+ 	tTJSVariant newflags;
+@@ -1328,7 +1526,24 @@ tTJSCustomObject::FuncCall(tjs_uint32 flag, const tjs_char * membername, tjs_uin
+ 		return TJS_E_INVALIDTYPE; // so returns TJS_E_INVALIDTYPE
+ 	}
+ 
+-	tTJSSymbolData *data =  Find(membername, hint);
++	auto *data = FindLocal(membername, hint);
++	if(!data && DeferredMembers)
++	{
++		const auto *entry = DeferredMembers->Find(membername, hint);
++		if(entry)
++		{
++			// Destruction can run while unwinding an allocation failure.
++			// Bind the receiver without inserting a symbol in that case.
++			if(IsInvalidating)
++			{
++				tTJSVariant value(entry->Value);
++				if(value.Type() == tvtObject && !value.AsObjectThisNoAddRef())
++					value.ChangeClosureObjThis(this);
++				return TJSDefaultFuncCall(flag, value, result, numparams, param, objthis);
++			}
++			data = MaterializeClassMember(*entry);
++		}
++	}
+ 
+ 	if(!data)
+ 	{
+@@ -1426,7 +1641,8 @@ tTJSCustomObject::PropGet(tjs_uint32 flag, const tjs_char * membername, tjs_uint
+ 	if(!data && flag & TJS_MEMBERENSURE)
+ 	{
+ 		// create a member when TJS_MEMBERENSURE is specified
+-		data = Add(membername, hint);
++		if(CallMissing) data = Find(membername, hint);
++		if(!data) data = AddMissing(membername, hint);
+ 	}
+ 
+ 	if(!data) return TJS_E_MEMBERNOTFOUND; // not found
+@@ -1487,23 +1703,18 @@ tTJSCustomObject::PropSet(tjs_uint32 flag, const tjs_char *membername, tjs_uint3
+ 		return TJS_E_INVALIDTYPE;
+ 	}
+ 
+-	tTJSSymbolData * data;
+-	if(CallMissing)
++	ClassMutation mutation(Registration);
++	auto *data = Find(membername, hint);
++	if(!data && CallMissing && CallSetMissing(membername, *param))
++		return TJS_S_OK;
++
++	if(!data && (flag & TJS_MEMBERENSURE))
+ 	{
+-		data = Find(membername, hint);
+-		if(!data)
+-		{
+-			// call 'missing' method
+-			if(CallSetMissing(membername, *param))
+-				return TJS_S_OK;
+-		}
++		// The missing handler can itself create the member.
++		if(CallMissing) data = Find(membername, hint);
++		if(!data) data = AddMissing(membername, hint);
+ 	}
+ 
+-	if(flag & TJS_MEMBERENSURE)
+-		data = Add(membername, hint); // create a member when TJS_MEMBERENSURE is specified
+-	else
+-		data = Find(membername, hint);
+-
+ 	if(!data) return TJS_E_MEMBERNOTFOUND; // not found
+ 
+ 	if(flag & TJS_HIDDENMEMBER)
+@@ -1540,6 +1751,8 @@ tTJSCustomObject::PropSet(tjs_uint32 flag, const tjs_char *membername, tjs_uint3
+ 
+ 	if(!param) return TJS_E_INVALIDPARAM;
+ 
++	if(data->SymFlags & TJS_SYMBOL_DEFERRED) MaterializeClassMembers();
++	Registration.reset(); // a property handler may have registered this class again
+ 	CheckObjectClosureRemove(GetValue(data));
+ 	try
+ 	{
+@@ -1564,6 +1777,7 @@ tTJSCustomObject::GetCount(tjs_int *result, const tjs_char *membername, tjs_uint
+ 
+ 	if(!result) return TJS_E_INVALIDPARAM;
+ 
++	MaterializeClassMembers();
+ 	*result = Count;
+ 
+ 	return TJS_S_OK;
+@@ -1582,23 +1796,20 @@ tTJSCustomObject::PropSetByVS(tjs_uint32 flag, tTJSVariantString *membername,
+ 		return TJS_E_INVALIDTYPE;
+ 	}
+ 
+-	tTJSSymbolData * data;
+-	if(CallMissing)
++	ClassMutation mutation(Registration);
++	auto *data = Find((const tjs_char *)(*membername), membername->GetHint());
++	if(!data && CallMissing && CallSetMissing((const tjs_char *)(*membername), *param))
++		return TJS_S_OK;
++
++	if(!data && (flag & TJS_MEMBERENSURE))
+ 	{
+-		data = Find((const tjs_char *)(*membername), membername->GetHint());
++		// The missing handler can itself create the member.
++		if(CallMissing) data = Find((const tjs_char *)(*membername), membername->GetHint());
+ 		if(!data)
+-		{
+-			// call 'missing' method
+-			if(CallSetMissing((const tjs_char *)(*membername), *param))
+-				return TJS_S_OK;
+-		}
++			data = AddMissing(membername,
++				tTJSHashFunc<tjs_char *>::Make((const tjs_char *)(*membername)));
+ 	}
+ 
+-	if(flag & TJS_MEMBERENSURE)
+-		data = Add(membername); // create a member when TJS_MEMBERENSURE is specified
+-	else
+-		data = Find((const tjs_char *)(*membername), membername->GetHint());
+-
+ 	if(!data) return TJS_E_MEMBERNOTFOUND; // not found
+ 
+ 	if(flag & TJS_HIDDENMEMBER)
+@@ -1635,6 +1846,8 @@ tTJSCustomObject::PropSetByVS(tjs_uint32 flag, tTJSVariantString *membername,
+ 
+ 	if(!param) return TJS_E_INVALIDPARAM;
+ 
++	if(data->SymFlags & TJS_SYMBOL_DEFERRED) MaterializeClassMembers();
++	Registration.reset(); // a property handler may have registered this class again
+ 	CheckObjectClosureRemove(GetValue(data));
+ 	try
+ 	{
+@@ -1672,7 +1885,9 @@ tTJSCustomObject::DeleteMember(tjs_uint32 flag, const tjs_char *membername, tjs_
+ 		return TJS_E_MEMBERNOTFOUND;
+ 	}
+ 
+-	if(!DeleteByName(membername, hint)) return TJS_E_MEMBERNOTFOUND;
++	if(IsDeferredMember(membername, hint)) MaterializeClassMembers();
++	ClassMutation mutation(Registration);
++	if(!Symbols || !DeleteByName(membername, hint)) return TJS_E_MEMBERNOTFOUND;
+ 
+ 	return TJS_S_OK;
+ }
+@@ -2049,6 +2264,8 @@ tTJSCustomObject::Operation(tjs_uint32 flag, const tjs_char *membername, tjs_uin
+ 	}
+ 
+ 
++	if(data->SymFlags & TJS_SYMBOL_DEFERRED) MaterializeClassMembers();
++	ClassMutation mutation(Registration);
+ 	CheckObjectClosureRemove(GetValue(data));
+ 
+ 	tTJSVariant &tmp = GetValue(data);
+@@ -2168,4 +2385,3 @@ iTJSDispatch2 * TJSCreateCustomObject()
+ 
+ 
+ }
+-
+diff --git a/tjsObject.h b/tjsObject.h
+index 1c8b260..95c36ab 100644
+--- a/tjsObject.h
++++ b/tjsObject.h
+@@ -11,6 +11,7 @@
+ #ifndef tjsObjectH
+ #define tjsObjectH
+ 
++#include <memory>
+ #include <vector>
+ #include "tjsInterface.h"
+ #include "tjsVariant.h"
+@@ -380,6 +381,7 @@ extern tjs_int TJSObjectHashBitsLimit;
+ #define TJS_SYMBOL_INIT     0x2
+ #define TJS_SYMBOL_HIDDEN   0x8
+ #define TJS_SYMBOL_STATIC	0x10
++#define TJS_SYMBOL_DEFERRED  0x20
+ 
+ #define TJS_MAX_NATIVE_CLASS 4
+ /*
+@@ -415,20 +417,6 @@ public:
+ 			SymFlags = TJS_SYMBOL_INIT;
+ 		}
+ 
+-		void _SetName(const tjs_char * name)
+-		{
+-			if(Name) Name->Release(), Name = NULL;
+-			if(!name) TJS_eTJSError(TJSIDExpected);
+-			if(!name[0]) TJS_eTJSError(TJSIDExpected);
+-			Name = TJSAllocVariantString(name);
+-		}
+-
+-		void SetName(const tjs_char * name, tjs_uint32 hash)
+-		{
+-			_SetName(name);
+-			Hash = hash;
+-		}
+-
+ 		void _SetName(tTJSVariantString *name)
+ 		{
+ 			if(name == Name) return;
+@@ -506,6 +494,20 @@ public:
+ 	virtual ~tTJSCustomObject();
+ 
+ private:
++	struct ClassMembers;
++	struct ClassMember;
++	struct ClassRegistration;
++	struct ClassMutation;
++	std::shared_ptr<const ClassMembers> DeferredMembers;
++	std::unique_ptr<ClassRegistration> Registration;
++
++	bool IsDeferredMember(const tjs_char *name, tjs_uint32 *hint) const;
++	void MaterializeClassMembers();
++	tTJSSymbolData *MaterializeClassMember(const ClassMember &entry);
++	tTJSSymbolData *MaterializeClassMember(const tjs_char *name, tjs_uint32 *hint);
++	bool DeferClassMembers(tTJSCustomObject &source, bool rebind);
++	void AllocateSymbols();
++
+ 	void BeforeDestruction(void);
+ 
+ 	void CheckObjectClosureAdd(const tTJSVariant &val)
+@@ -531,14 +533,10 @@ private:
+ 	bool CallGetMissing(const tjs_char *name, tTJSVariant &result);
+ 	bool CallSetMissing(const tjs_char *name, const tTJSVariant &value);
+ 
+-	tTJSSymbolData * Add(const tjs_char * name, tjs_uint32 *hint);
+-		// Adds the symbol, returns the newly created data;
+-		// if already exists, returns the data.
++	tTJSSymbolData * AddMissing(tTJSVariantString *name, tjs_uint32 hash);
++	tTJSSymbolData * AddMissing(const tjs_char *name, tjs_uint32 *hint);
+ 
+-	tTJSSymbolData * Add(tTJSVariantString * name);
+-		// tTJSVariantString version of above.
+-
+-	tTJSSymbolData * AddTo(tTJSVariantString *name,
++	tTJSSymbolData * AddTo(tTJSVariantString *name, tjs_uint32 hash,
+ 		tTJSSymbolData *newdata, tjs_int newhashmask);
+ 		// Adds member to the new hash space, used in RebuildHash
+ 
+@@ -552,8 +550,9 @@ private:
+ 	void _DeleteAllMembers(void);
+ 		// Deletes all members ( not to use std::vector )
+ 
+-	tTJSSymbolData * Find(const tjs_char * name, tjs_uint32 *hint) ;
+-		// Finds Name, returns its data; if not found, returns NULL
++	tTJSSymbolData * FindLocal(const tjs_char *name, tjs_uint32 *hint);
++	tTJSSymbolData * Find(const tjs_char *name, tjs_uint32 *hint);
++	tTJSSymbolData * FindAfterHintMiss(const tjs_char *name, tjs_uint32 *hint);
+ 
+ 	static bool CallEnumCallbackForData(tjs_uint32 flags,
+ 		tTJSVariant ** params,
+@@ -562,8 +561,11 @@ private:
+ 	void InternalEnumMembers(tjs_uint32 flags, tTJSVariantClosure *callback,
+ 		iTJSDispatch2 *objthis);
+ 	//---------------------------------------------------------------------
++protected:
++	void RegisterClassMembers(iTJSDispatch2 *dest, bool rebind);
++
+ public:
+-	void Clear() { DeleteAllMembers(); }
++	void Clear();
+ 	/**
+ 	 * rebuild hash table
+ 	 */
