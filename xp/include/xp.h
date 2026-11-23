@@ -22,6 +22,8 @@ typedef struct xp_module {
 } xp_module;
 
 void xp_init(void);
+// Set before loading plugins. Zero restores en-US; ACP and explicit thread locales are unchanged.
+void xp_set_default_langid(uint16_t langid);
 // Guest address that calls `fn` when executed.
 uint32_t xp_host(const char* name, xp_host_fn fn, void* user, int nargs, int convention);
 // Imports are looked up by name through `resolve`; returning 0 leaves a trap that fails loudly.

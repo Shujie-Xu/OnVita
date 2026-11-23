@@ -22,6 +22,10 @@
 #include "krkrvita/plugin_exports.hpp"
 #include "krkrvita/psd_stream_adapter.hpp"
 
+#ifdef __vita__
+extern unsigned TVPGetCurrentLanguageID();
+#endif
+
 namespace {
 
 [[noreturn]] void windows_only(const char* function) {
@@ -100,6 +104,9 @@ bool load_x86_plugin(const ttstr& name) {
     static bool started;
     if (!std::exchange(started, true)) {
         xp_init();
+#ifdef __vita__
+        xp_set_default_langid(TVPGetCurrentLanguageID());
+#endif
         xpk_init();
         TVPExportFunctions();
     }
