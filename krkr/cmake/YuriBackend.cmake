@@ -3826,7 +3826,7 @@ void iTVPTexture2D::Release() {
     # display's resolution; see src/engine/vita/logical_texture.inc.
     if(NOT KRKRVITA_ENABLE_OPENGL_COMPOSITOR)
         string(PREPEND yuri_render_manager_patched_4
-            "#include \"krkrvita/image_scale.hpp\"\n#include <memory>\n#include <turbojpeg.h>\n")
+            "#include \"krkrvita/image_scale.hpp\"\n#include \"krkrvita/perf_stats.hpp\"\n#include <memory>\n#include <turbojpeg.h>\n")
         krkrvita_require_replace(yuri_render_manager_patched_4
             "class tTVPRenderMethod_Software :"
             "#include \"${CMAKE_CURRENT_SOURCE_DIR}/src/engine/vita/logical_texture.inc\"\n\nclass tTVPRenderMethod_Software :")
