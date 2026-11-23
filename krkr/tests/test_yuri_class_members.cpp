@@ -177,6 +177,16 @@ private:
     tTJSNativeInstance* CreateNativeInstance() override { return new NativeState; }
 };
 
+struct ReentrantMember final : tTJSDispatch {
+    iTJSDispatch2* klass;
+    Object& instance;
+
+    ReentrantMember(iTJSDispatch2* klass, Object& instance)
+        : klass(klass), instance(instance) {}
+
+    void BeforeDestruction() override { instance = create(klass); }
+};
+
 void test_native() {
     Object klass(new NativeClass);
     {
@@ -242,6 +252,28 @@ void test_native() {
           old->IsValid(0, nullptr, nullptr, old.get()) == TJS_S_FALSE,
           "invalidate native instance");
     check(NativeClass::state(old.get()).invalidated, "native instance was invalidated");
+}
+
+void test_reentrant_registration() {
+    Object klass(new NativeClass);
+    ttstr member(TJS_W("item"));
+    for (const bool by_variant_string : {false, true}) {
+        Object during;
+        {
+            Object value(new ReentrantMember(klass.get(), during));
+            set(klass.get(), member.c_str(), tTJSVariant(value.get()));
+        }
+        if (by_variant_string) {
+            const tTJSVariant replacement(42);
+            check(klass->PropSetByVS(TJS_IGNOREPROP, member.AsVariantStringNoAddRef(),
+                      &replacement, klass.get()) == TJS_S_OK, "replace member by variant string");
+        } else {
+            set(klass.get(), member.c_str(), 42);
+        }
+        const auto after = create(klass.get());
+        check(during && static_cast<tjs_int>(get(after.get(), member.c_str())) == 42,
+              "finalizer must not cache the intermediate class member value");
+    }
 }
 
 void test_script(tTJS& engine) {
@@ -430,7 +462,15 @@ class Benchmark {
 )TJS";
     for (int i = 0; i < 300; ++i)
         script += "function method" + std::to_string(i) + "() { return 0; }\n";
-    script += "}";
+    script += R"TJS(
+}
+class BenchmarkMiddle extends Benchmark {
+    function middle() { return 1; }
+}
+class BenchmarkLeaf extends BenchmarkMiddle {
+    function leaf() { return 2; }
+}
+)TJS";
     engine.ExecScript(ttstr(script.c_str()));
     auto owner = get(engine.GetGlobalNoAddRef(), TJS_W("Benchmark"));
     auto* klass = owner.AsObjectNoAddRef();
@@ -439,6 +479,9 @@ class Benchmark {
     measure_create("Dictionary", 35000, [] { return Object(TJSCreateDictionaryObject()); });
     measure_create("Script class (301 methods, 1 property, 1 field)", 10000,
                    [&] { return create(klass); });
+    auto leaf = get(engine.GetGlobalNoAddRef(), TJS_W("BenchmarkLeaf"));
+    measure_create("Script leaf class (three levels, 303 methods)", 10000,
+                   [&] { return create(leaf.AsObjectNoAddRef()); });
 
     auto script_object = create(klass);
     Object array(TJSCreateArrayObject());
@@ -490,6 +533,7 @@ int main(int argc, char** argv) try {
     } else {
         test_dictionary();
         test_native();
+        test_reentrant_registration();
         test_script(*engine);
     }
     return 0;

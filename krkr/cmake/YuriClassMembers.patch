@@ -104,7 +104,7 @@ index 59bbed4..37b87cf 100644
  	return TJS_S_OK;
  }
 diff --git a/tjsObject.cpp b/tjsObject.cpp
-index 61ef697..e9d1c24 100644
+index 61ef697..24f3477 100644
 --- a/tjsObject.cpp
 +++ b/tjsObject.cpp
 @@ -16,6 +16,13 @@
@@ -121,7 +121,7 @@ index 61ef697..e9d1c24 100644
  
  
  namespace TJS
-@@ -387,6 +394,246 @@ void tTJSCustomObject::tTJSSymbolData::ReShare()
+@@ -387,6 +394,278 @@ void tTJSCustomObject::tTJSSymbolData::ReShare()
  //---------------------------------------------------------------------------
  
  //---------------------------------------------------------------------------
@@ -141,9 +141,18 @@ index 61ef697..e9d1c24 100644
 +
 +struct tTJSCustomObject::ClassMembers
 +{
++	struct Version
++	{
++		std::shared_ptr<const Version> Base;
++	};
++
 +	// Snapshots are independent of the source dispatch, which can change
 +	// or be invalidated while instances still use the registered values.
++	std::shared_ptr<const Version> Identity;
 +	std::vector<ClassMember> Entries;
++
++	explicit ClassMembers(std::shared_ptr<const Version> version = std::make_shared<Version>())
++		: Identity(std::move(version)) {}
 +
 +	const ClassMember *Find(const tjs_char *name, tjs_uint32 hash) const
 +	{
@@ -171,8 +180,23 @@ index 61ef697..e9d1c24 100644
 +struct tTJSCustomObject::ClassRegistration
 +{
 +	std::shared_ptr<const ClassMembers> Own;
-+	std::weak_ptr<const ClassMembers> CombinedBase;
++	std::shared_ptr<const ClassMembers::Version> CombinedVersion;
 +	std::weak_ptr<const ClassMembers> Combined;
++};
++
++// Releasing a variant can run a finalizer that registers the class again
++// while its symbol table is changing. Drop that intermediate snapshot too.
++struct tTJSCustomObject::ClassMutation
++{
++	std::unique_ptr<ClassRegistration> &Registration;
++
++	explicit ClassMutation(std::unique_ptr<ClassRegistration> &registration)
++		: Registration(registration)
++	{
++		Registration.reset();
++	}
++
++	~ClassMutation() { Registration.reset(); }
 +};
 +
 +namespace
@@ -305,7 +329,8 @@ index 61ef697..e9d1c24 100644
 +
 +	// VM_REGMEMBER runs after the superclass initializers. Reuse the combined
 +	// snapshot for the common case where the same versions are used again.
-+	if(registration.CombinedBase.lock() == DeferredMembers)
++	auto version = registration.CombinedVersion;
++	if(version && version->Base == DeferredMembers->Identity)
 +	{
 +		if(auto combined = registration.Combined.lock())
 +		{
@@ -313,15 +338,22 @@ index 61ef697..e9d1c24 100644
 +			return true;
 +		}
 +	}
++	else
++	{
++		// Keep the version of the input even if its member table expires.
++		// Descendant snapshots retain identities without retaining values.
++		version = std::make_shared<ClassMembers::Version>(
++			ClassMembers::Version{DeferredMembers->Identity});
++	}
 +
 +	// Keep one entry per name. Retaining the shadowed entry could keep
 +	// objects reachable from an overridden script function alive.
-+	auto combined = std::make_shared<ClassMembers>();
++	auto combined = std::make_shared<ClassMembers>(version);
 +	const auto &base = DeferredMembers->Entries;
 +	combined->Entries.reserve(own->Entries.size() + base.size());
 +	std::set_union(own->Entries.begin(), own->Entries.end(), base.begin(), base.end(),
 +		std::back_inserter(combined->Entries));
-+	registration.CombinedBase = DeferredMembers;
++	registration.CombinedVersion = std::move(version);
 +	registration.Combined = combined;
 +	DeferredMembers = std::move(combined);
 +	return true;
@@ -368,7 +400,7 @@ index 61ef697..e9d1c24 100644
  tTJSCustomObject::tTJSCustomObject(tjs_int hashbits)
  {
  	if(TJSObjectHashMapEnabled()) TJSAddObjectHashRecord(this);
-@@ -395,8 +642,7 @@ tTJSCustomObject::tTJSCustomObject(tjs_int hashbits)
+@@ -395,8 +674,7 @@ tTJSCustomObject::tTJSCustomObject(tjs_int hashbits)
  	if(hashbits > TJSObjectHashBitsLimit) hashbits = TJSObjectHashBitsLimit;
  	HashSize = (1 << hashbits);
  	HashMask = HashSize - 1;
@@ -378,7 +410,7 @@ index 61ef697..e9d1c24 100644
  	IsInvalidated = false;
  	IsInvalidating = false;
  	CallFinalize = true;
-@@ -466,7 +712,7 @@ void tTJSCustomObject::Finalize(void)
+@@ -466,7 +744,7 @@ void tTJSCustomObject::Finalize(void)
  			if(ClassInstances[i]) ClassInstances[i]->Invalidate();
  		}
  	}
@@ -387,7 +419,7 @@ index 61ef697..e9d1c24 100644
  }
  //---------------------------------------------------------------------------
  void tTJSCustomObject::BeforeDestruction(void)
-@@ -569,141 +815,37 @@ bool tTJSCustomObject::CallSetMissing(const tjs_char *name, const tTJSVariant &v
+@@ -569,141 +847,37 @@ bool tTJSCustomObject::CallSetMissing(const tjs_char *name, const tTJSVariant &v
  	return res;
  }
  //---------------------------------------------------------------------------
@@ -549,7 +581,7 @@ index 61ef697..e9d1c24 100644
  	tTJSSymbolData *lv1 = newdata + (hash & newhashmask);
  	tTJSSymbolData *data;
  
-@@ -765,6 +907,12 @@ void tTJSCustomObject::RebuildHash( tjs_int requestcount )
+@@ -765,6 +939,12 @@ void tTJSCustomObject::RebuildHash( tjs_int requestcount )
  
  
  	if(newhashsize == HashSize) return;
@@ -562,7 +594,7 @@ index 61ef697..e9d1c24 100644
  
  	tjs_int newhashmask = newhashsize - 1;
  	tjs_int orgcount = Count;
-@@ -790,12 +938,12 @@ void tTJSCustomObject::RebuildHash( tjs_int requestcount )
+@@ -790,12 +970,12 @@ void tTJSCustomObject::RebuildHash( tjs_int requestcount )
  				if(d->SymFlags & TJS_SYMBOL_USING)
  				{
  //					d->ReShare();
@@ -578,7 +610,7 @@ index 61ef697..e9d1c24 100644
  						CheckObjectClosureAdd(GetValue(data));
  					}
  				}
-@@ -805,12 +953,12 @@ void tTJSCustomObject::RebuildHash( tjs_int requestcount )
+@@ -805,12 +985,12 @@ void tTJSCustomObject::RebuildHash( tjs_int requestcount )
  			if(lv1->SymFlags & TJS_SYMBOL_USING)
  			{
  //				lv1->ReShare();
@@ -594,7 +626,7 @@ index 61ef697..e9d1c24 100644
  					CheckObjectClosureAdd(GetValue(data));
  				}
  			}
-@@ -895,8 +1043,18 @@ bool tTJSCustomObject::DeleteByName(const tjs_char * name, tjs_uint32 *hint)
+@@ -895,8 +1075,18 @@ bool tTJSCustomObject::DeleteByName(const tjs_char * name, tjs_uint32 *hint)
  	return false;
  }
  //---------------------------------------------------------------------------
@@ -602,8 +634,8 @@ index 61ef697..e9d1c24 100644
 +{
 +	// Hide deferred members before releasing local closures. Their destructors
 +	// can call back into this object, just as in the ordinary clear path.
++	ClassMutation mutation(Registration);
 +	auto members = std::move(DeferredMembers);
-+	Registration.reset();
 +	DeleteAllMembers();
 +}
 +//---------------------------------------------------------------------------
@@ -613,7 +645,7 @@ index 61ef697..e9d1c24 100644
  	// delete all members
  	if(Count <= 10) return _DeleteAllMembers();
  
-@@ -1088,97 +1246,65 @@ void tTJSCustomObject::_DeleteAllMembers(void)
+@@ -1088,97 +1278,65 @@ void tTJSCustomObject::_DeleteAllMembers(void)
  
  }
  //---------------------------------------------------------------------------
@@ -687,10 +719,10 @@ index 61ef697..e9d1c24 100644
 -			// given hint was not differ from the hash;
 -			// we already know that the member was not found.
 -	}
--
--	if(hint) *hint = hash;
 +		if(auto *data = findHash(*hint)) return data;
  
+-	if(hint) *hint = hash;
+-
 -	tTJSSymbolData * lv1 = Symbols + (hash & HashMask);
 -
 -	if(!(lv1->SymFlags & TJS_SYMBOL_USING) && lv1->Next == NULL)
@@ -755,7 +787,7 @@ index 61ef697..e9d1c24 100644
  }
  //---------------------------------------------------------------------------
  bool tTJSCustomObject::CallEnumCallbackForData(
-@@ -1212,6 +1338,8 @@ void tTJSCustomObject::InternalEnumMembers(tjs_uint32 flags,
+@@ -1212,6 +1370,8 @@ void tTJSCustomObject::InternalEnumMembers(tjs_uint32 flags,
  	// enumlate members by calling callback.
  	// note that member changes(delete or insert) through this function is not guaranteed.
  	if(!callback) return;
@@ -764,7 +796,7 @@ index 61ef697..e9d1c24 100644
  
  	tTJSVariant name;
  	tTJSVariant newflags;
-@@ -1328,7 +1456,23 @@ tTJSCustomObject::FuncCall(tjs_uint32 flag, const tjs_char * membername, tjs_uin
+@@ -1328,7 +1488,23 @@ tTJSCustomObject::FuncCall(tjs_uint32 flag, const tjs_char * membername, tjs_uin
  		return TJS_E_INVALIDTYPE; // so returns TJS_E_INVALIDTYPE
  	}
  
@@ -789,7 +821,7 @@ index 61ef697..e9d1c24 100644
  
  	if(!data)
  	{
-@@ -1426,7 +1570,8 @@ tTJSCustomObject::PropGet(tjs_uint32 flag, const tjs_char * membername, tjs_uint
+@@ -1426,7 +1602,8 @@ tTJSCustomObject::PropGet(tjs_uint32 flag, const tjs_char * membername, tjs_uint
  	if(!data && flag & TJS_MEMBERENSURE)
  	{
  		// create a member when TJS_MEMBERENSURE is specified
@@ -799,13 +831,13 @@ index 61ef697..e9d1c24 100644
  	}
  
  	if(!data) return TJS_E_MEMBERNOTFOUND; // not found
-@@ -1487,23 +1632,18 @@ tTJSCustomObject::PropSet(tjs_uint32 flag, const tjs_char *membername, tjs_uint3
+@@ -1487,23 +1664,18 @@ tTJSCustomObject::PropSet(tjs_uint32 flag, const tjs_char *membername, tjs_uint3
  		return TJS_E_INVALIDTYPE;
  	}
  
 -	tTJSSymbolData * data;
 -	if(CallMissing)
-+	Registration.reset();
++	ClassMutation mutation(Registration);
 +	auto *data = Find(membername, hint);
 +	if(!data && CallMissing && CallSetMissing(membername, *param))
 +		return TJS_S_OK;
@@ -832,7 +864,7 @@ index 61ef697..e9d1c24 100644
  	if(!data) return TJS_E_MEMBERNOTFOUND; // not found
  
  	if(flag & TJS_HIDDENMEMBER)
-@@ -1540,6 +1680,8 @@ tTJSCustomObject::PropSet(tjs_uint32 flag, const tjs_char *membername, tjs_uint3
+@@ -1540,6 +1712,8 @@ tTJSCustomObject::PropSet(tjs_uint32 flag, const tjs_char *membername, tjs_uint3
  
  	if(!param) return TJS_E_INVALIDPARAM;
  
@@ -841,7 +873,7 @@ index 61ef697..e9d1c24 100644
  	CheckObjectClosureRemove(GetValue(data));
  	try
  	{
-@@ -1564,6 +1706,7 @@ tTJSCustomObject::GetCount(tjs_int *result, const tjs_char *membername, tjs_uint
+@@ -1564,6 +1738,7 @@ tTJSCustomObject::GetCount(tjs_int *result, const tjs_char *membername, tjs_uint
  
  	if(!result) return TJS_E_INVALIDPARAM;
  
@@ -849,13 +881,13 @@ index 61ef697..e9d1c24 100644
  	*result = Count;
  
  	return TJS_S_OK;
-@@ -1582,23 +1725,20 @@ tTJSCustomObject::PropSetByVS(tjs_uint32 flag, tTJSVariantString *membername,
+@@ -1582,23 +1757,20 @@ tTJSCustomObject::PropSetByVS(tjs_uint32 flag, tTJSVariantString *membername,
  		return TJS_E_INVALIDTYPE;
  	}
  
 -	tTJSSymbolData * data;
 -	if(CallMissing)
-+	Registration.reset();
++	ClassMutation mutation(Registration);
 +	auto *data = Find((const tjs_char *)(*membername), membername->GetHint());
 +	if(!data && CallMissing && CallSetMissing((const tjs_char *)(*membername), *param))
 +		return TJS_S_OK;
@@ -883,7 +915,7 @@ index 61ef697..e9d1c24 100644
  	if(!data) return TJS_E_MEMBERNOTFOUND; // not found
  
  	if(flag & TJS_HIDDENMEMBER)
-@@ -1635,6 +1775,8 @@ tTJSCustomObject::PropSetByVS(tjs_uint32 flag, tTJSVariantString *membername,
+@@ -1635,6 +1807,8 @@ tTJSCustomObject::PropSetByVS(tjs_uint32 flag, tTJSVariantString *membername,
  
  	if(!param) return TJS_E_INVALIDPARAM;
  
@@ -892,33 +924,33 @@ index 61ef697..e9d1c24 100644
  	CheckObjectClosureRemove(GetValue(data));
  	try
  	{
-@@ -1672,7 +1814,9 @@ tTJSCustomObject::DeleteMember(tjs_uint32 flag, const tjs_char *membername, tjs_
+@@ -1672,7 +1846,9 @@ tTJSCustomObject::DeleteMember(tjs_uint32 flag, const tjs_char *membername, tjs_
  		return TJS_E_MEMBERNOTFOUND;
  	}
  
 -	if(!DeleteByName(membername, hint)) return TJS_E_MEMBERNOTFOUND;
 +	if(IsDeferredMember(membername, hint)) MaterializeClassMembers();
-+	Registration.reset();
++	ClassMutation mutation(Registration);
 +	if(!Symbols || !DeleteByName(membername, hint)) return TJS_E_MEMBERNOTFOUND;
  
  	return TJS_S_OK;
  }
-@@ -2049,6 +2193,8 @@ tTJSCustomObject::Operation(tjs_uint32 flag, const tjs_char *membername, tjs_uin
+@@ -2049,6 +2225,8 @@ tTJSCustomObject::Operation(tjs_uint32 flag, const tjs_char *membername, tjs_uin
  	}
  
  
 +	if(data->SymFlags & TJS_SYMBOL_DEFERRED) MaterializeClassMembers();
-+	Registration.reset();
++	ClassMutation mutation(Registration);
  	CheckObjectClosureRemove(GetValue(data));
  
  	tTJSVariant &tmp = GetValue(data);
-@@ -2168,4 +2314,3 @@ iTJSDispatch2 * TJSCreateCustomObject()
+@@ -2168,4 +2346,3 @@ iTJSDispatch2 * TJSCreateCustomObject()
  
  
  }
 -
 diff --git a/tjsObject.h b/tjsObject.h
-index 1c8b260..c4e6683 100644
+index 1c8b260..893b5f8 100644
 --- a/tjsObject.h
 +++ b/tjsObject.h
 @@ -11,6 +11,7 @@
@@ -958,13 +990,14 @@ index 1c8b260..c4e6683 100644
  		void _SetName(tTJSVariantString *name)
  		{
  			if(name == Name) return;
-@@ -506,6 +494,19 @@ public:
+@@ -506,6 +494,20 @@ public:
  	virtual ~tTJSCustomObject();
  
  private:
 +	struct ClassMembers;
 +	struct ClassMember;
 +	struct ClassRegistration;
++	struct ClassMutation;
 +	std::shared_ptr<const ClassMembers> DeferredMembers;
 +	std::unique_ptr<ClassRegistration> Registration;
 +
@@ -978,7 +1011,7 @@ index 1c8b260..c4e6683 100644
  	void BeforeDestruction(void);
  
  	void CheckObjectClosureAdd(const tTJSVariant &val)
-@@ -531,14 +532,10 @@ private:
+@@ -531,14 +533,10 @@ private:
  	bool CallGetMissing(const tjs_char *name, tTJSVariant &result);
  	bool CallSetMissing(const tjs_char *name, const tTJSVariant &value);
  
@@ -996,7 +1029,7 @@ index 1c8b260..c4e6683 100644
  		tTJSSymbolData *newdata, tjs_int newhashmask);
  		// Adds member to the new hash space, used in RebuildHash
  
-@@ -552,8 +549,9 @@ private:
+@@ -552,8 +550,9 @@ private:
  	void _DeleteAllMembers(void);
  		// Deletes all members ( not to use std::vector )
  
@@ -1008,7 +1041,7 @@ index 1c8b260..c4e6683 100644
  
  	static bool CallEnumCallbackForData(tjs_uint32 flags,
  		tTJSVariant ** params,
-@@ -562,8 +560,11 @@ private:
+@@ -562,8 +561,11 @@ private:
  	void InternalEnumMembers(tjs_uint32 flags, tTJSVariantClosure *callback,
  		iTJSDispatch2 *objthis);
  	//---------------------------------------------------------------------
