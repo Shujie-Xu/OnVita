@@ -5815,6 +5815,7 @@ static void TVPInitRippleTransformFuncs()
         krkrvita-yuri-tjs
         ${yuri_presenter_libraries}
         mathneon
+        ScePower_stub
         SceKernelDmacMgr_stub
         SceIofilemgr_stub
         SceLibKernel_stub

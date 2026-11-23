@@ -13,6 +13,7 @@
 #include "yuri_window_layer.hpp"
 
 #include <psp2/kernel/processmgr.h>
+#include <psp2/power.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
 #include <exception>
@@ -95,6 +96,17 @@ int main(int argc, char** argv) {
     krkrvita_boot_trace("vita-newlib-heap-128m");
     krkrvita_boot_trace("vita-main-thread-stack-2m");
     try {
+        // Applications start below the maximum clocks; run CPU and GPU at full
+        // speed, as the ONScripter engine does.
+        scePowerSetArmClockFrequency(444);
+        scePowerSetBusClockFrequency(222);
+        scePowerSetGpuClockFrequency(222);
+        scePowerSetGpuXbarClockFrequency(166);
+        char clocks[96];
+        std::snprintf(clocks, sizeof(clocks), "vita-clocks arm_mhz=%d bus_mhz=%d gpu_mhz=%d",
+            scePowerGetArmClockFrequency(), scePowerGetBusClockFrequency(),
+            scePowerGetGpuClockFrequency());
+        krkrvita_boot_trace(clocks);
         krkrvita::apply_vita_main_thread_policy();
         krkrvita_boot_trace("vita-main-thread-policy-ready");
         krkrvita_boot_trace("vita-threading-self-test-entered");
