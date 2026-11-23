@@ -187,6 +187,29 @@ struct ReentrantMember final : tTJSDispatch {
     void BeforeDestruction() override { instance = create(klass); }
 };
 
+struct ThrowingMember final : tTJSDispatch {
+    void BeforeDestruction() override { TJS_eTJSError(TJS_W("replaced member finalizer")); }
+};
+
+void test_replaced_member_error() {
+    auto* native = new tTJSNativeClass(TJS_W("Replacement"));
+    Object klass(native);
+    native->SetClassID(TJSRegisterNativeClass(TJS_W("Replacement")));
+    set(klass.get(), TJS_W("fixed"), 42);
+    Object instance(TJSCreateCustomObject());
+    {
+        Object value(new ThrowingMember);
+        set(instance.get(), TJS_W("fixed"), tTJSVariant(value.get()));
+    }
+    bool thrown = false;
+    try {
+        klass->FuncCall(0, nullptr, nullptr, nullptr, 0, nullptr, instance.get());
+    } catch (const eTJSError&) {
+        thrown = true;
+    }
+    check(thrown, "finalizer error from a replaced member reaches the caller");
+}
+
 void test_native() {
     Object klass(new NativeClass);
     {
@@ -356,6 +379,7 @@ shadowed = void;
 invalidate WithShadowedMethod;
 if (released !== 1 || overridden.shadowed() !== 2)
     throw "derived instance must not keep overridden callable alive";
+
 )TJS"));
     auto owner = get(engine.GetGlobalNoAddRef(), TJS_W("enumerated"));
     auto* object = owner.AsObjectNoAddRef();
@@ -703,6 +727,7 @@ int main(int argc, char** argv) try {
         test_dictionary();
         test_native();
         test_reentrant_registration();
+        test_replaced_member_error();
         test_script(*engine);
         test_native_backed_hierarchy(*engine);
         test_container_ownership(*engine);
