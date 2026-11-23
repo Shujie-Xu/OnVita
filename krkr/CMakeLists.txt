@@ -98,6 +98,8 @@ file(CONFIGURE
 file(COPY "${KRKRVITA_YURI_TJS_SOURCE_DIR}/"
     DESTINATION "${KRKRVITA_YURI_TJS_GENERATED_DIR}"
     PATTERN "tjsConfig.cpp" EXCLUDE
+    PATTERN "tjsInterCodeGen.cpp" EXCLUDE
+    PATTERN "tjsInterCodeGen.h" EXCLUDE
     PATTERN "tjsString.h" EXCLUDE
     PATTERN "tjsVariant.h" EXCLUDE
     PATTERN "tjsVariant.cpp" EXCLUDE)
@@ -563,6 +565,40 @@ file(CONFIGURE
     OUTPUT "${KRKRVITA_YURI_TJS_GENERATED_DIR}/tjsInterCodeExec.cpp"
     CONTENT "${KRKRVITA_TJS_INTERCODE_PATCHED}"
     @ONLY NEWLINE_STYLE UNIX)
+
+# Every function context owns two stacks that only the compiler uses.  Their
+# default deque storage allocates a block even while empty, which a retail
+# title pays once for each of its thousands of loaded functions.  A vector
+# allocates nothing until the first push.
+foreach(KRKRVITA_TJS_CODEGEN_SOURCE IN ITEMS tjsInterCodeGen.cpp tjsInterCodeGen.h)
+    file(READ "${KRKRVITA_YURI_TJS_SOURCE_DIR}/${KRKRVITA_TJS_CODEGEN_SOURCE}"
+        KRKRVITA_TJS_CODEGEN_TEXT)
+    set(KRKRVITA_TJS_CODEGEN_PATCHED "${KRKRVITA_TJS_CODEGEN_TEXT}")
+    foreach(KRKRVITA_TJS_CODEGEN_STACK IN ITEMS FuncArg ArrayArg)
+        string(REPLACE
+            "RE_CREATE(${KRKRVITA_TJS_CODEGEN_STACK}Stack, std::stack<t${KRKRVITA_TJS_CODEGEN_STACK}>, stack);"
+            "${KRKRVITA_TJS_CODEGEN_STACK}Stack = {};"
+            KRKRVITA_TJS_CODEGEN_PATCHED "${KRKRVITA_TJS_CODEGEN_PATCHED}")
+        string(REPLACE
+            "std::stack<t${KRKRVITA_TJS_CODEGEN_STACK}> ${KRKRVITA_TJS_CODEGEN_STACK}Stack;"
+            "std::stack<t${KRKRVITA_TJS_CODEGEN_STACK}, std::vector<t${KRKRVITA_TJS_CODEGEN_STACK}>> ${KRKRVITA_TJS_CODEGEN_STACK}Stack;"
+            KRKRVITA_TJS_CODEGEN_PATCHED "${KRKRVITA_TJS_CODEGEN_PATCHED}")
+    endforeach()
+    string(FIND "${KRKRVITA_TJS_CODEGEN_PATCHED}" "std::stack<tFuncArg>"
+        KRKRVITA_TJS_CODEGEN_FUNC_OFFSET)
+    string(FIND "${KRKRVITA_TJS_CODEGEN_PATCHED}" "std::stack<tArrayArg>"
+        KRKRVITA_TJS_CODEGEN_ARRAY_OFFSET)
+    if(KRKRVITA_TJS_CODEGEN_PATCHED STREQUAL KRKRVITA_TJS_CODEGEN_TEXT OR
+       NOT KRKRVITA_TJS_CODEGEN_FUNC_OFFSET LESS 0 OR
+       NOT KRKRVITA_TJS_CODEGEN_ARRAY_OFFSET LESS 0)
+        message(FATAL_ERROR
+            "Yuri compiler-stack patch no longer applies to ${KRKRVITA_TJS_CODEGEN_SOURCE}")
+    endif()
+    file(CONFIGURE
+        OUTPUT "${KRKRVITA_YURI_TJS_GENERATED_DIR}/${KRKRVITA_TJS_CODEGEN_SOURCE}"
+        CONTENT "${KRKRVITA_TJS_CODEGEN_PATCHED}"
+        @ONLY NEWLINE_STYLE UNIX)
+endforeach()
 
 # Apply the VM changes to the generated sources and headers used by every
 # engine target. Refresh the patch inputs by content: file(COPY) can skip

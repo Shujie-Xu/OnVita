@@ -728,7 +728,7 @@ index 61ef697..cd7ef34 100644
  }
  //---------------------------------------------------------------------------
  void tTJSCustomObject::BeforeDestruction(void)
-@@ -569,141 +885,37 @@ bool tTJSCustomObject::CallSetMissing(const tjs_char *name, const tTJSVariant &v
+@@ -569,141 +885,39 @@ bool tTJSCustomObject::CallSetMissing(const tjs_char *name, const tTJSVariant &v
  	return res;
  }
  //---------------------------------------------------------------------------
@@ -867,7 +867,9 @@ index 61ef697..cd7ef34 100644
 +{
 +	Registration.reset();
 +	if(!Symbols) AllocateSymbols();
-+	auto *data = AddTo(name, hash, Symbols, HashMask);
++	// Member names repeat across instances; one shared string serves them all.
++	ttstr shared = TJSMapGlobalStringMap(ttstr(name));
++	auto *data = AddTo(shared.AsVariantStringNoAddRef(), hash, Symbols, HashMask);
 +	++Count;
  	return data;
  }
@@ -890,7 +892,7 @@ index 61ef697..cd7ef34 100644
  	tTJSSymbolData *lv1 = newdata + (hash & newhashmask);
  	tTJSSymbolData *data;
  
-@@ -765,6 +977,12 @@ void tTJSCustomObject::RebuildHash( tjs_int requestcount )
+@@ -765,6 +979,12 @@ void tTJSCustomObject::RebuildHash( tjs_int requestcount )
  
  
  	if(newhashsize == HashSize) return;
@@ -903,7 +905,7 @@ index 61ef697..cd7ef34 100644
  
  	tjs_int newhashmask = newhashsize - 1;
  	tjs_int orgcount = Count;
-@@ -790,12 +1008,12 @@ void tTJSCustomObject::RebuildHash( tjs_int requestcount )
+@@ -790,12 +1010,12 @@ void tTJSCustomObject::RebuildHash( tjs_int requestcount )
  				if(d->SymFlags & TJS_SYMBOL_USING)
  				{
  //					d->ReShare();
@@ -919,7 +921,7 @@ index 61ef697..cd7ef34 100644
  						CheckObjectClosureAdd(GetValue(data));
  					}
  				}
-@@ -805,12 +1023,12 @@ void tTJSCustomObject::RebuildHash( tjs_int requestcount )
+@@ -805,12 +1025,12 @@ void tTJSCustomObject::RebuildHash( tjs_int requestcount )
  			if(lv1->SymFlags & TJS_SYMBOL_USING)
  			{
  //				lv1->ReShare();
@@ -935,7 +937,7 @@ index 61ef697..cd7ef34 100644
  					CheckObjectClosureAdd(GetValue(data));
  				}
  			}
-@@ -895,8 +1113,18 @@ bool tTJSCustomObject::DeleteByName(const tjs_char * name, tjs_uint32 *hint)
+@@ -895,8 +1115,18 @@ bool tTJSCustomObject::DeleteByName(const tjs_char * name, tjs_uint32 *hint)
  	return false;
  }
  //---------------------------------------------------------------------------
@@ -954,7 +956,7 @@ index 61ef697..cd7ef34 100644
  	// delete all members
  	if(Count <= 10) return _DeleteAllMembers();
  
-@@ -1088,97 +1316,65 @@ void tTJSCustomObject::_DeleteAllMembers(void)
+@@ -1088,97 +1318,65 @@ void tTJSCustomObject::_DeleteAllMembers(void)
  
  }
  //---------------------------------------------------------------------------
@@ -1096,7 +1098,7 @@ index 61ef697..cd7ef34 100644
  }
  //---------------------------------------------------------------------------
  bool tTJSCustomObject::CallEnumCallbackForData(
-@@ -1212,6 +1408,8 @@ void tTJSCustomObject::InternalEnumMembers(tjs_uint32 flags,
+@@ -1212,6 +1410,8 @@ void tTJSCustomObject::InternalEnumMembers(tjs_uint32 flags,
  	// enumlate members by calling callback.
  	// note that member changes(delete or insert) through this function is not guaranteed.
  	if(!callback) return;
@@ -1105,7 +1107,7 @@ index 61ef697..cd7ef34 100644
  
  	tTJSVariant name;
  	tTJSVariant newflags;
-@@ -1328,7 +1526,24 @@ tTJSCustomObject::FuncCall(tjs_uint32 flag, const tjs_char * membername, tjs_uin
+@@ -1328,7 +1528,24 @@ tTJSCustomObject::FuncCall(tjs_uint32 flag, const tjs_char * membername, tjs_uin
  		return TJS_E_INVALIDTYPE; // so returns TJS_E_INVALIDTYPE
  	}
  
@@ -1131,7 +1133,7 @@ index 61ef697..cd7ef34 100644
  
  	if(!data)
  	{
-@@ -1426,7 +1641,8 @@ tTJSCustomObject::PropGet(tjs_uint32 flag, const tjs_char * membername, tjs_uint
+@@ -1426,7 +1643,8 @@ tTJSCustomObject::PropGet(tjs_uint32 flag, const tjs_char * membername, tjs_uint
  	if(!data && flag & TJS_MEMBERENSURE)
  	{
  		// create a member when TJS_MEMBERENSURE is specified
@@ -1141,7 +1143,7 @@ index 61ef697..cd7ef34 100644
  	}
  
  	if(!data) return TJS_E_MEMBERNOTFOUND; // not found
-@@ -1487,23 +1703,18 @@ tTJSCustomObject::PropSet(tjs_uint32 flag, const tjs_char *membername, tjs_uint3
+@@ -1487,23 +1705,18 @@ tTJSCustomObject::PropSet(tjs_uint32 flag, const tjs_char *membername, tjs_uint3
  		return TJS_E_INVALIDTYPE;
  	}
  
@@ -1174,7 +1176,7 @@ index 61ef697..cd7ef34 100644
  	if(!data) return TJS_E_MEMBERNOTFOUND; // not found
  
  	if(flag & TJS_HIDDENMEMBER)
-@@ -1540,6 +1751,8 @@ tTJSCustomObject::PropSet(tjs_uint32 flag, const tjs_char *membername, tjs_uint3
+@@ -1540,6 +1753,8 @@ tTJSCustomObject::PropSet(tjs_uint32 flag, const tjs_char *membername, tjs_uint3
  
  	if(!param) return TJS_E_INVALIDPARAM;
  
@@ -1183,7 +1185,7 @@ index 61ef697..cd7ef34 100644
  	CheckObjectClosureRemove(GetValue(data));
  	try
  	{
-@@ -1564,6 +1777,7 @@ tTJSCustomObject::GetCount(tjs_int *result, const tjs_char *membername, tjs_uint
+@@ -1564,6 +1779,7 @@ tTJSCustomObject::GetCount(tjs_int *result, const tjs_char *membername, tjs_uint
  
  	if(!result) return TJS_E_INVALIDPARAM;
  
@@ -1191,7 +1193,7 @@ index 61ef697..cd7ef34 100644
  	*result = Count;
  
  	return TJS_S_OK;
-@@ -1582,23 +1796,20 @@ tTJSCustomObject::PropSetByVS(tjs_uint32 flag, tTJSVariantString *membername,
+@@ -1582,23 +1798,20 @@ tTJSCustomObject::PropSetByVS(tjs_uint32 flag, tTJSVariantString *membername,
  		return TJS_E_INVALIDTYPE;
  	}
  
@@ -1225,7 +1227,7 @@ index 61ef697..cd7ef34 100644
  	if(!data) return TJS_E_MEMBERNOTFOUND; // not found
  
  	if(flag & TJS_HIDDENMEMBER)
-@@ -1635,6 +1846,8 @@ tTJSCustomObject::PropSetByVS(tjs_uint32 flag, tTJSVariantString *membername,
+@@ -1635,6 +1848,8 @@ tTJSCustomObject::PropSetByVS(tjs_uint32 flag, tTJSVariantString *membername,
  
  	if(!param) return TJS_E_INVALIDPARAM;
  
@@ -1234,7 +1236,7 @@ index 61ef697..cd7ef34 100644
  	CheckObjectClosureRemove(GetValue(data));
  	try
  	{
-@@ -1672,7 +1885,9 @@ tTJSCustomObject::DeleteMember(tjs_uint32 flag, const tjs_char *membername, tjs_
+@@ -1672,7 +1887,9 @@ tTJSCustomObject::DeleteMember(tjs_uint32 flag, const tjs_char *membername, tjs_
  		return TJS_E_MEMBERNOTFOUND;
  	}
  
@@ -1245,7 +1247,7 @@ index 61ef697..cd7ef34 100644
  
  	return TJS_S_OK;
  }
-@@ -2049,6 +2264,8 @@ tTJSCustomObject::Operation(tjs_uint32 flag, const tjs_char *membername, tjs_uin
+@@ -2049,6 +2266,8 @@ tTJSCustomObject::Operation(tjs_uint32 flag, const tjs_char *membername, tjs_uin
  	}
  
  
@@ -1254,7 +1256,7 @@ index 61ef697..cd7ef34 100644
  	CheckObjectClosureRemove(GetValue(data));
  
  	tTJSVariant &tmp = GetValue(data);
-@@ -2168,4 +2385,3 @@ iTJSDispatch2 * TJSCreateCustomObject()
+@@ -2168,4 +2387,3 @@ iTJSDispatch2 * TJSCreateCustomObject()
  
  
  }
