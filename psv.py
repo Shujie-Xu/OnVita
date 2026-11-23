@@ -151,7 +151,8 @@ def stop(args):
 
 def start(args):
     connection = ftp(args.host)
-    upload(connection, io.BytesIO(args.game.rstrip("/").encode() + b"\n"), START_FILE)
+    game = args.game.rstrip("/").replace(":/", ":")
+    upload(connection, io.BytesIO(game.encode() + b"\n"), START_FILE)
     command(args.host, "quit " + TITLE)
     time.sleep(1)
     print(command(args.host, "screen on; launch " + TITLE))
@@ -167,7 +168,8 @@ def start(args):
         sys.exit("the launcher did not read %s within 30 s" % START_FILE)
     time.sleep(3)
     status(args)
-    if is_open(args.host, LINK_PORT) and ("argv=" + args.game.rstrip("/")).encode() not in link(args.host, "GET", "/status"):
+    # The engines are handed ux0:/folder for a game listed as ux0:folder.
+    if is_open(args.host, LINK_PORT) and ("argv=" + game).encode() not in link(args.host, "GET", "/status").replace(b":/", b":"):
         sys.exit("OnVita is at its game list: it does not list %s" % args.game)
 
 
@@ -267,7 +269,7 @@ def main():
     add(log, "print the end of a log", ("path", {"nargs": "?", "default": BOOT_LOG}), ("-n", {"dest": "lines", "type": int, "default": 40}))
     add(shot, "save what OnVita shows as a PNG", ("file", {}))
     add(crash, "fetch the newest crash dump", ("file", {"nargs": "?"}))
-    add(abort, "make a hung OnVita crash and fetch the dump of all its threads", ("file", {"nargs": "?"}))
+    add(abort, "kill a hung OnVita by a crash and fetch the dump of all its threads; unsaved progress is lost", ("file", {"nargs": "?"}))
     add(press, "hold buttons, e.g. cross or l+r", ("buttons", {}), ("--ms", {"type": int, "default": 100}))
     add(tap, "touch the screen at a pixel of 960x544", ("x", {"type": int}), ("y", {"type": int}), ("--ms", {"type": int, "default": 100}))
 

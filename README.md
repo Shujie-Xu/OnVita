@@ -186,7 +186,7 @@ test/run.py --engine build-host/src/onsjh/onsjh
 
 需要插件的原因：应用内的服务只在 OnVita 运行时存在，崩溃或退出后无法把自己重新启动，也无法替换正在运行的 `eboot.bin`。
 
-**定位卡死和崩溃：**崩溃后用 `psv.py crash` 取回最新的 dump；卡死时用 `psv.py abort`，它让 OnVita 崩溃，等系统写完 dump 后取回。在装有 VitaSDK 的构建机上，用 [psp2_core_parse](https://github.com/shoui520/psp2_core_parse)（MIT）配合同一次构建留下的未剥离 ELF，列出每个线程停在哪个函数：
+**定位卡死和崩溃：**崩溃后用 `psv.py crash` 取回最新的 dump；卡死时用 `psv.py abort`，它让 OnVita 崩溃，等系统写完 dump 后取回。`abort` 会终止进程、丢掉未存档的进度，只在确认卡死后由人或 agent 明确执行，不属于只读诊断。在装有 VitaSDK 的构建机上，用 [psp2_core_parse](https://github.com/shoui520/psp2_core_parse)（MIT）配合同一次构建留下的未剥离 ELF，列出每个线程停在哪个函数：
 
 ```sh
 ./psp2-core-parse threads psp2core-xxx.psp2dmp
