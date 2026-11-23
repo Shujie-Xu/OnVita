@@ -140,6 +140,9 @@ int main(int argc, char** argv) {
         bool texture_recycler_proof_written = false;
         while (!Application->IsTarminate()) {
             const std::uint64_t loop_started = sceKernelGetProcessTimeWide();
+#ifndef KRKRVITA_YURI_OPENGL_COMPOSITOR
+            krkrvita_vitagl_engine_tick();
+#endif
             krkrvita_yuri_input_pump();
             Application->Run();
             krkrvita_yuri_present_frame();

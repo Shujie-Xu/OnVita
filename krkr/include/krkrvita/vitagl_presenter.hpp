@@ -19,6 +19,10 @@ bool krkrvita_vitagl_redraw();
 bool krkrvita_vitagl_present_texture(unsigned int texture, int width, int height,
                                      int internal_width, int internal_height,
                                      float scale_width, float scale_height);
+#else
+// Call once per engine loop iteration. While the calls stop, as they do during
+// a long load, the SDL presenter shows a loading animation over the last frame.
+void krkrvita_vitagl_engine_tick();
 #endif
 void krkrvita_vitagl_set_cursor(int x, int y, bool visible);
 std::uint32_t krkrvita_vitagl_presented_frames();
