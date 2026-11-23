@@ -1,9 +1,12 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdint>
+#include <cstring>
 #include <numeric>
+#include <vector>
 
 namespace krkrvita {
 
@@ -47,16 +50,47 @@ inline BitmapScale bitmap_scale() {
     return {scale.num / g, scale.den / g};
 }
 
+inline unsigned image_scale_average(unsigned sum, unsigned divisor) {
+    static constexpr auto reciprocals = [] {
+        std::array<std::uint32_t, 4096> values{};
+        for (unsigned i = 1; i < values.size(); ++i) values[i] = UINT32_MAX / i;
+        return values;
+    }();
+    const unsigned value = sum + divisor / 2;
+    if (divisor >= reciprocals.size()) return value / divisor;
+    // The rounded-down reciprocal gives the exact quotient or one less.
+    const unsigned quotient = (std::uint64_t(value) * reciprocals[divisor]) >> 32;
+    return quotient + (value - quotient * divisor >= divisor);
+}
+
 // Alpha-weighted box filter of the logical rectangle [left,right)x[top,bottom)
 // (pixels points at its top-left) into the physical pixels it covers.
 inline void reduce_pixels(const void* pixels, int pitch, int bytes, int left, int top,
                           int right, int bottom, void* physical, int physical_pitch,
                           BitmapScale scale) {
+    if (left >= right || top >= bottom) return;
+    const int first = scale.floor(left), end = scale.end(right);
+    std::vector<std::array<int, 2>> columns(end - first);
+    for (int px = first; px < end; ++px)
+        columns[px - first] = {{std::max(left, scale.left(px)),
+                               std::min(right, scale.left(px + 1))}};
     for (int py = scale.floor(top); py < scale.end(bottom); ++py) {
         const int y0 = std::max(top, scale.left(py)), y1 = std::min(bottom, scale.left(py + 1));
         auto* out = static_cast<std::uint8_t*>(physical) + std::int64_t(py) * physical_pitch;
-        for (int px = scale.floor(left); px < scale.end(right); ++px) {
-            const int x0 = std::max(left, scale.left(px)), x1 = std::min(right, scale.left(px + 1));
+        for (int px = first; px < end; ++px) {
+            const int x0 = columns[px - first][0], x1 = columns[px - first][1];
+            if (x1 - x0 == 1 && y1 - y0 == 1) {
+                const auto* in = static_cast<const std::uint8_t*>(pixels) +
+                    std::int64_t(y0 - top) * pitch + (x0 - left) * bytes;
+                if (bytes == 1) out[px] = *in;
+                else {
+                    std::uint32_t pixel;
+                    std::memcpy(&pixel, in, 4);
+                    if (!(pixel >> 24)) pixel = 0;
+                    std::memcpy(out + px * 4, &pixel, 4);
+                }
+                continue;
+            }
             unsigned count = 0, alpha = 0, sum[3]{};
             for (int y = y0; y < y1; ++y) {
                 const auto* row = static_cast<const std::uint8_t*>(pixels) +
@@ -71,10 +105,10 @@ inline void reduce_pixels(const void* pixels, int pitch, int bytes, int left, in
                 }
             }
             if (!count) continue;
-            if (bytes == 1) { out[px] = std::uint8_t((alpha + count / 2) / count); continue; }
-            std::uint32_t result = ((alpha + count / 2) / count) << 24;
+            if (bytes == 1) { out[px] = std::uint8_t(image_scale_average(alpha, count)); continue; }
+            std::uint32_t result = image_scale_average(alpha, count) << 24;
             if (alpha) for (int c = 0; c < 3; ++c)
-                result |= ((sum[c] + alpha / 2) / alpha) << (c * 8);
+                result |= image_scale_average(sum[c], alpha) << (c * 8);
             std::copy(reinterpret_cast<const std::uint8_t*>(&result),
                       reinterpret_cast<const std::uint8_t*>(&result) + 4, out + px * 4);
         }
@@ -84,13 +118,22 @@ inline void reduce_pixels(const void* pixels, int pitch, int bytes, int left, in
 // Nearest expansion of physical pixels into a logical width x height image.
 inline void expand_pixels(const void* physical, int physical_pitch, int bytes, int width,
                           int height, void* pixels, int pitch, BitmapScale scale) {
+    if (width <= 0 || height <= 0) return;
+    std::vector<int> columns(width);
+    for (int x = 0; x < width; ++x) columns[x] = scale.floor(x) * bytes;
+    int previous = -1;
     for (int y = 0; y < height; ++y) {
+        const int sy = scale.floor(y);
         const auto* in = static_cast<const std::uint8_t*>(physical) +
-            std::int64_t(scale.floor(y)) * physical_pitch;
+            std::int64_t(sy) * physical_pitch;
         auto* out = static_cast<std::uint8_t*>(pixels) + std::int64_t(y) * pitch;
-        for (int x = 0; x < width; ++x)
-            std::copy(in + scale.floor(x) * bytes, in + scale.floor(x) * bytes + bytes,
-                      out + x * bytes);
+        if (sy == previous) std::memcpy(out, out - pitch, std::size_t(width) * bytes);
+        else for (int x = 0; x < width; ++x) {
+            if (bytes == 1) out[x] = in[columns[x]];
+            else if (bytes == 4) std::memcpy(out + x * 4, in + columns[x], 4);
+            else std::copy_n(in + columns[x], bytes, out + x * bytes);
+        }
+        previous = sy;
     }
 }
 
