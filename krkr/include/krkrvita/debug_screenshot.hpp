@@ -1,6 +1,7 @@
 #pragma once
 
 #include <png.h>
+#include <sys/stat.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -15,7 +16,14 @@ public:
     bool requested(std::uint64_t now_us, const char* request_path) {
         if (now_us < next_check_us_) return false;
         next_check_us_ = now_us + 500000;
-        return std::remove(request_path) == 0;
+        struct stat status;
+        return ::stat(request_path, &status) == 0 && std::remove(request_path) == 0;
+    }
+
+    template <typename ReadPixels, typename Report>
+    void poll(std::uint64_t now_us, const char* request_path,
+              const char* output_path, ReadPixels read_pixels, Report report) {
+        if (requested(now_us, request_path)) report(write(output_path, read_pixels));
     }
 
     template <typename ReadPixels>

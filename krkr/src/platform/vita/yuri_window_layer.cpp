@@ -557,5 +557,9 @@ bool krkrvita_yuri_active_pointer(std::int32_t& width, std::int32_t& height,
 }
 
 bool krkrvita_yuri_present_frame() {
-    return active_layer && active_layer->PresentFrame();
+    const bool presented = active_layer && active_layer->PresentFrame();
+#ifndef KRKRVITA_YURI_OPENGL_COMPOSITOR
+    krkrvita_sdl_poll_screenshot();
+#endif
+    return presented;
 }

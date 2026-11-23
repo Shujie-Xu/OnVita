@@ -15,6 +15,9 @@ bool krkrvita_vitagl_present_damage(
 // Redraws the last successfully uploaded software surface, for example after
 // cursor movement, without copying the 1280x960 Kirikiri framebuffer again.
 bool krkrvita_vitagl_redraw();
+#ifndef KRKRVITA_YURI_OPENGL_COMPOSITOR
+void krkrvita_sdl_poll_screenshot();
+#endif
 #ifdef KRKRVITA_YURI_OPENGL_COMPOSITOR
 bool krkrvita_vitagl_present_texture(unsigned int texture, int width, int height,
                                      int internal_width, int internal_height,

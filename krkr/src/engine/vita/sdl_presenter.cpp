@@ -168,21 +168,24 @@ bool krkrvita_vitagl_redraw() {
         SDL_RenderDrawLine(renderer, x + 4, y + 18, x + 12, y + 14);
     }
     SDL_RenderPresent(renderer);
-    static krkrvita::DebugScreenshot screenshot;
-    if (screenshot.requested(sceKernelGetProcessTimeWide(),
-                             "ux0:data/krkrvita/screenshot.req")) {
-        const bool saved = screenshot.write("ux0:data/krkrvita/screenshot.png",
-            [](std::uint8_t* pixels) {
-                if (sceGxmDisplayQueueFinish() < 0) return false;
-                return SDL_RenderReadPixels(renderer, nullptr, SDL_PIXELFORMAT_ABGR8888,
-                                            pixels, kScreenWidth * 4) == 0;
-            });
-        krkrvita_boot_trace(saved ? "screenshot-saved" : "screenshot-failed");
-    }
     if (!presented_frames) krkrvita_boot_trace("sdl-first-game-frame-presented");
     ++presented_frames;
     if (contentful) ++contentful_frames;
     return true;
+}
+
+void krkrvita_sdl_poll_screenshot() {
+    if (!renderer) return;
+    static krkrvita::DebugScreenshot screenshot;
+    screenshot.poll(sceKernelGetProcessTimeWide(),
+        "ux0:data/krkrvita/screenshot.req", "ux0:data/krkrvita/screenshot.png",
+        [](std::uint8_t* pixels) {
+            if (sceGxmDisplayQueueFinish() < 0) return false;
+            return SDL_RenderReadPixels(renderer, nullptr, SDL_PIXELFORMAT_ABGR8888,
+                                        pixels, kScreenWidth * 4) == 0;
+        }, [](bool saved) {
+            krkrvita_boot_trace(saved ? "screenshot-saved" : "screenshot-failed");
+        });
 }
 
 bool krkrvita_vitagl_present_damage(const void* pixels, int pitch, int width, int height,

@@ -695,8 +695,47 @@ void test_debug_screenshot() {
               [](std::uint8_t*) { return true; }), "invalid screenshot path succeeded");
     touch();
     check(screenshot.requested(1500000, request.c_str()), "second screenshot request failed");
+
+    DebugScreenshot idle_screenshot;
+    FrameUpdateGate idle_updates;
+    unsigned readbacks = 0, reports = 0;
+    bool readable = true, saved = false;
+    const auto idle_loop = [&](std::uint64_t now_us) {
+        check(!idle_updates.pending(), "static screenshot requested a redraw");
+        idle_screenshot.poll(now_us, request.c_str(), output.c_str(),
+            [&](std::uint8_t* frame) {
+                ++readbacks;
+                std::copy(pixels.begin(), pixels.end(), frame);
+                return readable;
+            }, [&](bool result) { ++reports; saved = result; });
+    };
+    idle_loop(0);
+    touch();
+    for (std::uint64_t now = 16667; now < 500000; now += 16667) idle_loop(now);
+    check(readbacks == 0 && reports == 0 && std::filesystem::exists(request),
+          "idle screenshot read back without a due request");
+    idle_loop(500000);
+    check(saved && readbacks == 1 && reports == 1 && !std::filesystem::exists(request),
+          "idle screenshot did not consume request without a new frame");
+    image = {};
+    image.version = PNG_IMAGE_VERSION;
+    check(png_image_begin_read_from_file(&image, output.c_str()), "idle screenshot PNG missing");
+    image.format = PNG_FORMAT_RGBA;
+    std::vector<std::uint8_t> idle_pixels(PNG_IMAGE_SIZE(image));
+    const bool idle_decoded = png_image_finish_read(&image, nullptr, idle_pixels.data(), 0, nullptr);
+    png_image_free(&image);
+    check(idle_decoded && idle_pixels == pixels, "idle screenshot changed the last presented frame");
+    idle_loop(1000000);
+    check(readbacks == 1 && reports == 1, "idle screenshot repeated without a request");
+    std::filesystem::remove(output);
+    readable = false;
+    touch();
+    idle_loop(1500000);
+    check(!saved && reports == 2 && !std::filesystem::exists(output) &&
+              !std::filesystem::exists(request), "idle readback failure was not consumed/reported");
     std::filesystem::remove_all(root, ec);
     std::cout << "SCREENSHOT_PASS absent/throttle/consume/repeat/PNG960x544/orientation/RGBA/read-error/write-error\n";
+    std::cout << "SCREENSHOT_STATIC_PASS no-update/cached-frame/throttle/consume/no-repeat/read-error\n";
 }
 
 void test_frame_update_gate() {
