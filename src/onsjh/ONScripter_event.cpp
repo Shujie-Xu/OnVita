@@ -110,9 +110,9 @@ ONS_Key transKey(ONS_Key key)
 }
 
 #if defined(PSV)
-enum { VITA_CIRCLE = 1, VITA_CROSS = 2, VITA_START = 11 };
+enum { VITA_CIRCLE = 1, VITA_CROSS = 2, VITA_SELECT = 10, VITA_START = 11 };
 
-// START is not mapped: it asks to return to the game list.
+// START is not mapped: with SELECT held it asks to return to the game list.
 SDL_Keycode ONScripter::transJoystickButton(Uint8 button) const
 {
 	static const SDL_Keycode button_map[] = {
@@ -1286,7 +1286,8 @@ void ONScripter::runEventLoop()
             break;
 #if defined(PSV)
           case SDL_JOYBUTTONDOWN:
-            if (event.jbutton.button == VITA_START){
+            // SELECT and START together leave the game.
+            if (event.jbutton.button == VITA_START && SDL_JoystickGetButton(SDL_JoystickFromInstanceID(event.jbutton.which), VITA_SELECT)){
                 confirmReturnToList();
                 break;
             }

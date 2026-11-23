@@ -260,12 +260,14 @@ int main(int argc, char *argv[])
 #if defined(PSV)
     // Started from the LiveArea: let the user pick a game, then restart with it.
     if (argc <= 1){
-        std::vector<std::string> args = runLauncher({"ux0:onsemu", "uma0:onsemu", "imc0:onsemu", "ur0:onsemu"});
+        std::vector<std::string> args = runLauncher({"ux0:OnVita", "uma0:OnVita", "imc0:OnVita", "ur0:OnVita", "ux0:onsemu", "uma0:onsemu", "imc0:onsemu", "ur0:onsemu"});
         if (args.empty()) return 0;
         std::vector<char*> exec_args;
         for (std::string &arg : args) exec_args.push_back(&arg[0]);
         exec_args.push_back(NULL);
-        int ret = sceAppMgrLoadExec("app0:eboot.bin", exec_args.data(), NULL);
+        bool kirikiri = args[0] == KIRIKIRI_ARG;
+        int ret = kirikiri ? sceAppMgrLoadExec("app0:krkr.bin", exec_args.data() + 1, NULL)
+                           : sceAppMgrLoadExec("app0:eboot.bin", exec_args.data(), NULL);
         utils::printError("can't restart with %s: 0x%08x\n", args[1].c_str(), ret);
         return 1;
     }

@@ -25,10 +25,13 @@
 #include <string>
 #include <vector>
 
+const char *const KIRIKIRI_ARG = "--kirikiri";
+
 // Lists the game folders directly under roots and lets the user pick one and
 // edit its options, which are kept in the folder's ons_args file for the engine
 // to read, and OnVita's own settings. Returns the engine arguments for the
-// chosen game, or nothing if the window closed.
+// chosen game, or nothing if the window closed. A Kirikiri game is returned as
+// KIRIKIRI_ARG followed by the arguments for that engine.
 std::vector<std::string> runLauncher(const std::vector<std::string> &roots);
 
 // Asks over the game screen, which background draws, whether to leave the game
