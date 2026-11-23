@@ -169,11 +169,11 @@ test/run.py --engine build-host/src/onsjh/onsjh
 
 | 能力 | 命令 | 实机一侧 |
 |---|---|---|
-| 传文件 | `push 本地 远端`、`pull 远端 本地`、`ls`、`rm` | Vita Companion 的 FTP（端口 1337），游戏运行时也可用 |
+| 传文件 | `push 本地 远端`、`pull 远端 本地`、`ls`、`rm` | Vita Companion 的 FTP（端口 1337）；它随系统界面加载，不依赖 OnVita 是否在运行 |
 | 启动、关闭 | `start ux0:onsemu/游戏`、`stop` | Vita Companion 的 `launch`、`quit`（端口 1338）；游戏目录写入 `ux0:data/OnVita/start`，游戏列表读到后直接进入该游戏 |
 | 日志与内存 | `log [文件] [-n 行数]`、`status` | 引擎写的日志文件，默认 `ux0:data/krkrvita/boot-status.txt`；`status` 另报固件版本、启动参数和当前内存 |
 | 截图 | `shot 文件.png` | OnVita 内的开发连接（端口 1339） |
-| 卡死、崩溃定位 | `abort`、`crash [文件]` | 系统在崩溃时写的 `ux0:data/psp2core-*.psp2dmp`；`abort` 让卡死的 OnVita 当场崩溃，从而得到同样的文件 |
+| 卡死、崩溃定位 | `crash [文件]`、`abort [文件]` | 系统在崩溃时写的 `ux0:data/psp2core-*.psp2dmp`；`abort` 通过开发连接让卡死的 OnVita 当场崩溃，从而得到同样的文件 |
 | 按键、触摸 | `press cross`、`press l+r --ms 500`、`tap 480 272` | Vita Companion 的 `press`、`release` |
 
 实机地址取自 `--host` 或环境变量 `PSV_HOST`，都没有时在本机所在的 /24 网段里找端口 1338。
@@ -186,14 +186,18 @@ test/run.py --engine build-host/src/onsjh/onsjh
 
 需要插件的原因：应用内的服务只在 OnVita 运行时存在，崩溃或退出后无法把自己重新启动，也无法替换正在运行的 `eboot.bin`。
 
-**定位卡死和崩溃：**卡死时先 `psv.py abort`，再用 `psv.py crash` 取回最新的 dump（崩溃时直接取）。在装有 VitaSDK 的构建机上，用 [psp2_core_parse](https://github.com/shoui520/psp2_core_parse)（MIT）配合同一次构建留下的未剥离 ELF，列出每个线程停在哪个函数：
+**定位卡死和崩溃：**崩溃后用 `psv.py crash` 取回最新的 dump；卡死时用 `psv.py abort`，它让 OnVita 崩溃，等系统写完 dump 后取回。在装有 VitaSDK 的构建机上，用 [psp2_core_parse](https://github.com/shoui520/psp2_core_parse)（MIT）配合同一次构建留下的未剥离 ELF，列出每个线程停在哪个函数：
 
 ```sh
 ./psp2-core-parse threads psp2core-xxx.psp2dmp
-./psp2-core-parse backtrace psp2core-xxx.psp2dmp --image 模块名=构建目录里的ELF
+./psp2-core-parse backtrace psp2core-xxx.psp2dmp 线程名或序号 --image 模块名=构建目录里的ELF
 ```
 
+`abort` 得到的 dump 里，出错的线程是开发连接自己（`devlink`），要看的是其余线程。
+
 **写入范围：**`psv.py` 只写 `ux0:app/ONVT00001/`、`ux0:data/OnVita/`、`ux0:data/psp2core-*` 和各游戏目录下的 `krkr_args`，其余位置（游戏文件和存档）只读。
+
+**验证状态：**本节的流程目前只有桌面和 Vita3K 上的验证，尚无 PSV 实测。Vita3K 不写 dump，读回的画面全黑，无法验证截图内容和卡死定位；Vita Companion 的行为来自阅读其 1.10 源码，上游只报告过固件 3.60 的实测。
 
 **限制：**实机必须开机并连着 Wi-Fi；系统级崩溃或断网后仍要动手恢复。截图只在 OnVita 运行且开发连接打开时可用，取的是 OnVita 自己的画面，不含系统界面。
 

@@ -203,29 +203,37 @@ def shot(args):
     print("%s (%dx%d)" % (args.file, width, height))
 
 
-def abort(args):
-    try:
-        link(args.host, "POST", "/crash")
-    except (OSError, http.client.HTTPException):
-        pass
-    print("asked OnVita to crash; `psv.py crash` fetches the dump once the system has written it")
+def dumps(connection):
+    return sorted(n for n in map(os.path.basename, connection.nlst(DUMPS)) if n.startswith("psp2core-"))
 
 
-def crash(args):
+def crash(args, known=()):
     connection = ftp(args.host)
+    # The system writes a dump as .tmp and renames it when it is complete.
     for _ in range(120):
-        names = sorted(os.path.basename(n) for n in connection.nlst(DUMPS) if os.path.basename(n).startswith("psp2core-"))
-        if not any(n.endswith(".tmp") for n in names):
+        names = [n for n in dumps(connection) if n not in known]
+        if names and not names[-1].endswith(".tmp"):
             break
+        if not names and not known:
+            sys.exit("no crash dump in %s" % DUMPS)
         time.sleep(1)
     else:
-        sys.exit("the system is still writing %s" % names[-1])
-    if not names:
-        sys.exit("no crash dump in %s" % DUMPS)
+        sys.exit("no finished crash dump after 120 s: %s" % (names[-1] if names else "the system has not started one"))
     local = args.file or names[-1]
     with open(local, "wb") as out:
         connection.retrbinary("RETR " + DUMPS + names[-1], out.write)
     print("%s%s -> %s (%d bytes)" % (DUMPS, names[-1], local, os.path.getsize(local)))
+
+
+def abort(args):
+    if not is_open(args.host, LINK_PORT):
+        sys.exit("dev link not answering: OnVita is not running or ux0:data/OnVita/devlink is missing")
+    known = dumps(ftp(args.host))
+    try:
+        link(args.host, "POST", "/crash")
+    except (OSError, http.client.HTTPException):
+        pass  # the process dies before it can answer
+    crash(args, known)
 
 
 def press(args):
@@ -258,8 +266,8 @@ def main():
     add(stop, "close OnVita")
     add(log, "print the end of a log", ("path", {"nargs": "?", "default": BOOT_LOG}), ("-n", {"dest": "lines", "type": int, "default": 40}))
     add(shot, "save what OnVita shows as a PNG", ("file", {}))
-    add(abort, "make OnVita crash, so that the system writes a dump of all its threads")
     add(crash, "fetch the newest crash dump", ("file", {"nargs": "?"}))
+    add(abort, "make a hung OnVita crash and fetch the dump of all its threads", ("file", {"nargs": "?"}))
     add(press, "hold buttons, e.g. cross or l+r", ("buttons", {}), ("--ms", {"type": int, "default": 100}))
     add(tap, "touch the screen at a pixel of 960x544", ("x", {"type": int}), ("y", {"type": int}), ("--ms", {"type": int, "default": 100}))
 

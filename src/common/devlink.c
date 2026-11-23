@@ -1,5 +1,5 @@
-// Device side of psv.py: a one-thread HTTP server inside the launcher and the engines for what no
-// plugin can see from outside the process. It only uses system calls and its own buffer, so it
+// Device side of psv.py: a one-thread HTTP server inside the launcher and the Kirikiri engine for
+// what no plugin can see from outside the process. It only uses system calls and its own buffer, so it
 // keeps answering while the game hangs.
 #include "devlink.h"
 
