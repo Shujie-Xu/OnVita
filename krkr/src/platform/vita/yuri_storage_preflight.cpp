@@ -5,6 +5,7 @@
 #include "ScriptMgnIntf.h"
 #include "SysInitImpl.h"
 #include "MsgIntf.h"
+#include "krkrvita/evb_storage.hpp"
 #include "krkrvita/retail_bootstrap.hpp"
 #include "krkrvita/system_app_id_compat.hpp"
 #include "krkrvita/vita_executable_name.hpp"
@@ -120,6 +121,7 @@ void krkrvita_yuri_storage_preflight(const ttstr& native_project_path) {
     if (lister.files.empty())
         TVPThrowExceptionMessage(TJS_W("Vita game directory is not enumerable"), project);
     krkrvita_boot_trace("yuri-project-directory-enumerated");
+    krkrvita::mount_evb_storage(project);
 
     auto archive = std::find(lister.files.begin(), lister.files.end(), TJS_W("data.xp3"));
     if (archive == lister.files.end()) {

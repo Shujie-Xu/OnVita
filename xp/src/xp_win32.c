@@ -225,7 +225,7 @@ static xp_win_api process_api[] = {
 };
 
 enum { KERNEL = 1, CRT_DLL, USER, REGISTRY, COM, AUTOMATION, GDI, SHELL, DIALOG, WINMM,
-       XINPUT_11, XINPUT_13, XINPUT_14, XINPUT_910, DINPUT };
+       XINPUT_11, XINPUT_13, XINPUT_14, XINPUT_910, DINPUT, GDIPLUS };
 static const struct { const char* name; unsigned group; } systems[] = {
     {"kernel32", KERNEL}, {"kernelbase", KERNEL}, {"ntdll", KERNEL},
     {"msvcrt", CRT_DLL}, {"msvcr70", CRT_DLL}, {"msvcr71", CRT_DLL}, {"msvcr80", CRT_DLL},
@@ -234,7 +234,7 @@ static const struct { const char* name; unsigned group; } systems[] = {
     {"user32", USER}, {"advapi32", REGISTRY}, {"ole32", COM}, {"combase", COM}, {"oleaut32", AUTOMATION},
     {"gdi32", GDI}, {"shell32", SHELL}, {"comdlg32", DIALOG}, {"winmm", WINMM},
     {"xinput1_1", XINPUT_11}, {"xinput1_2", XINPUT_11}, {"xinput1_3", XINPUT_13},
-    {"xinput1_4", XINPUT_14}, {"xinput9_1_0", XINPUT_910}, {"dinput8", DINPUT}
+    {"xinput1_4", XINPUT_14}, {"xinput9_1_0", XINPUT_910}, {"dinput8", DINPUT}, {"gdiplus", GDIPLUS}
 };
 
 static const char* dll_basename(const char* dll) {
@@ -264,7 +264,7 @@ uint32_t xp_system_proc(uint32_t module, const char* name) {
     unsigned i = module - 0x100;
     if (i >= sizeof systems / sizeof *systems || GUEST(name) <= UINT16_MAX) return 0;
     xp_win_api* kernel[] = {process_api, xp_memory_api, xp_sync_api, xp_files_api, xp_text_api, xp_module_api, NULL};
-    xp_win_api* other[5] = {0};
+    xp_win_api* other[6] = {0};
     unsigned group = systems[i].group;
     switch (group) {
     case CRT_DLL: other[0] = xp_crt_api; break;
@@ -277,6 +277,13 @@ uint32_t xp_system_proc(uint32_t module, const char* name) {
     case DIALOG: other[0] = xp_dialog_api; break;
     case WINMM: other[0] = xp_winmm_api; break;
     case DINPUT: other[0] = xp_dinput_api; break;
+    case GDIPLUS:
+        other[0] = gp_geom_api;
+        other[1] = gp_paint_api;
+        other[2] = gp_image_api;
+        other[3] = gp_graphics_api;
+        other[4] = gp_text_api;
+        break;
     case XINPUT_11: case XINPUT_13: case XINPUT_14: case XINPUT_910: {
         unsigned n = 0;
         other[n++] = xp_xinput_api;

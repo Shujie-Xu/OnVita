@@ -10,6 +10,62 @@ decoding, streamed audio and launching from the OnVita game list.
 The engine sources fetched at build time are GPL-3.0, so the built engine and OnVita's changes in this
 directory are distributed under GPL-3.0 (see `COPYING`). Files taken from Kirikiri Vita keep their MIT notice.
 
+## Enigma Virtual Box localisations
+
+Keep the packed `.exe` and any `.pck` files beside the game's original files. OnVita
+probes executables and packages in that directory and overlays their `%DEFAULT FOLDER%`
+files on the game's loose files and XP3 entries, before Yuri's ordinary storage
+search. Packages override embedded files; for duplicates at the same level, the
+container with the latest EVB build timestamp wins, with filename as a tie-breaker.
+The containers are opened read-only. Other virtual roots, package masks, registry
+entries, and executable code are not emulated.
+
+When the mounted files include both a top-level `krkrpatch.dll` and files
+under `Project/`, OnVita also looks in that patch root without loading the DLL.
+Ordinary requests use only the filename: `scn.xp3>scenario/intro.ks` tries
+`Project/intro.ks`, not `Project/scenario/intro.ks`. A PIMG resource such as
+`psb://system.pimg/title.tlg` instead tries `Project/system/title.tlg`.
+ASCII case is folded; other UTF-16 characters are preserved. Patch-root matches
+win over ordinary EVB paths. A miss continues the normal search. OnVita also
+lists patch basenames on the game's directory and XP3 auto paths so newly added
+files are discoverable.
+
+Lookup reference: jszhtian's [Krkrpatch_UPD stream hook](https://github.com/jszhtian/Re_Call/blob/be0af1b32e3abfccbd768a2d731d180bddc76d67/Eden%20Project/game%20tools/Fragment-master/Krkrpatch_UPD/Dll1/TVPHook.cpp)
+in the MIT-licensed [Re_Call](https://github.com/jszhtian/Re_Call/blob/be0af1b32e3abfccbd768a2d731d180bddc76d67/LICENSE)
+backup. OnVita implements the lookup independently; it does not run the updater.
+
+EVB packages start with `EVB\0`; embedded containers put the same header near the
+start of the PE's `.enigma1` section (not the loader in `.enigma2`). The header
+precedes a depth-first tree of UTF-16LE names and child counts. EVB 7.80 stores
+payloads inline with the file records; the newer layout places them consecutively
+after the tree. The reader indexes offsets and sizes without reading payloads into
+memory. Stored entries seek directly; compressed entries use an aPLib block table
+and decode one block at a time. On the first seek past unvisited blocks, the reader
+decodes those blocks to learn their uncompressed offsets.
+
+Format references: [Enigma Virtual Box](https://enigmaprotector.com/en/aboutvb.html)
+and its bundled Packaging help, [evbunpack](https://github.com/mos9527/evbunpack)
+(file layouts and fixtures), [EVB Extractor](https://github.com/EVBExtractor/evb-extractor)
+(inline layout), and [aPLib](https://github.com/snemes/aplib) (bitstream).
+The reader was implemented independently. Desktop tests cover synthetic inline,
+separate-table, and package layouts. The desktop tool verified stored entries in
+evbunpack's x86/x64 fixtures for 7.80, 9.70, 10.70, 10.80 and 11.00, and a 6 MiB
+compressed entry in both an x64 executable and a package generated with EVB 11.30
+Build 20250428 under Wine. No game files or third-party binaries are included.
+
+To list a sample's paths, offsets, sizes and compression on a desktop, run from
+the repository root (C++20 compiler, no engine or SDK dependencies):
+
+```sh
+c++ -std=c++20 -O2 -I krkr/include krkr/src/engine/evb_archive.cpp \
+  krkr/tests/test_evb.cpp -o krkrvita-evb
+./krkrvita-evb "/path/to/localisation.exe"
+./krkrvita-evb "/path/to/update.pck"
+```
+
+The test executable also accepts `--self-test` or
+`--verify CONTAINER ENTRY_PATH ORIGINAL_FILE` to compare a generated entry against its input.
+
 The rest of this file is the upstream README.
 
 ## Reduced-resolution bitmaps

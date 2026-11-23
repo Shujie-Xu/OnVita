@@ -21,6 +21,7 @@ typedef struct {
 
 extern xp_win_api xp_memory_api[], xp_sync_api[], xp_files_api[], xp_text_api[], xp_crt_api[], xp_module_api[];
 extern xp_win_api xp_com_api[], xp_automation_api[], xp_registry_api[], xp_user_api[];
+extern xp_win_api gp_geom_api[], gp_paint_api[], gp_image_api[], gp_graphics_api[], gp_text_api[];
 extern xp_win_api xp_user_desktop_api[], xp_gdi_api[], xp_shell_api[], xp_dialog_api[], xp_winmm_api[];
 extern xp_win_api xp_xinput_api[], xp_xinput_enable_api[], xp_xinput_dsound_api[],
                   xp_xinput_extended_api[], xp_xinput_audio_api[], xp_dinput_api[];
