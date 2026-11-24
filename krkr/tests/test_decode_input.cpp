@@ -29,6 +29,14 @@ struct Stream {
 };
 
 int main() {
+    auto rgb = +[](std::uint8_t*, const std::uint8_t*, std::uint8_t* const*, int) {};
+    auto rgba = rgb;
+    const auto fallback = rgb;
+    krkrvita::select_tlg5_compose(false, rgb, rgba);
+    assert(rgb == fallback && rgba == fallback);
+    krkrvita::select_tlg5_compose(true, rgb, rgba);
+    assert(rgb == krkrvita::compose_tlg5<3> && rgba == krkrvita::compose_tlg5<4>);
+    std::puts("TLG_COMPOSE_DISPATCH_PASS NEON-disabled-preserves-fallback/NEON-enabled-selects-kernels");
     unsigned random = 13, cases = 0;
     for (bool filtered : {false, true})
     for (unsigned length : {0u, 1u, 3u, 65535u, 65536u, 65537u, 200003u}) {

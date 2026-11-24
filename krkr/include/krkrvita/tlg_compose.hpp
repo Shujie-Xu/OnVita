@@ -49,4 +49,12 @@ inline void compose_tlg5(std::uint8_t* output, const std::uint8_t* upper,
     }
 }
 
+template<class Composer>
+inline void select_tlg5_compose(bool enabled, Composer& rgb, Composer& rgba) {
+    if (enabled) {
+        rgb = compose_tlg5<3>;
+        rgba = compose_tlg5<4>;
+    }
+}
+
 }

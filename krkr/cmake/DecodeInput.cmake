@@ -54,9 +54,9 @@ foreach(decode_unit LoadPNG LoadTLG)
 endforeach()
 
 file(READ "${yuri_generated_dir}/SysInitImpl.cpp" decode_sysinit)
-string(PREPEND decode_sysinit "#include \"krkrvita/tlg_compose.hpp\"\n")
+string(PREPEND decode_sysinit "#include \"krkrvita/tlg_compose.hpp\"\n#include \"cpu_types.h\"\n")
 string(REPLACE "\tTVPGL_ASM_Init();"
-    "\tTVPGL_ASM_Init();\n\tTVPTLG5ComposeColors3To4 = krkrvita::compose_tlg5<3>;\n\tTVPTLG5ComposeColors4To4 = krkrvita::compose_tlg5<4>;"
+    "\tTVPGL_ASM_Init();\n\tkrkrvita::select_tlg5_compose(\n\t\t(TVPCPUFeatures & TVP_CPU_FAMILY_MASK) == TVP_CPU_FAMILY_ARM &&\n\t\t(TVPCPUFeatures & TVP_CPU_HAS_NEON), TVPTLG5ComposeColors3To4, TVPTLG5ComposeColors4To4);"
     decode_sysinit "${decode_sysinit}")
 file(CONFIGURE OUTPUT "${yuri_generated_dir}/SysInitImpl.cpp"
     CONTENT "${decode_sysinit}" @ONLY NEWLINE_STYLE UNIX)
