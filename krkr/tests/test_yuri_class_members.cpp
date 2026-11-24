@@ -750,11 +750,39 @@ class BenchmarkLeaf extends BenchmarkMiddle {
 
 } // namespace
 
+void test_string_accessors() {
+    using namespace TJS;
+    unsigned cases = 0;
+    for (const auto& value : std::vector<std::u16string>{
+             u"", u"a", std::u16string(21, u'a'), std::u16string(22, u'b'),
+             std::u16string(1024, u'c'), u"日本語\U0001f600"}) {
+        ttstr text(value.c_str());
+        check(text.GetLen() == static_cast<tjs_int>(value.size()), "string code-unit length");
+        check(!TJS_strcmp(text.c_str(), value.c_str()), "string buffer contents");
+        if (auto* string = text.AsVariantStringNoAddRef()) {
+            check(string->GetLength() == static_cast<tjs_int>(value.size()), "variant string length");
+            check(!TJS_strcmp(static_cast<const tjs_char*>(*string), value.c_str()), "variant string buffer");
+        }
+        ttstr copy(text);
+        copy += TJS_W("x");
+        check(copy.GetLen() == static_cast<tjs_int>(value.size() + 1), "appended length");
+        check(!TJS_strcmp(text.c_str(), value.c_str()), "copy-on-write contents");
+        ++cases;
+    }
+    bool rejected = false;
+    try { (void)tTJSVariant(42).AsStringNoAddRef(); }
+    catch (const eTJS&) { rejected = true; }
+    check(rejected, "non-string accessor error");
+    std::cout << "TJS_STRING_ACCESSORS_PASS cases=" << cases
+              << " empty/short/long/UTF16/COW/type-error\n";
+}
+
 int main(int argc, char** argv) try {
     std::unique_ptr<tTJS, Release> engine(new tTJS);
     if (argc == 2 && std::string_view(argv[1]) == "--benchmark") {
         benchmark(*engine);
     } else {
+        test_string_accessors();
         test_dictionary();
         test_shared_names();
         test_native();
