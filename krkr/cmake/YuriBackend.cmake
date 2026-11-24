@@ -4611,6 +4611,7 @@ void TJS_INTF_METHOD tTVPBasicDrawDevice::SetDestRectangle(const tTVPRect & rect
         "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/vita/yuri_pvr.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/vita/yuri_screen.cpp"
     )
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/DecodeInput.cmake")
     add_library(krkrvita-yuri-visual STATIC EXCLUDE_FROM_ALL
         ${yuri_visual_sources}
     )
