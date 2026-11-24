@@ -58,6 +58,8 @@ public:
         return texture;
     }
 
+    #include "fused_texture.inc"
+
     static iTVPTexture2D* jpeg(tTJSBinaryStream* stream) {
         const auto scale = krkrvita::bitmap_scale();
         int count = 0;

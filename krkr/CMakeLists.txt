@@ -840,6 +840,7 @@ else()
 
     if(KRKRVITA_BUILD_TESTS)
         enable_testing()
+        include(cmake/FusedDecodeTests.cmake)
         add_executable(krkrvita-yuri-class-members-test tests/test_yuri_class_members.cpp)
         target_compile_options(krkrvita-yuri-class-members-test PRIVATE
             -include${CMAKE_CURRENT_SOURCE_DIR}/src/yuri/tjs_compat.hpp)
