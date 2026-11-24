@@ -257,13 +257,16 @@ void row_oracle() {
                 std::vector<unsigned char> old(pitch*scale.size(h) + 32, 0x6d), next = old;
                 krkrvita::reduce_pixels(source.data(), w*bytes, bytes, 0, 0, w, h, old.data()+16, pitch, scale);
                 krkrvita::ReducedScanlines rows(w, h, bytes, scale, next.data()+16, pitch, preserve);
+                check(rows.pitch() % 16 == 0, "unaligned row stride");
                 for (int y = 0; y < h; ++y) {
-                    std::memcpy(rows.row(y), source.data() + y*w*bytes, w*bytes);
+                    auto* row = rows.row(y);
+                    check(reinterpret_cast<std::uintptr_t>(row) % 16 == 0, "unaligned row storage");
+                    std::memcpy(row, source.data() + y*w*bytes, w*bytes);
                     rows.complete();
                 }
                 rows.finish();
                 check(old == next, "row-bin reducer differs");
-                check(rows.scratch_bytes() <= std::size_t(w*bytes)*scale.left(1)*2 + scale.size(w)*8,
+                check(rows.scratch_bytes() <= std::size_t((w*bytes+15)&~15)*scale.left(1)*2 + scale.size(w)*8,
                     "row scratch is not bounded");
                 ++cases;
             }
@@ -397,6 +400,12 @@ int main(int argc, char** argv) {
 #endif
         if (argc > 2) { benchmark(argv[2], std::string(argv[1]) == "--generate"); return 0; }
         row_oracle(); malformed_oracle(); eligibility_oracle(); router_oracle();
+        for (auto scale : {krkrvita::BitmapScale{1,2}, {3,4}, {7,10}})
+            for (unsigned width : {9U,17U,37U}) for (bool rgb : {false,true}) {
+                auto source = tlg_fixture(width,19,false,rgb);
+                compare(source,TVPLoadTLG,scale,true,true,false,nullptr,true);
+            }
+        std::puts("FUSED_TLG5_ALIGNMENT_PASS cases=18 odd-width-RGB/RGBA/aligned-stride/aligned-storage");
         unsigned cases = 0;
         for (auto scale : {krkrvita::BitmapScale{1,2}, {3,4}, {7,10}}) {
             for (int type : {0,2,3,4,6}) for (int depth : {1,2,4,8,16}) {

@@ -40,21 +40,22 @@ FusedFormat fused_format(Stream& stream, BitmapScale scale) {
 }
 
 class ReducedScanlines {
+    struct alignas(16) RowStorage { std::uint8_t bytes[16]; };
     BitmapScale scale_;
     int width_, height_, bytes_, pitch_, output_pitch_, rows_, slot_ = 0;
     bool preserve_previous_;
     int next_ = 0, first_ = 0;
     void* output_;
-    std::vector<std::uint8_t> pixels_;
+    std::vector<RowStorage> pixels_;
     std::vector<std::array<int, 2>> columns_;
 
 public:
     ReducedScanlines(int width, int height, int bytes, BitmapScale scale,
                      void* output, int output_pitch, bool preserve_previous)
-        : scale_(scale), width_(width), height_(height), bytes_(bytes), pitch_(width * bytes),
+        : scale_(scale), width_(width), height_(height), bytes_(bytes), pitch_((width * bytes + 15) & ~15),
           output_pitch_(output_pitch), rows_(std::min(height, scale.left(1))),
           preserve_previous_(preserve_previous), output_(output),
-          pixels_(std::size_t(pitch_) * (rows_ + (preserve_previous && scale.den < 2LL*scale.num))),
+          pixels_(std::size_t(pitch_ / 16) * (rows_ + (preserve_previous && scale.den < 2LL*scale.num))),
           columns_(scale.size(width)) {
         for (int x = 0; x < int(columns_.size()); ++x)
             columns_[x] = {{scale.left(x), std::min(width, scale.left(x + 1))}};
@@ -62,14 +63,14 @@ public:
 
     void* row(int y) {
         if (y != next_ || y >= height_) throw std::runtime_error("non-sequential image rows");
-        return pixels_.data() + std::size_t(slot_ + y - first_) * pitch_;
+        return reinterpret_cast<std::uint8_t*>(pixels_.data()) + std::size_t(slot_ + y - first_) * pitch_;
     }
 
     void complete() {
         if (next_ >= height_) throw std::runtime_error("too many image rows");
         ++next_;
         if (next_ == height_ || scale_.floor(next_) != scale_.floor(first_)) {
-            reduce_pixels_prepared(pixels_.data() + std::size_t(slot_) * pitch_,
+            reduce_pixels_prepared(reinterpret_cast<std::uint8_t*>(pixels_.data()) + std::size_t(slot_) * pitch_,
                 pitch_, bytes_, 0, first_, width_, next_, output_, output_pitch_, scale_, columns_);
             const int previous_slot = slot_ + next_ - first_ - 1;
             slot_ = preserve_previous_ && previous_slot == 0 ? 1 : 0;
@@ -81,7 +82,7 @@ public:
         if (next_ != height_) throw std::runtime_error("incomplete image rows");
     }
     int pitch() const { return pitch_; }
-    std::size_t scratch_bytes() const { return pixels_.size() + columns_.size() * sizeof(columns_[0]); }
+    std::size_t scratch_bytes() const { return pixels_.size() * sizeof(RowStorage) + columns_.size() * sizeof(columns_[0]); }
 };
 
 }
