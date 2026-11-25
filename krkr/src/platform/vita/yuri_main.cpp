@@ -272,6 +272,9 @@ int main(int argc, char** argv) {
         std::uint64_t next_perf_log = 5u * 1000u * 1000u;
         while (!Application->IsTarminate()) {
             const std::uint64_t loop_started = sceKernelGetProcessTimeWide();
+#ifndef KRKRVITA_YURI_OPENGL_COMPOSITOR
+            krkrvita_vitagl_engine_tick();
+#endif
             krkrvita_yuri_input_pump();
             if (krkrvita::perf_enabled && krkrvita_yuri_input_presses() != presses_seen) {
                 presses_seen = krkrvita_yuri_input_presses();
