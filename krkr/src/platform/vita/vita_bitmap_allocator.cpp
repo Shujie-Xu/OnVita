@@ -32,6 +32,7 @@ std::mutex budget_mutex;
 std::uint64_t live_memblock_bytes = 0;
 bool memblock_backend_reported = false;
 bool malloc_fallback_reported = false;
+bool memblock_spill_reported = false;
 
 void report_memblock_backend_locked() {
     if (memblock_backend_reported) return;
@@ -91,6 +92,13 @@ void report_malloc_fallback() {
     if (malloc_fallback_reported) return;
     krkrvita_boot_trace("yuri-bitmap-newlib-overflow-fallback");
     malloc_fallback_reported = true;
+}
+
+void report_memblock_spill() {
+    std::lock_guard<std::mutex> lock(budget_mutex);
+    if (memblock_spill_reported) return;
+    krkrvita_boot_trace("yuri-bitmap-newlib-full-memblock-spill");
+    memblock_spill_reported = true;
 }
 
 void initialize_header(AllocationHeader* header, std::uint32_t kind,
@@ -169,7 +177,9 @@ void* vita_bitmap_allocate(std::size_t size) {
         if (void* memory = allocate_malloc(size)) return memory;
         // The newlib heap is fixed and fragments: a bitmap just under the
         // threshold can fail there with the kernel still holding plenty.
-        return allocate_memblock(size);
+        void* memory = allocate_memblock(size);
+        if (memory) report_memblock_spill();
+        return memory;
     }
     if (void* memory = allocate_memblock(size)) return memory;
 

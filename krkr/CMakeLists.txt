@@ -639,21 +639,23 @@ if(NOT KRKRVITA_TJS_CLASS_MEMBERS_RESULT STREQUAL "0")
         "${KRKRVITA_TJS_CLASS_MEMBERS_OUTPUT}${KRKRVITA_TJS_CLASS_MEMBERS_ERROR}")
 endif()
 
-# -perf=script native member times, beside the script functions'. A property's
-# setter is keyed one byte past its getter.
+# -perf=script native member times, beside the script functions', named by
+# the callback's offset from TJSCreateNativeClassMethod. A property's setter is
+# keyed one byte past its getter.
 file(READ "${KRKRVITA_YURI_TJS_GENERATED_DIR}/tjsNative.cpp" KRKRVITA_TJS_NATIVE_TEXT)
 set(KRKRVITA_TJS_NATIVE_PATCHED "#include \"krkrvita/tjs_profile.hpp\"\n${KRKRVITA_TJS_NATIVE_TEXT}")
 foreach(KRKRVITA_TJS_NATIVE_CALL IN ITEMS
-    "this|method|er = Process(result, numparams, param, objthis)"
-    "this|get|er = Get(result, objthis)"
-    "reinterpret_cast<const char*>(this) + 1|set|er = Set(param, objthis)")
+    "this|method|Process|er = Process(result, numparams, param, objthis)"
+    "this|get|Get|er = Get(result, objthis)"
+    "reinterpret_cast<const char*>(this) + 1|set|Set|er = Set(param, objthis)")
     string(REPLACE "|" ";" KRKRVITA_TJS_NATIVE_PARTS "${KRKRVITA_TJS_NATIVE_CALL}")
     list(GET KRKRVITA_TJS_NATIVE_PARTS 0 KRKRVITA_TJS_NATIVE_KEY)
     list(GET KRKRVITA_TJS_NATIVE_PARTS 1 KRKRVITA_TJS_NATIVE_KIND)
-    list(GET KRKRVITA_TJS_NATIVE_PARTS 2 KRKRVITA_TJS_NATIVE_STATEMENT)
+    list(GET KRKRVITA_TJS_NATIVE_PARTS 2 KRKRVITA_TJS_NATIVE_CALLBACK)
+    list(GET KRKRVITA_TJS_NATIVE_PARTS 3 KRKRVITA_TJS_NATIVE_STATEMENT)
     set(KRKRVITA_TJS_NATIVE_BEFORE "${KRKRVITA_TJS_NATIVE_PATCHED}")
     string(REPLACE "\t\t${KRKRVITA_TJS_NATIVE_STATEMENT};\n"
-        "\t\tkrkrvita::TjsProfileScope krkrvita_profile(${KRKRVITA_TJS_NATIVE_KEY}, [this] { return krkrvita::native_name(\"native ${KRKRVITA_TJS_NATIVE_KIND}\", *this); });\n\t\t${KRKRVITA_TJS_NATIVE_STATEMENT};\n"
+        "\t\tkrkrvita::TjsProfileScope krkrvita_profile(${KRKRVITA_TJS_NATIVE_KEY}, [this] { return krkrvita::native_name(\"native ${KRKRVITA_TJS_NATIVE_KIND}\", reinterpret_cast<const void*>(${KRKRVITA_TJS_NATIVE_CALLBACK}), reinterpret_cast<const void*>(&TJSCreateNativeClassMethod)); });\n\t\t${KRKRVITA_TJS_NATIVE_STATEMENT};\n"
         KRKRVITA_TJS_NATIVE_PATCHED "${KRKRVITA_TJS_NATIVE_PATCHED}")
     if(KRKRVITA_TJS_NATIVE_PATCHED STREQUAL KRKRVITA_TJS_NATIVE_BEFORE)
         message(FATAL_ERROR "Yuri native profile patch no longer applies: ${KRKRVITA_TJS_NATIVE_STATEMENT}")

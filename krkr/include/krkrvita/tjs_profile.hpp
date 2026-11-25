@@ -1,14 +1,11 @@
 #pragma once
 
-#include <cxxabi.h>
-
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
-#include <cstdlib>
+#include <cstdio>
 #include <string>
 #include <thread>
-#include <typeinfo>
 #include <unordered_map>
 #include <vector>
 
@@ -87,12 +84,14 @@ private:
     std::unordered_map<const void*, std::string> names_;
 };
 
-// A native member's class, which names it: tTJSNC_Layer::tTJSNC_Layer()::NCM_copyRect.
-template<class Object> std::string native_name(const char* kind, const Object& object) {
-    int status = 0;
-    char* demangled = abi::__cxa_demangle(typeid(object).name(), nullptr, nullptr, &status);
-    std::string name = std::string(kind) + " " + (demangled ? demangled : typeid(object).name());
-    std::free(demangled);
+// A native member by its callback's distance from an anchor function in the
+// same module, which survives relocation: addr2line on the anchor's linked
+// address plus the offset names it.
+inline std::string native_name(const char* kind, const void* callback, const void* anchor) {
+    char name[64];
+    std::snprintf(name, sizeof(name), "%s %+lld", kind,
+                  static_cast<long long>(reinterpret_cast<std::intptr_t>(callback) -
+                                         reinterpret_cast<std::intptr_t>(anchor)));
     return name;
 }
 

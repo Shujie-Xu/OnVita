@@ -204,10 +204,12 @@ second), so a press released while the engine is busy is still delivered.
 When one `Application::Run` takes a quarter second or more, the option also
 writes its stage times (`vita-slow run_ms=1184 idle=1079ms ...`). With
 `-perf=script` instead of `-perf=yes` each of those lines is followed by the
-eight script functions and native members (`native method
-tTJSNC_Layer::tTJSNC_Layer()::NCM_copyRect`) with the most own time in that
-run (`vita-slow-tjs own_ms=528 total_ms=535 calls=2 kaglayer.tjs(1) function
-loadImages`). Script timing costs enough to show (with script functions alone,
+eight script functions and native members with the most own time in that run
+(`vita-slow-tjs own_ms=528 total_ms=535 calls=2 kaglayer.tjs(1) function
+loadImages`). A native member is named by its callback's offset from
+`TJSCreateNativeClassMethod` (`native method +1234567`): add the offset to that
+function's address in the unstripped ELF (`arm-vita-eabi-nm -C`) and look the
+sum up with `arm-vita-eabi-addr2line -Cf`. Script timing costs enough to show (with script functions alone,
 text played at 6.3 instead of 7.6-7.8 frames per second), so `-perf=yes` leaves
 it off and its numbers stay comparable.
 
