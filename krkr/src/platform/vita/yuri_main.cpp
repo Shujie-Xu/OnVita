@@ -24,6 +24,7 @@
 #include <malloc.h>
 #include <string>
 #include <thread>
+#include <utility>
 
 extern int _argc;
 extern char** _argv;
@@ -98,22 +99,25 @@ struct LoopPerf {
 };
 
 void log_perf(LoopPerf& loop) {
-    const auto take = [](std::atomic<std::uint32_t>& value) {
-        return static_cast<unsigned>(value.exchange(0));
-    };
     using namespace krkrvita;
-    char message[384];
-    std::snprintf(message, sizeof(message),
-        "vita-perf loops=%u presented=%u run_ms=%llu run_max_ms=%llu present_ms=%llu "
-        "render=%u/%ums resampled_copy=%u/%ums expand=%u/%ums reduce=%u/%ums",
+    const std::pair<const char*, PerfStage*> stages[] = {
+        {"system", &perf_system}, {"events", &perf_events}, {"idle", &perf_idle},
+        {"continuous", &perf_continuous}, {"update", &perf_update},
+        {"image_load", &perf_image_load}, {"archive_read", &perf_archive_read},
+        {"text", &perf_text}, {"render", &perf_render},
+        {"resampled_copy", &perf_resampled_copy}, {"expand", &perf_expand},
+        {"reduce", &perf_reduce}};
+    char message[512];
+    int length = std::snprintf(message, sizeof(message),
+        "vita-perf loops=%u presented=%u run_ms=%llu run_max_ms=%llu present_ms=%llu",
         loop.loops, loop.presented,
         static_cast<unsigned long long>(loop.run_us / 1000),
         static_cast<unsigned long long>(loop.run_max_us / 1000),
-        static_cast<unsigned long long>(loop.present_us / 1000),
-        take(perf_render.calls), take(perf_render.micros) / 1000,
-        take(perf_resampled_copy.calls), take(perf_resampled_copy.micros) / 1000,
-        take(perf_expand.calls), take(perf_expand.micros) / 1000,
-        take(perf_reduce.calls), take(perf_reduce.micros) / 1000);
+        static_cast<unsigned long long>(loop.present_us / 1000));
+    for (const auto& [name, stage] : stages)
+        length += std::snprintf(message + length, sizeof(message) - length, " %s=%u/%ums", name,
+            static_cast<unsigned>(stage->calls.exchange(0)),
+            static_cast<unsigned>(stage->micros.exchange(0)) / 1000);
     krkrvita_boot_trace(message);
     loop = {};
 }

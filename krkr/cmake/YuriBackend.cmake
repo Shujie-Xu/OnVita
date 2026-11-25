@@ -582,6 +582,22 @@ tTVPLocalFileStream::~tTVPLocalFileStream()
                 "Yuri generated event source retains zero-length allocation: ${yuri_event_allocating_empty_path}")
         endif()
     endforeach()
+    # -perf=yes stage timers (krkrvita/perf_stats.hpp).
+    krkrvita_require_replace(yuri_event_intf_patched
+        "#include \"EventIntf.h\"\n"
+        "#include \"EventIntf.h\"\n#include \"krkrvita/perf_stats.hpp\"\n")
+    krkrvita_require_replace(yuri_event_intf_patched
+        "\t\t\tr = _TVPDeliverAllEvents();"
+        "\t\t\tkrkrvita::PerfTimer krkrvita_perf_timer(&krkrvita::perf_events);\n\t\t\tr = _TVPDeliverAllEvents();")
+    krkrvita_require_replace(yuri_event_intf_patched
+        "\t\t\t\t_TVPDeliverEventByPrio(TVP_EPT_IDLE);"
+        "\t\t\t\tkrkrvita::PerfTimer krkrvita_perf_timer(&krkrvita::perf_idle);\n\t\t\t\t_TVPDeliverEventByPrio(TVP_EPT_IDLE);")
+    krkrvita_require_replace(yuri_event_intf_patched
+        "\t\t\tTVPDeliverContinuousEvent();"
+        "\t\t\tkrkrvita::PerfTimer krkrvita_perf_timer(&krkrvita::perf_continuous);\n\t\t\tTVPDeliverContinuousEvent();")
+    krkrvita_require_replace(yuri_event_intf_patched
+        "\t\t\t\tTVPDeliverWindowUpdateEvents();"
+        "\t\t\t\tkrkrvita::PerfTimer krkrvita_perf_timer(&krkrvita::perf_update);\n\t\t\t\tTVPDeliverWindowUpdateEvents();")
     file(CONFIGURE
         OUTPUT "${yuri_generated_dir}/EventIntf.cpp"
         CONTENT "${yuri_event_intf_patched}"
@@ -922,6 +938,13 @@ public:
                 "Yuri XP3 read-all patch no longer applies: ${yuri_xp3_read_contract}")
         endif()
     endforeach()
+    # -perf=yes stage timers (krkrvita/perf_stats.hpp).
+    krkrvita_require_replace(yuri_xp3_archive_patched
+        "#include \"krkrvita/read_all.hpp\""
+        "#include \"krkrvita/read_all.hpp\"\n#include \"krkrvita/perf_stats.hpp\"")
+    krkrvita_require_replace(yuri_xp3_archive_patched
+        "tjs_uint TJS_INTF_METHOD tTVPXP3ArchiveStream::Read(void *buffer, tjs_uint read_size)\n{"
+        "tjs_uint TJS_INTF_METHOD tTVPXP3ArchiveStream::Read(void *buffer, tjs_uint read_size)\n{\n\tkrkrvita::PerfTimer krkrvita_perf_timer(&krkrvita::perf_archive_read);")
     file(CONFIGURE
         OUTPUT "${yuri_generated_dir}/XP3Archive.cpp"
         CONTENT "${yuri_xp3_archive_patched}"
@@ -2410,6 +2433,13 @@ public:
             "\ttTVPStreamHolder holder(name);\n\tif (auto* texture = TVPGetRenderManager()->CreateTexture2D(holder.Get())) return texture;\n\tholder.Get()->SetPosition(0);\n\treturn TVPLoadPVRv3"
             yuri_graphics_loader_patched "${yuri_graphics_loader_patched}")
     endif()
+    # -perf=yes stage timers (krkrvita/perf_stats.hpp).
+    krkrvita_require_replace(yuri_graphics_loader_patched
+        "int TVPLoadGraphic(iTVPBaseBitmap *dest,"
+        "#include \"krkrvita/perf_stats.hpp\"\nint TVPLoadGraphic(iTVPBaseBitmap *dest,")
+    krkrvita_require_replace(yuri_graphics_loader_patched
+        "tTVPGraphicLoadMode mode, ttstr *provincename, iTJSDispatch2 ** metainfo)\n{"
+        "tTVPGraphicLoadMode mode, ttstr *provincename, iTJSDispatch2 ** metainfo)\n{\n\tkrkrvita::PerfTimer krkrvita_perf_timer(&krkrvita::perf_image_load);")
     file(CONFIGURE
         OUTPUT "${yuri_generated_dir}/GraphicsLoaderIntf.cpp"
         CONTENT "${yuri_graphics_loader_patched}"
@@ -4546,6 +4576,13 @@ void tTVPNativeBaseBitmap::GetTextSize(const ttstr & text)
             "CreateTexture2D(nullptr, pitch, w, h, TVPTextureFormat::Gray)"
             "CreateTexture2D(nullptr, pitch, w, h, TVPTextureFormat::Gray, krkrvita::physical_texture_flag)")
     endif()
+    # -perf=yes stage timers (krkrvita/perf_stats.hpp).
+    krkrvita_require_replace(yuri_layer_bitmap_impl_patched_7
+        "void tTVPNativeBaseBitmap::DrawTextSingle("
+        "#include \"krkrvita/perf_stats.hpp\"\nvoid tTVPNativeBaseBitmap::DrawTextSingle(")
+    krkrvita_require_replace(yuri_layer_bitmap_impl_patched_7
+        "\t\t\ttTVPComplexRect *updaterects)\n{"
+        "\t\t\ttTVPComplexRect *updaterects)\n{\n\tkrkrvita::PerfTimer krkrvita_perf_timer(&krkrvita::perf_text);")
     file(CONFIGURE
         OUTPUT "${yuri_generated_dir}/LayerBitmapImpl.cpp"
         CONTENT "${yuri_layer_bitmap_impl_patched_7}"
@@ -4741,6 +4778,13 @@ void TJS_INTF_METHOD tTVPBasicDrawDevice::SetDestRectangle(const tTVPRect & rect
                 "Yuri application trace point no longer applies: ${yuri_application_trace_name}")
         endif()
     endforeach()
+    # -perf=yes stage timers (krkrvita/perf_stats.hpp).
+    krkrvita_require_replace(yuri_application_patched
+        "#include \"Application.h\"\n"
+        "#include \"Application.h\"\n#include \"krkrvita/perf_stats.hpp\"\n")
+    krkrvita_require_replace(yuri_application_patched
+        "if (TVPSystemControl) TVPSystemControl->SystemWatchTimerTimer();"
+        "if (TVPSystemControl) {\n\t\t\tkrkrvita::PerfTimer krkrvita_perf_timer(&krkrvita::perf_system);\n\t\t\tTVPSystemControl->SystemWatchTimerTimer();\n\t\t}")
     file(CONFIGURE
         OUTPUT "${yuri_generated_dir}/Application.cpp"
         CONTENT "${yuri_application_patched}"
