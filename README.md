@@ -175,6 +175,7 @@ test/run.py --engine build-host/src/onsjh/onsjh
 | 截图 | `shot 文件.jpg`、`shot --app 文件.png` | 默认合成 PS+START 触发系统截图，任何界面都能截（JPEG，960×544），取回后删除实机上的文件；`--app` 通过 OnVita 内的开发连接（端口 1339）无损取出 OnVita 自己的画面 |
 | 卡死、崩溃定位 | `crash [文件]`、`abort [文件]` | 系统在崩溃时写的 `ux0:data/psp2core-*.psp2dmp`；`abort` 通过开发连接让卡死的 OnVita 当场崩溃，从而得到同样的文件 |
 | 按键、触摸 | `press cross`、`press l+r --ms 500`、`tap 480 272` | Vita Companion 的 `press`、`release` |
+| 解锁 | `unlock` | 点亮屏幕，从右上角揭开锁屏。只在截图显示锁屏时用：在 LiveArea 上同样的手势会关闭应用 |
 
 实机地址取自 `--host` 或环境变量 `PSV_HOST`，都没有时在本机所在的 /24 网段里找端口 1338。
 
@@ -199,9 +200,9 @@ test/run.py --engine build-host/src/onsjh/onsjh
 
 **写入范围：**`psv.py` 只写 `ux0:app/ONVT00001/`、`ux0:data/OnVita/`、`ux0:data/psp2core-*` 和各游戏目录下的 `krkr_args`；`shot` 在 `ux0:picture/SCREENSHOT/` 留下的文件和新建的文件夹取回后删除。其余位置（游戏文件和存档）只读。
 
-**验证状态：**2026-11-24 在一台装有 Vita Companion 1.10 的 PSV 上用 `psv.py` 实测：`push`、`pull`、`ls`、`rm`、`log`、`status`、`stop`、`front`、`press`、`tap` 和默认的 `shot` 可用；系统截图在主界面、LiveArea、游戏列表和游戏内都能取到，截图文件取回后删除，相册数据库是否留有旧条目未核实。只靠这些命令从冷启动进到 Kirikiri 游戏正文：`stop`、`front`、`press cross` 选列表中的游戏、`tap` 标题菜单。`start` 直接进入游戏需要带开始文件支持的 OnVita，实机上装的版本早于此功能，只会停在游戏列表，所以目前按列表位置选游戏。开发连接、`shot --app`、`crash` 和 `abort` 只有桌面和 Vita3K 上的验证。
+**验证状态：**2026-11-24 在一台装有 Vita Companion 1.10 的 PSV 上用 `psv.py` 实测：`push`、`pull`、`ls`、`rm`、`log`、`status`、`stop`、`front`、`press`、`tap`、`unlock` 和默认的 `shot` 可用，一张截图约 6 秒；系统截图在主界面、LiveArea、游戏列表和游戏内都能取到，截图文件取回后删除，相册数据库是否留有旧条目未核实。只靠这些命令从冷启动进到 Kirikiri 游戏正文：`stop`、`front`、`press cross` 选列表中的游戏、`tap` 标题菜单。`start` 直接进入游戏需要带开始文件支持的 OnVita，实机上装的版本早于此功能，只会停在游戏列表，所以目前按列表位置选游戏。开发连接、`shot --app`、`crash` 和 `abort` 只有桌面和 Vita3K 上的验证。
 
-**限制：**实机必须开机并连着 Wi-Fi；系统级崩溃或断网后仍要动手恢复。读图和播放视频时系统截图是黑的。按源码推断，禁止截图的应用在前台时 `shot` 会在 10 秒后报错，这一点未实测。
+**限制：**实机必须开机并连着 Wi-Fi；系统级崩溃或断网后仍要动手恢复。合成的按键和触摸不会让屏幕保持点亮，`nosleep` 只阻止休眠，不阻止熄屏，所以空闲一段时间后屏幕会熄灭，再点亮时停在锁屏，按键都被锁屏吃掉；这时先 `unlock`。Vita Companion 拒绝过长的命令链，整条不执行。引擎运行时 `krkr.bin` 被占用，先 `stop` 再 `push`。读图和播放视频时系统截图是黑的，应用启动的过程中系统拒绝截图。按源码推断，禁止截图的应用在前台时 `shot` 会在 10 秒后报错，这一点未实测。
 
 ## 实现顺序
 

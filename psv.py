@@ -208,24 +208,30 @@ def log(args):
     print("\n".join(text.splitlines()[-args.lines:]))
 
 
-def screenshots(connection):
-    # The system files each screenshot under a short folder name of its own choosing.
-    folders = {SCREENSHOTS + os.path.basename(f.rstrip("/")) for f in connection.nlst(SCREENSHOTS)}
-    return folders, {f + "/" + os.path.basename(n) for f in folders for n in connection.nlst(f)}
+def screenshots(connections):
+    # The system files each screenshot in a short-named folder of its choosing, often an old one
+    # whose listed time does not change, so every folder is listed: a few connections in parallel
+    # keep that under a second (the console accepts only a handful of FTP clients).
+    folders = [SCREENSHOTS + os.path.basename(f.rstrip("/")) for f in connections[0].nlst(SCREENSHOTS)]
+    count = len(connections)
+    with concurrent.futures.ThreadPoolExecutor(count) as pool:
+        parts = pool.map(lambda i: [f + "/" + os.path.basename(n) for f in folders[i::count]
+                                    for n in connections[i].nlst(f)], range(count))
+    return set(folders), {name for part in parts for name in part}
 
 
 def shot(args):
     if args.app:
         return app_shot(args)
-    connection = ftp(args.host)
-    folders, before = screenshots(connection)
+    connections = [ftp(args.host) for _ in range(3)]
+    folders, before = screenshots(connections)
     # The system's own PS+START screenshot sees whatever is on screen, the home screen and LiveArea
     # included. With PS held first the system keeps START from the app in front.
     command(args.host, "press ps; wait 50ms; press start; wait 200ms; release start; wait 50ms; release ps")
-    size = None
+    connection, size = connections[0], None
     for _ in range(20):
         time.sleep(0.5)
-        new = sorted(screenshots(connection)[1] - before)
+        new = sorted(screenshots(connections)[1] - before)
         if not new:
             continue
         # Fetched once the system has finished writing it.
@@ -310,6 +316,16 @@ def tap(args):
     print(command(args.host, "press front-touch 0 %d %d; wait %dms; release front-touch 0" % (args.x * 2, args.y * 2, args.ms)))
 
 
+def unlock(args):
+    # Synthetic input does not keep the display awake, so an idle console turns its screen off
+    # and shows the lock screen when woken. Peeling it from the top-right corner unlocks it; on
+    # LiveArea the same gesture closes the app, so use this only when a shot shows the lock screen.
+    # Vita Companion rejects long command chains, so the drag uses few points.
+    points = [(950 - i * 55, 10 + i * 38) for i in range(14)]
+    drag = "; ".join("press front-touch 0 %d %d; wait 40ms" % (x * 2, y * 2) for x, y in points)
+    print(command(args.host, "screen on; wait 500ms; " + drag + "; release front-touch 0"))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--host", default=os.environ.get("PSV_HOST"), help="console address; default $PSV_HOST, else the local /24 is searched")
@@ -333,6 +349,8 @@ def main():
     add(shot, "save what the screen shows as a JPEG; --app saves OnVita's own picture losslessly as a PNG through the dev link",
         ("file", {}), ("--app", {"action": "store_true"}))
     add(front, "bring OnVita to the front: resume it from LiveArea, or start its game list")
+    add(unlock, "turn the screen on and peel away the lock screen; only when a shot shows it, "
+        "since on LiveArea the same gesture closes the app")
     add(crash, "fetch the newest crash dump", ("file", {"nargs": "?"}))
     add(abort, "kill a hung OnVita by a crash and fetch the dump of all its threads; unsaved progress is lost", ("file", {"nargs": "?"}))
     add(press, "hold buttons, e.g. cross or l+r", ("buttons", {}), ("--ms", {"type": int, "default": 100}))
