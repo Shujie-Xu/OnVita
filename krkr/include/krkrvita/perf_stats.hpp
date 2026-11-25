@@ -19,6 +19,16 @@ inline std::atomic<bool> perf_enabled{false};
 // reduced bitmaps. resampled_copy: the part of render spent on 1:1 copies
 // whose reduced source and target rectangles differ in size.
 inline PerfStage perf_expand, perf_reduce, perf_render, perf_resampled_copy;
+// Where Application::Run spends its time. system: the system tick, which
+// delivers events and then does housekeeping; within it, as
+// TVPDeliverAllEvents splits them, events: input, timer and script events;
+// idle: idle-priority events; continuous: per-frame handlers (KAG, transitions,
+// actions); update: the windows' layer composition. Inside those, image_load:
+// Kirikiri graphic loads (decoding and cache hits included); archive_read: XP3
+// reads on any thread (audio streams, decompression and filters included);
+// text: drawing text into bitmaps. Nested stages overlap their parents.
+inline PerfStage perf_system, perf_events, perf_idle, perf_continuous, perf_update;
+inline PerfStage perf_image_load, perf_archive_read, perf_text;
 
 class PerfTimer {
 public:
