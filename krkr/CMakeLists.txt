@@ -672,14 +672,13 @@ file(WRITE "${KRKRVITA_YURI_TJS_GENERATED_DIR}/tjsNative.cpp" "${KRKRVITA_TJS_NA
 # objects with fewer than four members keep their single bucket.
 file(READ "${KRKRVITA_YURI_TJS_GENERATED_DIR}/tjsObject.cpp" KRKRVITA_TJS_OBJECT_TEXT)
 string(REPLACE
-    "\ttjs_int newhashbits = r + ((0xffffaa50 >> v) &0x03) + 2;\n\tif(newhashbits > TJSObjectHashBitsLimit) newhashbits = TJSObjectHashBitsLimit;\n"
-    "\t(void)r;\n\ttjs_int newhashbits = 0;\n\twhile((tjs_int(4) << newhashbits) <= requestcount && newhashbits < 30) ++newhashbits;\n\tif(newhashbits > 0) {\n\t\tstatic bool grown_reported = false;\n\t\tif(!grown_reported) { krkrvita_boot_trace(\"yuri-tjs-hash-grown\"); grown_reported = true; }\n\t}\n"
+    "\ttjs_int r, v = requestcount;\n\tif(v & 0xffff0000) r = 16, v >>= 16; else r = 0;\n\tif(v & 0xff00) r += 8, v >>= 8;\n\tif(v & 0xf0) r += 4, v >>= 4;\n\tv<<=1;\n\ttjs_int newhashbits = r + ((0xffffaa50 >> v) &0x03) + 2;\n\tif(newhashbits > TJSObjectHashBitsLimit) newhashbits = TJSObjectHashBitsLimit;\n"
+    "\ttjs_int newhashbits = 0;\n\twhile((tjs_int(4) << newhashbits) <= requestcount && newhashbits < 30) ++newhashbits;\n"
     KRKRVITA_TJS_OBJECT_PATCHED "${KRKRVITA_TJS_OBJECT_TEXT}")
 if(KRKRVITA_TJS_OBJECT_PATCHED STREQUAL KRKRVITA_TJS_OBJECT_TEXT)
     message(FATAL_ERROR "Yuri object hash sizing patch no longer applies")
 endif()
-file(WRITE "${KRKRVITA_YURI_TJS_GENERATED_DIR}/tjsObject.cpp"
-    "#include \"krkrvita/retail_bootstrap.hpp\"\n${KRKRVITA_TJS_OBJECT_PATCHED}")
+file(WRITE "${KRKRVITA_YURI_TJS_GENERATED_DIR}/tjsObject.cpp" "${KRKRVITA_TJS_OBJECT_PATCHED}")
 
 include(cmake/YuriVmPaths.cmake)
 
