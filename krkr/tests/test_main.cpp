@@ -512,6 +512,9 @@ void test_ms_gothic_fast_path_primitives() {
     check(!metrics_cache.find(YuriGlyphCacheKey{0x4ffbu, 0x20000u, 28},
                               found),
           "MS Gothic metrics cache accepted a different glyph key");
+    check(!metrics_cache.find(YuriGlyphCacheKey{0x4ffau, 0x20000u, 28, 1},
+                              found),
+          "glyph metrics cache answered for a different shared face");
 
     // Font tags alternate between dialogue/name/menu heights. Height is part
     // of the exact key, so changing the active FreeType size must not flush

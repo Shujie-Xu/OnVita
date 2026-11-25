@@ -628,9 +628,9 @@ tTVPLocalFileStream::~tTVPLocalFileStream()
         CONTENT "${yuri_layer_bitmap_header_patched}"
         @ONLY NEWLINE_STYLE UNIX)
 
-    # The generic rasterizer defaults to opting out of prefix reuse. The fixed
-    # MS Gothic FreeType implementation below opts in only after a successful
-    # glyph load and exposes a lossless options/height state key. This preserves
+    # The generic rasterizer defaults to opting out of prefix reuse. The
+    # FreeType implementation below opts in only after a successful glyph load
+    # and exposes a lossless face/options/height state key. This preserves
     # retry semantics and prevents mixing widths across rasterizer state.
     set(yuri_font_rasterizer_header
         "${yuri_core}/visual/FontRasterizer.h")
@@ -807,9 +807,10 @@ public:
         CONTENT "${yuri_render_manager_header_patched_3}"
         @ONLY NEWLINE_STYLE UNIX)
 
-    # Keep the glyph optimization state inside each FreeType face.  The key
-    # includes every input that controls FT_Load_Glyph, and a rendered slot is
-    # never retained.  This generated header precedes Yuri's source include
+    # Keep the prepared-slot state inside each FreeType face; glyph metrics live
+    # in the process-wide table keyed by the shared face.  Both keys include
+    # every input that controls FT_Load_Glyph, and a rendered slot is never
+    # retained.  This generated header precedes Yuri's source include
     # directory for every archive so there is one object layout.
     set(yuri_freetype_header "${yuri_core}/visual/FreeType.h")
     file(READ "${yuri_freetype_header}" yuri_freetype_header_text)
@@ -819,7 +820,7 @@ public:
         yuri_freetype_header_patched "${yuri_freetype_header_text}")
     string(REPLACE
         "\ttjs_int Height;\t\t//!<"
-        "\tkrkrvita::YuriGlyphMetricsCache<tGlyphMetrics, 256> GlyphMetricsCache;\n\tkrkrvita::YuriPreparedGlyphKey PreparedGlyphKey{};\n\tbool PreparedGlyphValid = false;\n\tbool UseVitaMsGothicFastPath = false;\n\tbool SizeInitialized = false;\n\ttjs_int Height;\t\t//!<"
+        "\tkrkrvita::YuriPreparedGlyphKey PreparedGlyphKey{};\n\tbool PreparedGlyphValid = false;\n\tbool SizeInitialized = false;\n\ttjs_int Height;\t\t//!<"
         yuri_freetype_header_patched_2 "${yuri_freetype_header_patched}")
     set(yuri_freetype_option_methods [=[
 	void SetOption( tjs_uint32 opt ) {
@@ -846,26 +847,25 @@ public:
         yuri_freetype_header_patched_3 "${yuri_freetype_header_patched_2}")
     string(REPLACE
         "private:\n\tbool LoadGlyphSlotFromCharcode(tjs_char code);"
-        "private:\n\tvoid InvalidatePreparedGlyph() { PreparedGlyphValid = false; }\n\tbool LoadGlyphSlotFromCharcode(tjs_char code);"
+        "private:\n\tvoid InvalidatePreparedGlyph() { PreparedGlyphValid = false; }\n\tkrkrvita::YuriGlyphCacheKey GlyphCacheKey(tjs_char code) const;\n\tbool GetCachedGlyphMetrics(tjs_char code, krkrvita::FreeTypeGlyphMetrics &glyph);\n\tbool LoadGlyphSlotFromCharcode(tjs_char code);"
         yuri_freetype_header_patched_4 "${yuri_freetype_header_patched_3}")
     string(REPLACE
         "\ttjs_int GetHeight() { return Height; }\n\tvoid SetHeight(int height);"
-        "\ttjs_int GetHeight() { return Height; }\n\tbool GetVitaMsGothicMetricState(tjs_uint64 &state) const {\n\t\tif(!UseVitaMsGothicFastPath || !SizeInitialized) return false;\n\t\tstate = (static_cast<tjs_uint64>(Options) << 32) |\n\t\t\tstatic_cast<tjs_uint32>(Height);\n\t\treturn true;\n\t}\n\tvoid SetHeight(int height);"
+        "\ttjs_int GetHeight() { return Height; }\n\tbool GetTextMetricState(tjs_uint64 &state) const;\n\tvoid SetHeight(int height);"
         yuri_freetype_header_patched_5 "${yuri_freetype_header_patched_4}")
     foreach(yuri_freetype_header_contract
         "ms_gothic_fast_path.hpp"
-        "GlyphMetricsCache"
         "PreparedGlyphKey"
-        "UseVitaMsGothicFastPath"
         "SizeInitialized"
-        "GetVitaMsGothicMetricState"
+        "GetTextMetricState"
+        "GetCachedGlyphMetrics"
         "changed != Options"
         "InvalidatePreparedGlyph")
         string(FIND "${yuri_freetype_header_patched_5}"
             "${yuri_freetype_header_contract}" yuri_freetype_header_offset)
         if(yuri_freetype_header_offset LESS 0)
             message(FATAL_ERROR
-                "Yuri MS Gothic face-cache header patch no longer applies: ${yuri_freetype_header_contract}")
+                "Yuri FreeType glyph-cache header patch no longer applies: ${yuri_freetype_header_contract}")
         endif()
     endforeach()
     krkrvita_require_replace(yuri_freetype_header_patched_5
@@ -4084,12 +4084,13 @@ void iTVPTexture2D::Release() {
     list(REMOVE_ITEM yuri_visual_sources "${yuri_font_system}")
     list(APPEND yuri_visual_sources "${yuri_generated_dir}/FontSystem.cpp")
 
-    # MS Gothic's normal dialogue path measures a character and immediately
-    # rasterizes it. Yuri historically called FT_Load_Glyph for both halves.
-    # Retain the exact unrendered slot after measurement and reuse it only when
-    # every load input is identical. A small exact-key metrics cache handles
-    # repeated characters without changing rounded advance semantics. Both are
-    # limited to the fixed face-zero MS Gothic registry entry.
+    # Dialogue measures a character and immediately rasterizes it, and scripts
+    # query draw rects for the same text. Yuri historically called
+    # FT_Load_Glyph for every one of those. Retain the exact unrendered slot
+    # after a load and reuse it only when every load input is identical. Every
+    # successful load also records the slot metrics in a bounded process-wide
+    # table keyed by the shared face, so measurement and draw rects of repeated
+    # characters survive tFreeTypeFace re-creation without changing rounding.
     set(yuri_freetype_impl "${yuri_core}/visual/FreeType.cpp")
     file(READ "${yuri_freetype_impl}" yuri_freetype_impl_text)
     krkrvita_require_replace(yuri_freetype_impl_text
@@ -4099,10 +4100,6 @@ void iTVPTexture2D::Release() {
         "#include \"FontImpl.h\""
         "#include \"FontImpl.h\"\n#include \"krkrvita/retail_bootstrap.hpp\""
         yuri_freetype_impl_patched "${yuri_freetype_impl_text}")
-    string(REPLACE
-        "\tHeight = 10;"
-        "\tHeight = 10;\n\tconst TVPFontNamePathInfo *vita_font_info = TVPFindFont(fontname);\n\tUseVitaMsGothicFastPath = vita_font_info &&\n\t\tvita_font_info->Index == 0 &&\n\t\tTVP_GET_FACE_INDEX_FROM_OPTIONS(options) == 0 &&\n\t\tvita_font_info->Path == TJS_W(\"app0:default.ttf\");"
-        yuri_freetype_impl_patched_2 "${yuri_freetype_impl_patched}")
     set(yuri_freetype_set_height [=[
 void tFreeTypeFace::SetHeight(int height)
 {
@@ -4122,36 +4119,98 @@ void tFreeTypeFace::SetHeight(int height)
 ]=])
     string(REPLACE "${yuri_freetype_set_height}"
         "${yuri_freetype_set_height_vita}"
-        yuri_freetype_impl_patched_3 "${yuri_freetype_impl_patched_2}")
+        yuri_freetype_impl_patched_3 "${yuri_freetype_impl_patched}")
     string(REPLACE
         "\tif(!GetGlyphMetricsFromCharcode(code, metrics))\n\t\treturn NULL;"
         "\tif(!GetGlyphMetricsFromCharcode(code, metrics))\n\t\treturn NULL;\n\t// FT_Render_Glyph and bitmap normalization mutate the slot. It may be\n\t// consumed by this call, but must never survive as a prepared load.\n\tInvalidatePreparedGlyph();"
         yuri_freetype_impl_patched_4 "${yuri_freetype_impl_patched_3}")
-    string(REPLACE
-        "bool tFreeTypeFace::GetGlyphSizeFromCharcode(tjs_char code, tGlyphMetrics & metrics)\n{\n\tif(!LoadGlyphSlotFromCharcode(code)) return false;"
-        "bool tFreeTypeFace::GetGlyphSizeFromCharcode(tjs_char code, tGlyphMetrics & metrics)\n{\n\tconst krkrvita::YuriGlyphCacheKey cache_key{\n\t\tstatic_cast<std::uint32_t>(code),\n\t\tstatic_cast<std::uint32_t>(Options),\n\t\tstatic_cast<std::int32_t>(Height)};\n\tif(UseVitaMsGothicFastPath && SizeInitialized &&\n\t\tGlyphMetricsCache.find(cache_key, metrics))\n\t\treturn true;\n\n\t// Preserve upstream retry semantics: a failed FT_Load_Glyph may be a\n\t// transient stream or allocation error, not a stable missing character.\n\tif(!LoadGlyphSlotFromCharcode(code)) return false;"
-        yuri_freetype_impl_patched_5a "${yuri_freetype_impl_patched_4}")
-    string(REPLACE
-        "\tmetrics.CellIncY = FT_PosToInt( FTFace->glyph->metrics.vertAdvance );\n\n\treturn true;"
-        "\tmetrics.CellIncY = FT_PosToInt( FTFace->glyph->metrics.vertAdvance );\n\t// Preserve Yuri's original rounded horizontal/vertical advance exactly.\n\t// Only successful loads at a successfully initialized size are cached;\n\t// failures must remain retryable.\n\tif(UseVitaMsGothicFastPath && SizeInitialized)\n\t\tGlyphMetricsCache.store(cache_key, metrics);\n\n\treturn true;"
-        yuri_freetype_impl_patched_5 "${yuri_freetype_impl_patched_5a}")
+    set(yuri_freetype_glyph_size_head [=[
+bool tFreeTypeFace::GetGlyphSizeFromCharcode(tjs_char code, tGlyphMetrics & metrics)
+{
+	if(!LoadGlyphSlotFromCharcode(code)) return false;
+]=])
+    set(yuri_freetype_glyph_size_vita [=[
+bool tFreeTypeFace::GetGlyphSizeFromCharcode(tjs_char code, tGlyphMetrics & metrics)
+{
+	krkrvita::FreeTypeGlyphMetrics glyph;
+	if(!GetCachedGlyphMetrics(code, glyph)) return false;
+]=])
+    krkrvita_require_replace(yuri_freetype_impl_patched_4
+        "${yuri_freetype_glyph_size_head}" "${yuri_freetype_glyph_size_vita}")
+    set(yuri_freetype_glyph_size_tail [=[
+	metrics.CellIncY = FT_PosToInt( FTFace->glyph->metrics.vertAdvance );
+
+	return true;
+}
+]=])
+    set(yuri_freetype_glyph_cache [=[
+
+krkrvita::YuriGlyphCacheKey tFreeTypeFace::GlyphCacheKey(tjs_char code) const
+{
+	return {static_cast<std::uint32_t>(code), static_cast<std::uint32_t>(Options),
+		static_cast<std::int32_t>(Height),
+		static_cast<tGenericFreeTypeFace*>(Face)->view->entry->serial};
+}
+
+bool tFreeTypeFace::GetTextMetricState(tjs_uint64 &state) const
+{
+	std::lock_guard<std::recursive_mutex> font_lock(krkrvita::freetype_mutex());
+	// A measured prefix is reusable only for the same shared face, options and
+	// initialized size. Pack all three losslessly; values that do not fit
+	// (no real option bit or pixel height does) simply opt out.
+	if(!SizeInitialized || (Options >> 20) || Height < 0 || (Height >> 12))
+		return false;
+	state = (static_cast<tjs_uint64>(
+		static_cast<tGenericFreeTypeFace*>(Face)->view->entry->serial) << 32) |
+		(static_cast<tjs_uint64>(Options) << 12) | static_cast<tjs_uint32>(Height);
+	return true;
+}
+
+// The slot metrics depend only on the shared face, the code, Options (which
+// also determine the load flags) and the initialized pixel height, so a hit
+// is exactly what a fresh load would leave in the slot.
+bool tFreeTypeFace::GetCachedGlyphMetrics(tjs_char code, krkrvita::FreeTypeGlyphMetrics &glyph)
+{
+	if(SizeInitialized &&
+		krkrvita::freetype_glyph_metrics_cache().find(GlyphCacheKey(code), glyph))
+		return true;
+	// Preserve upstream retry semantics: a failed FT_Load_Glyph may be a
+	// transient stream or allocation error, not a stable missing character.
+	if(!LoadGlyphSlotFromCharcode(code)) return false;
+	glyph = {FTFace->glyph->metrics, FTFace->glyph->advance};
+	return true;
+}
+]=])
+    krkrvita_require_replace(yuri_freetype_impl_patched_4
+        "${yuri_freetype_glyph_size_tail}"
+        "${yuri_freetype_glyph_size_tail}${yuri_freetype_glyph_cache}")
+    foreach(yuri_freetype_glyph_field
+        metrics.horiAdvance metrics.vertAdvance metrics.horiBearingX
+        metrics.horiBearingY metrics.width metrics.height advance.x advance.y)
+        krkrvita_require_replace(yuri_freetype_impl_patched_4
+            "FT_PosToInt( FTFace->glyph->${yuri_freetype_glyph_field} )"
+            "FT_PosToInt( glyph.${yuri_freetype_glyph_field} )")
+    endforeach()
+    krkrvita_require_replace(yuri_freetype_impl_patched_4
+        "\tadvancex = advancey = 0;\n\tif( !LoadGlyphSlotFromCharcode(code) )\n\t\treturn false;"
+        "\tadvancex = advancey = 0;\n\tkrkrvita::FreeTypeGlyphMetrics glyph;\n\tif( !GetCachedGlyphMetrics(code, glyph) )\n\t\treturn false;")
     string(REPLACE
         "\tFT_Error err;\n\terr = FT_Load_Glyph(FTFace, glyph_index, load_glyph_flag);"
-        "\tconst krkrvita::YuriPreparedGlyphKey prepared_key{\n\t\tstatic_cast<std::uint32_t>(code),\n\t\tstatic_cast<std::uint32_t>(glyph_index),\n\t\tstatic_cast<std::uint32_t>(Options),\n\t\tstatic_cast<std::int32_t>(Height),\n\t\tstatic_cast<std::int32_t>(load_glyph_flag)};\n\tif(UseVitaMsGothicFastPath && PreparedGlyphValid &&\n\t\tPreparedGlyphKey == prepared_key) {\n\t\tstatic bool reuse_reported = false;\n\t\tif(!reuse_reported) {\n\t\t\tkrkrvita_boot_trace(\"yuri-msgothic-prepared-slot-reused\");\n\t\t\treuse_reported = true;\n\t\t}\n\t\treturn true;\n\t}\n\tInvalidatePreparedGlyph();\n\n\tFT_Error err;\n\terr = FT_Load_Glyph(FTFace, glyph_index, load_glyph_flag);"
-        yuri_freetype_impl_patched_6 "${yuri_freetype_impl_patched_5}")
+        "\tconst krkrvita::YuriPreparedGlyphKey prepared_key{\n\t\tstatic_cast<std::uint32_t>(code),\n\t\tstatic_cast<std::uint32_t>(glyph_index),\n\t\tstatic_cast<std::uint32_t>(Options),\n\t\tstatic_cast<std::int32_t>(Height),\n\t\tstatic_cast<std::int32_t>(load_glyph_flag)};\n\tif(PreparedGlyphValid && PreparedGlyphKey == prepared_key) {\n\t\tstatic bool reuse_reported = false;\n\t\tif(!reuse_reported) {\n\t\t\tkrkrvita_boot_trace(\"yuri-msgothic-prepared-slot-reused\");\n\t\t\treuse_reported = true;\n\t\t}\n\t\treturn true;\n\t}\n\tInvalidatePreparedGlyph();\n\n\tFT_Error err;\n\terr = FT_Load_Glyph(FTFace, glyph_index, load_glyph_flag);"
+        yuri_freetype_impl_patched_6 "${yuri_freetype_impl_patched_4}")
     string(REPLACE
         "\tif( Options & TVP_TF_ITALIC ) FT_GlyphSlot_Oblique( FTFace->glyph );\n\n\treturn true;"
-        "\tif( Options & TVP_TF_ITALIC ) FT_GlyphSlot_Oblique( FTFace->glyph );\n\n\tif(UseVitaMsGothicFastPath) {\n\t\tPreparedGlyphKey = prepared_key;\n\t\tPreparedGlyphValid = true;\n\t}\n\treturn true;"
+        "\tif( Options & TVP_TF_ITALIC ) FT_GlyphSlot_Oblique( FTFace->glyph );\n\n\t// Only successful loads at a successfully initialized size are cached;\n\t// failures must remain retryable. A stream error FreeType did not report\n\t// is rethrown on return and must not leave a cached or prepared slot.\n\tif(static_cast<tGenericFreeTypeFace*>(Face)->view->entry->source->error)\n\t\treturn false;\n\tif(SizeInitialized)\n\t\tkrkrvita::freetype_glyph_metrics_cache().store(GlyphCacheKey(code),\n\t\t\t{FTFace->glyph->metrics, FTFace->glyph->advance});\n\tPreparedGlyphKey = prepared_key;\n\tPreparedGlyphValid = true;\n\treturn true;"
         yuri_freetype_impl_patched_7 "${yuri_freetype_impl_patched_6}")
     string(REPLACE
         "const FT_Outline* tFreeTypeFace::GetOulineData(tjs_char code, float &w, float &h)\n{\n\tFT_UInt glyph_index"
         "const FT_Outline* tFreeTypeFace::GetOulineData(tjs_char code, float &w, float &h)\n{\n\t// This path calls FT_Load_Glyph directly and replaces the shared slot.\n\tInvalidatePreparedGlyph();\n\tFT_UInt glyph_index"
         yuri_freetype_impl_patched_8 "${yuri_freetype_impl_patched_7}")
     foreach(yuri_freetype_fast_contract
-        "UseVitaMsGothicFastPath = vita_font_info"
         "SizeInitialized && Height == height"
-        "GlyphMetricsCache.find"
-        "Preserve Yuri's original rounded horizontal/vertical advance exactly"
+        "freetype_glyph_metrics_cache().find(GlyphCacheKey(code), glyph)"
+        "Only successful loads at a successfully initialized size are cached"
+        "view->entry->source->error)\n\t\treturn false;\n\tif(SizeInitialized)"
         "PreparedGlyphKey == prepared_key"
         "yuri-msgothic-prepared-slot-reused"
         "FT_Render_Glyph and bitmap normalization mutate the slot"
@@ -4160,7 +4219,7 @@ void tFreeTypeFace::SetHeight(int height)
             "${yuri_freetype_fast_contract}" yuri_freetype_fast_offset)
         if(yuri_freetype_fast_offset LESS 0)
             message(FATAL_ERROR
-                "Yuri MS Gothic FreeType fast-path patch no longer applies: ${yuri_freetype_fast_contract}")
+                "Yuri FreeType glyph-cache patch no longer applies: ${yuri_freetype_fast_contract}")
         endif()
     endforeach()
     krkrvita_font_cache_impl(yuri_freetype_impl_patched_8)
@@ -4223,7 +4282,7 @@ void FreeTypeFontRasterizer::GetTextExtent(tjs_char ch, tjs_int &w, tjs_int &h) 
 ]=])
     set(yuri_freetype_extent_prefix_safe [=[
 bool FreeTypeFontRasterizer::GetTextExtentCacheState(tjs_uint64 &state) const {
-	return Face && Face->GetVitaMsGothicMetricState(state);
+	return Face && Face->GetTextMetricState(state);
 }
 //---------------------------------------------------------------------------
 void FreeTypeFontRasterizer::GetTextExtent(tjs_char ch, tjs_int &w, tjs_int &h) {
@@ -4248,7 +4307,7 @@ bool FreeTypeFontRasterizer::GetTextExtentForPrefixCache(
 			extent_reported = true;
 		}
 		tjs_uint64 state;
-		return loaded && Face->GetVitaMsGothicMetricState(state);
+		return loaded && Face->GetTextMetricState(state);
 	}
 	return false;
 }

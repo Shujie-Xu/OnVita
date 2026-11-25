@@ -45,6 +45,21 @@ static std::uint64_t render(FT_Face face, int style, unsigned code) {
         mix(b.buffer[y*b.pitch+x]);
     return hash;
 }
+static FreeTypeGlyphMetrics load_metrics(FT_Face face, int style, unsigned code) {
+    const auto flags=(style&4?FT_LOAD_TARGET_MONO:FT_LOAD_NO_BITMAP) |
+        (style&8?FT_LOAD_NO_HINTING|FT_LOAD_NO_AUTOHINT:0);
+    check(!FT_Load_Glyph(face, FT_Get_Char_Index(face,code), flags));
+    if(style&1) FT_GlyphSlot_Embolden(face->glyph);
+    if(style&2) FT_GlyphSlot_Oblique(face->glyph);
+    return {face->glyph->metrics, face->glyph->advance};
+}
+static bool same(const FreeTypeGlyphMetrics& a, const FreeTypeGlyphMetrics& b) {
+    const auto& x=a.metrics; const auto& y=b.metrics;
+    return x.width==y.width && x.height==y.height && x.horiBearingX==y.horiBearingX &&
+        x.horiBearingY==y.horiBearingY && x.horiAdvance==y.horiAdvance &&
+        x.vertBearingX==y.vertBearingX && x.vertBearingY==y.vertBearingY &&
+        x.vertAdvance==y.vertAdvance && a.advance.x==b.advance.x && a.advance.y==b.advance.y;
+}
 int main(int argc,char**argv) try {
     check(argc==2);
     FT_Library library; check(!FT_Init_FreeType(&library));
@@ -55,7 +70,7 @@ int main(int argc,char**argv) try {
     check(bool(first)); const auto count=first->face->num_faces;
     for(int n=0;n<100;++n) {
         auto next=cache.acquire(library,u"file:version1",0,factory,convert);
-        check(next==first); FreeTypeSize size(next);
+        check(next==first && next->serial==first->serial); FreeTypeSize size(next);
     }
     check(files==1);
     unsigned cases=0;
@@ -81,6 +96,21 @@ int main(int argc,char**argv) try {
                 ++cases;
             }
         }
+        {
+            // Metrics recorded through one size must equal a fresh load through
+            // a size created later, as when Yuri re-creates tFreeTypeFace.
+            std::lock_guard<std::recursive_mutex> lock(freetype_mutex());
+            auto& metrics=freetype_glyph_metrics_cache();
+            for(int style:{0,1,2,3,4,8}) for(unsigned code:{32,65,77,0x3042,0x65e5,0xffff}) {
+                const YuriGlyphCacheKey key{code,static_cast<std::uint32_t>(style),13,entry->serial};
+                small.activate(); metrics.store(key,load_metrics(entry->face,style,code));
+                FreeTypeSize fresh(entry); fresh.activate(); check(!FT_Set_Pixel_Sizes(entry->face,0,13));
+                FreeTypeGlyphMetrics cached{};
+                check(metrics.find(key,cached) && same(cached,load_metrics(entry->face,style,code)));
+                check(!metrics.find({code,static_cast<std::uint32_t>(style),37,entry->serial},cached));
+                check(!metrics.find({code,static_cast<std::uint32_t>(style),13,entry->serial+1000},cached));
+            }
+        }
         auto worker=[&](FreeTypeSize& size,FT_Face reference) {
             for(int i=0;i<50;++i) {
                 std::lock_guard<std::recursive_mutex> lock(freetype_mutex());
@@ -92,7 +122,7 @@ int main(int argc,char**argv) try {
     }
     check(files==1);
     auto changed=cache.acquire(library,u"file:version2",0,factory,convert);
-    check(changed!=first && files==2);
+    check(changed!=first && changed->serial!=first->serial && files==2);
     auto ephemeral=cache.acquire(library,u"",0,factory,convert);
     auto ephemeral2=cache.acquire(library,u"",0,factory,convert);
     check(ephemeral!=ephemeral2 && files==4);
@@ -128,6 +158,6 @@ int main(int argc,char**argv) try {
     first.reset(); changed.reset(); ephemeral.reset(); ephemeral2.reset();
     cache.clear();bounded.clear();FT_Done_Library(library);
     alive.activate();check(!FT_Set_Pixel_Sizes(survivor->face,0,13));render(survivor->face,0,65);
-    std::printf("FONT_CACHE_PASS faces=%ld cases=%u repeated-creation=100 file-opens=1 size13/37 styles/metrics/pixels/owner-invalidation/two-threads/identity/custom-bypass/LRU/empty/truncated/read-error/invalid-index/live-shutdown\n",count,cases);
+    std::printf("FONT_CACHE_PASS faces=%ld cases=%u repeated-creation=100 file-opens=1 size13/37 styles/metrics/pixels/shared-metrics/owner-invalidation/two-threads/identity/custom-bypass/LRU/empty/truncated/read-error/invalid-index/live-shutdown\n",count,cases);
     return 0;
 } catch(const std::exception&e) {std::fprintf(stderr,"%s\n",e.what());return 1;}

@@ -193,15 +193,19 @@ private:
     std::array<Page, ms_gothic_page_count> pages_;
 };
 
+// face is the process-unique serial of the shared FreeType face, so a cache
+// that outlives one face object can never answer for another.
 struct YuriGlyphCacheKey {
     std::uint32_t character = 0;
     std::uint32_t options = 0;
     std::int32_t height = 0;
+    std::uint32_t face = 0;
 
     friend constexpr bool operator==(const YuriGlyphCacheKey& left,
                                      const YuriGlyphCacheKey& right) noexcept {
         return left.character == right.character &&
-               left.options == right.options && left.height == right.height;
+               left.options == right.options && left.height == right.height &&
+               left.face == right.face;
     }
 };
 
@@ -210,6 +214,7 @@ inline constexpr std::size_t yuri_glyph_cache_hash(
     std::uint32_t value = key.character * 0x9e3779b1u;
     value ^= key.options + 0x85ebca6bu + (value << 6u) + (value >> 2u);
     value ^= static_cast<std::uint32_t>(key.height) * 0xc2b2ae35u;
+    value ^= key.face * 0x27d4eb2fu;
     value ^= value >> 16u;
     return value;
 }

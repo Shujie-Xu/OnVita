@@ -337,28 +337,28 @@ require_text("${GENERATED_DIR}/FreeTypeFontRasterizer.cpp"
     "MS Gothic glyph rendering is observable inside FreeType")
 require_text("${GENERATED_DIR}/FontRasterizer.h"
     "GetTextExtentForPrefixCache(tjs_char ch, tjs_int &w, tjs_int &h) { GetTextExtent(ch, w, h); return false; }"
-    "non-MS-Gothic rasterizers opt out of growing-line prefix reuse")
+    "non-FreeType rasterizers opt out of growing-line prefix reuse")
 require_text("${GENERATED_DIR}/FreeTypeFontRasterizer.h"
     "GetTextExtentCacheState(tjs_uint64 &state) const override"
     "FreeType exposes an exact metric-state key for prefix validation")
 require_text("${GENERATED_DIR}/FreeTypeFontRasterizer.cpp"
-    "return loaded && Face->GetVitaMsGothicMetricState(state);"
-    "only successfully loaded fixed MS Gothic glyphs make a prefix reusable")
-require_text("${GENERATED_DIR}/FreeType.h"
-    "YuriGlyphMetricsCache<tGlyphMetrics, 256>"
-    "MS Gothic metrics reuse is fixed-size and per face")
+    "return loaded && Face->GetTextMetricState(state);"
+    "only successfully loaded glyphs make a prefix reusable")
+require_text("${SOURCE_DIR}/include/krkrvita/freetype_face_cache.hpp"
+    "YuriGlyphMetricsCache<FreeTypeGlyphMetrics, 2048>"
+    "glyph metrics reuse is one fixed-size table shared by every face")
 require_text("${GENERATED_DIR}/FreeType.h"
     "bool SizeInitialized = false"
     "the constructor's nominal height is not mistaken for an initialized FT size")
-require_text("${GENERATED_DIR}/FreeType.h"
-    "state = (static_cast<tjs_uint64>(Options) << 32)"
-    "the prefix key losslessly includes every FreeType option bit")
-require_text("${GENERATED_DIR}/FreeType.h"
-    "if(!UseVitaMsGothicFastPath || !SizeInitialized) return false;"
-    "prefix reuse requires fixed MS Gothic and an initialized pixel size")
 require_text("${GENERATED_DIR}/FreeType.cpp"
-    "UseVitaMsGothicFastPath = vita_font_info"
-    "glyph fast paths are selected from the authoritative fixed-path registry")
+    "(static_cast<tjs_uint64>(Options) << 12) | static_cast<tjs_uint32>(Height);"
+    "the prefix key losslessly includes the shared face, every option bit and the height")
+require_text("${GENERATED_DIR}/FreeType.cpp"
+    "if(!SizeInitialized || (Options >> 20) || Height < 0 || (Height >> 12))"
+    "prefix reuse requires an initialized pixel size and a state that packs losslessly")
+require_text("${GENERATED_DIR}/FreeType.cpp"
+    "static_cast<tGenericFreeTypeFace*>(Face)->view->entry->serial};"
+    "glyph metrics are keyed by the shared face, so they survive tFreeTypeFace re-creation")
 require_text("${GENERATED_DIR}/FreeType.cpp"
     "SizeInitialized && Height == height"
     "repeated font application does not invalidate an already initialized size")
@@ -366,23 +366,26 @@ require_text("${GENERATED_DIR}/FreeType.cpp"
     "if(SizeInitialized && Height == height) return;\n\tInvalidatePreparedGlyph();\n\tHeight = height;"
     "a real height change invalidates the prepared glyph slot without flushing metrics")
 forbid_text("${GENERATED_DIR}/FreeType.cpp"
-    "GlyphMetricsCache.clear()"
+    "freetype_glyph_metrics_cache().clear()"
     "alternating font heights must retain bounded exact-key metrics")
 require_text("${GENERATED_DIR}/FreeType.cpp"
-    "UseVitaMsGothicFastPath && SizeInitialized &&\n\t\tGlyphMetricsCache.find(cache_key, metrics)"
-    "MS Gothic measurement reads cached metrics only after size initialization")
+    "if(SizeInitialized &&\n\t\tkrkrvita::freetype_glyph_metrics_cache().find(GlyphCacheKey(code), glyph))"
+    "glyph measurement reads cached metrics only after size initialization")
 require_text("${GENERATED_DIR}/FreeType.cpp"
     "if(!LoadGlyphSlotFromCharcode(code)) return false;"
     "transient FreeType load failures remain retryable")
 forbid_text("${GENERATED_DIR}/FreeType.cpp"
-    "GlyphMetricsCache.store(cache_key, missing"
+    "freetype_glyph_metrics_cache().store(GlyphCacheKey(code), missing"
     "transient FreeType load failures must not be negative-cached")
 forbid_text("${GENERATED_DIR}/FreeType.cpp"
     "cached_success"
     "the metrics cache contains successful values only")
 require_text("${GENERATED_DIR}/FreeType.cpp"
-    "if(UseVitaMsGothicFastPath && SizeInitialized)\n\t\tGlyphMetricsCache.store(cache_key, metrics);"
+    "if(SizeInitialized)\n\t\tkrkrvita::freetype_glyph_metrics_cache().store(GlyphCacheKey(code),"
     "a failed FreeType size change can never populate the metrics cache")
+require_text("${GENERATED_DIR}/FreeType.cpp"
+    "view->entry->source->error)\n\t\treturn false;\n\tif(SizeInitialized)"
+    "a load with a deferred stream error is neither cached nor prepared")
 require_text("${GENERATED_DIR}/FreeType.cpp"
     "PreparedGlyphKey == prepared_key"
     "measure-to-render reuse requires an exact FreeType load key")
@@ -439,7 +442,7 @@ require_text("${GENERATED_DIR}/LayerBitmapImpl.cpp"
     "KAG growing lines resume after the existing exact cached string")
 require_text("${GENERATED_DIR}/LayerBitmapImpl.cpp"
     "rasterizer->GetTextExtentCacheState(metric_state)"
-    "the active MS Gothic metric state is checked before prefix reuse")
+    "the active FreeType metric state is checked before prefix reuse")
 require_text("${GENERATED_DIR}/LayerBitmapImpl.cpp"
     "measured_stably = measured_stably && glyph_stable;"
     "a missing or transient glyph load prevents stale prefix reuse")
