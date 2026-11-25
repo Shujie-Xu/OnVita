@@ -38,6 +38,7 @@ struct InputConfiguration {
 
 InputConfiguration configuration;
 std::uint32_t previous_buttons = 0;
+std::uint64_t last_sample_time = 0;
 std::uint64_t previous_tick = 0;
 bool touch_down = false;
 std::uint8_t touch_id = 0;
@@ -275,23 +276,38 @@ constexpr ButtonBinding buttons[] = {
 
 unsigned input_presses = 0;
 
-void pump_controller() {
-    SceCtrlData pad{};
-    if (sceCtrlPeekBufferPositive(0, &pad, 1) <= 0) return;
+void apply_buttons(std::uint32_t pressed) {
     // SELECT and START together return to the OnVita game list.
     constexpr std::uint32_t leave = SCE_CTRL_SELECT | SCE_CTRL_START;
-    if ((pad.buttons & leave) == leave)
+    if ((pressed & leave) == leave)
         sceAppMgrLoadExec("app0:eboot.bin", nullptr, nullptr);
-    const std::uint16_t new_pad_state = vita_pad_state(pad.buttons);
+    const std::uint16_t new_pad_state = vita_pad_state(pressed);
     pressed_pad_state |= new_pad_state & ~current_pad_state;
     current_pad_state = new_pad_state;
-    if (pad.buttons & ~previous_buttons) ++input_presses;
-    const std::uint32_t changed = pad.buttons ^ previous_buttons;
+    if (pressed & ~previous_buttons) ++input_presses;
+    const std::uint32_t changed = pressed ^ previous_buttons;
     for (const ButtonBinding& button : buttons) {
         if (changed & button.mask)
-            perform_action(binding(button.name), (pad.buttons & button.mask) != 0);
+            perform_action(binding(button.name), (pressed & button.mask) != 0);
     }
-    previous_buttons = pad.buttons;
+    previous_buttons = pressed;
+}
+
+void pump_controller() {
+    // The system keeps the last 64 samples (about a second). Every sample since
+    // the previous pump is applied in order, so a press that starts and ends
+    // while the engine is busy is still delivered.
+    std::array<SceCtrlData, 64> samples{};
+    const int count = sceCtrlPeekBufferPositive(0, samples.data(), samples.size());
+    if (count <= 0) return;
+    std::sort(samples.begin(), samples.begin() + count,
+              [](const SceCtrlData& a, const SceCtrlData& b) { return a.timeStamp < b.timeStamp; });
+    for (int index = 0; index < count; ++index) {
+        if (samples[index].timeStamp <= last_sample_time) continue;
+        apply_buttons(samples[index].buttons);
+        last_sample_time = samples[index].timeStamp;
+    }
+    const SceCtrlData& pad = samples[count - 1];
 
     if (binding("left_stick") != "mouse_cursor") return;
     std::int32_t width = 0;
@@ -410,6 +426,7 @@ void krkrvita_yuri_input_initialize(const char* profile_path) {
     set_defaults();
     load_profile(profile_path);
     previous_buttons = 0;
+    last_sample_time = 0;
     key_state.fill(false);
     key_pressed.fill(false);
     key_hold_count.fill(0);

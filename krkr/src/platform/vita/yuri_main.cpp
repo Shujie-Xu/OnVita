@@ -4,6 +4,7 @@
 #include "RenderManager.h"
 #include "krkrvita/engine_tick_pacer.hpp"
 #include "krkrvita/perf_stats.hpp"
+#include "krkrvita/tjs_profile.hpp"
 #include "krkrvita/retail_bootstrap.hpp"
 #include "krkrvita/threading_self_test.hpp"
 #include "krkrvita/vita_bitmap_allocator.hpp"
@@ -19,6 +20,7 @@
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
 #include <algorithm>
+#include <array>
 #include <exception>
 #include <cstdint>
 #include <cstdio>
@@ -99,23 +101,54 @@ struct LoopPerf {
     std::uint64_t run_us = 0, run_max_us = 0, present_us = 0;
 };
 
+using krkrvita::PerfStage;
+const std::pair<const char*, PerfStage*> perf_stages[] = {
+    {"system", &krkrvita::perf_system}, {"events", &krkrvita::perf_events},
+    {"idle", &krkrvita::perf_idle}, {"continuous", &krkrvita::perf_continuous},
+    {"update", &krkrvita::perf_update}, {"image_load", &krkrvita::perf_image_load},
+    {"archive_read", &krkrvita::perf_archive_read}, {"text", &krkrvita::perf_text},
+    {"render", &krkrvita::perf_render}, {"resampled_copy", &krkrvita::perf_resampled_copy},
+    {"expand", &krkrvita::perf_expand}, {"reduce", &krkrvita::perf_reduce}};
+constexpr std::size_t perf_stage_count = sizeof(perf_stages) / sizeof(perf_stages[0]);
+
+// Stage times before one Application::Run, to split a slow one.
+std::array<std::uint32_t, perf_stage_count> stage_micros() {
+    std::array<std::uint32_t, perf_stage_count> micros{};
+    for (std::size_t i = 0; i < perf_stage_count; ++i)
+        micros[i] = perf_stages[i].second->micros.load(std::memory_order_relaxed);
+    return micros;
+}
+
+// One Application::Run that a player notices (a quarter second or more without
+// a new frame): its stage times and the script functions with the most own time.
+void log_slow_run(std::uint64_t run_us, const std::array<std::uint32_t, perf_stage_count>& before) {
+    char message[512];
+    int length = std::snprintf(message, sizeof(message), "vita-slow run_ms=%llu",
+        static_cast<unsigned long long>(run_us / 1000));
+    for (std::size_t i = 0; i < perf_stage_count; ++i) {
+        const auto ms = (perf_stages[i].second->micros.load(std::memory_order_relaxed) - before[i]) / 1000;
+        if (ms) length += std::snprintf(message + length, sizeof(message) - length, " %s=%ums",
+                                        perf_stages[i].first, static_cast<unsigned>(ms));
+    }
+    krkrvita_boot_trace(message);
+    for (const auto& function : krkrvita::TjsProfile::instance().take_top(8)) {
+        std::snprintf(message, sizeof(message), "vita-slow-tjs own_ms=%llu total_ms=%llu calls=%u %s",
+            static_cast<unsigned long long>(function.exclusive_us / 1000),
+            static_cast<unsigned long long>(function.inclusive_us / 1000), function.calls,
+            function.name.c_str());
+        krkrvita_boot_trace(message);
+    }
+}
+
 void log_perf(LoopPerf& loop) {
-    using namespace krkrvita;
-    const std::pair<const char*, PerfStage*> stages[] = {
-        {"system", &perf_system}, {"events", &perf_events}, {"idle", &perf_idle},
-        {"continuous", &perf_continuous}, {"update", &perf_update},
-        {"image_load", &perf_image_load}, {"archive_read", &perf_archive_read},
-        {"text", &perf_text}, {"render", &perf_render},
-        {"resampled_copy", &perf_resampled_copy}, {"expand", &perf_expand},
-        {"reduce", &perf_reduce}};
     char message[512];
     int length = std::snprintf(message, sizeof(message),
-        "vita-perf loops=%u presented=%u run_ms=%llu run_max_ms=%llu present_ms=%llu",
-        loop.loops, loop.presented,
+        "vita-perf loops=%u presented=%u presses=%u run_ms=%llu run_max_ms=%llu present_ms=%llu",
+        loop.loops, loop.presented, krkrvita_yuri_input_presses(),
         static_cast<unsigned long long>(loop.run_us / 1000),
         static_cast<unsigned long long>(loop.run_max_us / 1000),
         static_cast<unsigned long long>(loop.present_us / 1000));
-    for (const auto& [name, stage] : stages)
+    for (const auto& [name, stage] : perf_stages)
         length += std::snprintf(message + length, sizeof(message) - length, " %s=%u/%ums", name,
             static_cast<unsigned>(stage->calls.exchange(0)),
             static_cast<unsigned>(stage->micros.exchange(0)) / 1000);
@@ -230,7 +263,9 @@ int main(int argc, char** argv) {
         bool thirty_second_proof_written = false;
         bool texture_recycler_proof_written = false;
         const char* perf_option = option_value(argc, argv, "-perf=");
-        krkrvita::perf_enabled = perf_option && std::string(perf_option) == "yes";
+        const std::string perf_mode = perf_option ? perf_option : "";
+        krkrvita::perf_enabled = perf_mode == "yes" || perf_mode == "script";
+        if (perf_mode == "script") krkrvita::TjsProfile::instance().start();
         LoopPerf loop_perf;
         ResponsePerf response_perf;
         unsigned presses_seen = 0;
@@ -242,6 +277,7 @@ int main(int argc, char** argv) {
                 presses_seen = krkrvita_yuri_input_presses();
                 response_perf.press(loop_started);
             }
+            const auto stages_before = stage_micros();
             const std::uint64_t run_started = sceKernelGetProcessTimeWide();
             Application->Run();
             const std::uint64_t run_finished = sceKernelGetProcessTimeWide();
@@ -254,6 +290,8 @@ int main(int argc, char** argv) {
                 if (run_us > loop_perf.run_max_us) loop_perf.run_max_us = run_us;
                 loop_perf.present_us += sceKernelGetProcessTimeWide() - run_finished;
                 response_perf.loop(sceKernelGetProcessTimeWide(), presented);
+                if (run_us >= 250000) log_slow_run(run_us, stages_before);
+                else krkrvita::TjsProfile::instance().clear();
             }
             const std::uint64_t recycled_before =
                 krkrvita_yuri_recycled_texture_count();
