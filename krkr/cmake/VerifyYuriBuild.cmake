@@ -304,10 +304,13 @@ require_text("${GENERATED_DIR}/FontImpl.cpp"
     "invalid private-font entries never become empty storage-media requests")
 require_text("${GENERATED_DIR}/FontImpl.cpp"
     "krkrvita_create_ms_gothic_pread_stream()"
-    "MS Gothic face zero uses the fixed Vita pread stream")
+    "MS Gothic uses the fixed Vita pread stream")
 require_text("${GENERATED_DIR}/FontImpl.cpp"
-    "info->Index == 0"
-    "the fast font stream cannot select another TTC face")
+    "if (info->Path == TJS_W(\"app0:default.ttf\")) {"
+    "all MS Gothic TTC faces share the fixed backing stream")
+require_text("${GENERATED_DIR}/FreeType.cpp"
+    "freetype_face_cache().acquire(FreeTypeLibrary, identity,\n            TVP_GET_FACE_INDEX_FROM_OPTIONS(options),"
+    "the shared stream cache selects the requested TTC face independently")
 require_text("${GENERATED_DIR}/FontSystem.cpp"
     "return TVPFindFont(name) != nullptr;"
     "retail addFont registrations remain visible after font-system startup")

@@ -872,6 +872,8 @@ public:
         "(FTFace->ascender-FTFace->underline_position)" "(GetAscentUnits()-FTFace->underline_position)")
     krkrvita_require_replace(yuri_freetype_header_patched_5
         "pos = FTFace->ascender * 7 * ppem" "pos = GetAscentUnits() * 7 * ppem")
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/YuriFontCache.cmake")
+    krkrvita_font_cache_header(yuri_freetype_header_patched_5)
     file(CONFIGURE
         OUTPUT "${yuri_generated_dir}/FreeType.h"
         CONTENT "${yuri_freetype_header_patched_5}"
@@ -3977,8 +3979,7 @@ void iTVPTexture2D::Release() {
 		return info->Getter(info);
 	}
 	if (info->Path.IsEmpty()) return nullptr;
-	if (info->Index == 0 &&
-		info->Path == TJS_W("app0:default.ttf")) {
+	if (info->Path == TJS_W("app0:default.ttf")) {
 		if (tTJSBinaryStream *stream =
 			krkrvita_create_ms_gothic_pread_stream()) {
 			static bool stream_reported = false;
@@ -4002,6 +4003,7 @@ void iTVPTexture2D::Release() {
     if(yuri_font_impl_patched_3 STREQUAL yuri_font_impl_patched_2)
         message(FATAL_ERROR "Yuri Vita MS Gothic pread stream patch no longer applies")
     endif()
+    krkrvita_font_cache_registry(yuri_font_impl_patched_3)
     file(CONFIGURE
         OUTPUT "${yuri_generated_dir}/FontImpl.cpp"
         CONTENT "${yuri_font_impl_patched_3}"
@@ -4115,6 +4117,7 @@ void tFreeTypeFace::SetHeight(int height)
                 "Yuri MS Gothic FreeType fast-path patch no longer applies: ${yuri_freetype_fast_contract}")
         endif()
     endforeach()
+    krkrvita_font_cache_impl(yuri_freetype_impl_patched_8)
     file(CONFIGURE
         OUTPUT "${yuri_generated_dir}/FreeType.cpp"
         CONTENT "${yuri_freetype_impl_patched_8}"
@@ -4222,6 +4225,7 @@ bool FreeTypeFontRasterizer::GetTextExtentForPrefixCache(
        yuri_freetype_rasterizer_patched_2)
         message(FATAL_ERROR "Yuri FreeType hardware proof patch no longer applies")
     endif()
+    krkrvita_font_cache_rasterizer(yuri_freetype_rasterizer_patched_5)
     file(CONFIGURE
         OUTPUT "${yuri_generated_dir}/FreeTypeFontRasterizer.cpp"
         CONTENT "${yuri_freetype_rasterizer_patched_5}"
@@ -4546,6 +4550,7 @@ void tTVPNativeBaseBitmap::GetTextSize(const ttstr & text)
         OUTPUT "${yuri_generated_dir}/LayerBitmapImpl.cpp"
         CONTENT "${yuri_layer_bitmap_impl_patched_7}"
         @ONLY NEWLINE_STYLE UNIX)
+    krkrvita_font_cache_bitmap("${yuri_generated_dir}/LayerBitmapImpl.cpp")
     list(REMOVE_ITEM yuri_visual_sources "${yuri_layer_bitmap_impl}")
     list(APPEND yuri_visual_sources
         "${yuri_generated_dir}/LayerBitmapImpl.cpp")
