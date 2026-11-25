@@ -275,13 +275,14 @@ engine for that thread is created on first use, its script raises
 `TJS::eTJSScriptError`, and nothing on the thread catches it. Logging the error
 on the PSV gave `Insufficient memory` at line 137 of the filter script, with
 124 MiB of the 128 MiB heap in use. Each filter engine takes 0.5-0.8 MiB of
-heap, and a run creates five or six. With the heap at 160 MiB, two 120-press
-runs (one each with and without the glyph metric cache below) finished without
-a crash: the heap peaked at 131-140 MiB, no small bitmap spilled into a
-memblock (ten earlier runs had), and the kernel kept at least 48 MiB free. In
-one of them a large bitmap found no memblock above the 32 MiB reserve and went
-into the heap instead, as the fallback intends. Two clean runs do not prove the
-crash is gone; it happened in three of about forty measurement runs before.
+heap, and a run creates five or six. With the heap at 160 MiB this build
+finished two 120-press runs without a crash, one with `-perf=yes` and one with
+`-perf=script`, the setting both crashed 120-press runs used: the heap peaked
+at 131 and 126 MiB, no small bitmap spilled into a memblock (ten earlier runs
+had), and the kernel kept at least 57 MiB free. In each run at least one large
+bitmap found no memblock above the 32 MiB reserve and went into the heap
+instead, as the fallback intends. Two clean runs do not prove the crash is
+gone; it happened in three of about forty measurement runs before.
 
 The lexer's reserved-word table is shared by every script engine, and TJS's
 member lookup moves a member it finds deep in a chain to the front. The filter
