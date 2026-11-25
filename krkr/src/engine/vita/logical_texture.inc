@@ -143,8 +143,12 @@ public:
     }
     bool IsStatic() override { return static_; }
     bool IsOpaque() override { return opaque_; }
+    // The shadow's pitch without expanding one: drawText asks for the pitch of
+    // every target and then draws into the physical pixels. tTVPBitmap pads a
+    // row to 4 pixels at 32 bits and to 16 at 8 bits.
     tjs_int GetPitch() const override {
-        return const_cast<tTVPSoftwareTexture2D_logical*>(this)->shadow().GetPitch();
+        if (shadow_) return shadow_->GetPitch();
+        return Format == TVPTextureFormat::Gray ? (Width + 15) / 16 * 16 : (Width + 3) / 4 * 16;
     }
     const void* GetScanLineForRead(tjs_uint row) override { return shadow().GetScanLineForRead(row); }
     void* GetScanLineForWrite(tjs_uint row) override {
