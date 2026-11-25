@@ -273,6 +273,8 @@ constexpr ButtonBinding buttons[] = {
     {SCE_CTRL_START, "start"}, {SCE_CTRL_SELECT, "select"},
 };
 
+unsigned input_presses = 0;
+
 void pump_controller() {
     SceCtrlData pad{};
     if (sceCtrlPeekBufferPositive(0, &pad, 1) <= 0) return;
@@ -283,6 +285,7 @@ void pump_controller() {
     const std::uint16_t new_pad_state = vita_pad_state(pad.buttons);
     pressed_pad_state |= new_pad_state & ~current_pad_state;
     current_pad_state = new_pad_state;
+    if (pad.buttons & ~previous_buttons) ++input_presses;
     const std::uint32_t changed = pad.buttons ^ previous_buttons;
     for (const ButtonBinding& button : buttons) {
         if (changed & button.mask)
@@ -351,8 +354,10 @@ void dispatch_touch_sample(const SceTouchData& data) {
         width, height);
     touch_x = point.x;
     touch_y = point.y;
-    if (!touch_down)
+    if (!touch_down) {
+        ++input_presses;
         krkrvita_yuri_pointer_button(true, 0, touch_x, touch_y);
+    }
     else
         krkrvita_yuri_pointer_move(touch_x, touch_y);
     touch_id = report->id;
@@ -431,6 +436,8 @@ void krkrvita_yuri_input_pump() {
     pump_touch();
     previous_tick = sceKernelGetProcessTimeWide();
 }
+
+unsigned krkrvita_yuri_input_presses() { return input_presses; }
 
 void krkrvita_yuri_input_shutdown() {
     if (!touch_reader_started) return;

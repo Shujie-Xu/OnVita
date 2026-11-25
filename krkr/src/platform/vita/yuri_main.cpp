@@ -18,6 +18,7 @@
 #include <psp2/power.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
+#include <algorithm>
 #include <exception>
 #include <cstdint>
 #include <cstdio>
@@ -122,6 +123,52 @@ void log_perf(LoopPerf& loop) {
     loop = {};
 }
 
+// What a player sees after a button press or touch, for -perf=yes: when the
+// first changed frame appears, when frames stop changing (none for a second),
+// how many frames came in between and the longest wait between two of them.
+// A press is seen at the start of the next loop iteration, so a long
+// Application::Run delays it by up to run_max_ms before this clock starts.
+class ResponsePerf {
+public:
+    void press(std::uint64_t now) {
+        finish();
+        active_ = true;
+        pressed_ = last_ = now;
+        first_ = 0;
+        frames_ = 0;
+        longest_gap_ = 0;
+    }
+    void loop(std::uint64_t now, bool presented) {
+        if (!active_) return;
+        if (presented) {
+            if (!first_) first_ = now;
+            longest_gap_ = std::max(longest_gap_, now - last_);
+            last_ = now;
+            ++frames_;
+        } else if (now - last_ >= (first_ ? 1000000u : 15000000u)) {
+            finish();
+        }
+    }
+
+private:
+    void finish() {
+        if (!active_) return;
+        active_ = false;
+        char message[192];
+        const auto ms = [](std::uint64_t us) { return static_cast<unsigned long long>(us / 1000); };
+        std::snprintf(message, sizeof(message),
+            "vita-response first_frame_ms=%lld settled_ms=%llu frames=%u fps=%.1f longest_gap_ms=%llu",
+            first_ ? static_cast<long long>(ms(first_ - pressed_)) : -1LL, ms(last_ - pressed_),
+            frames_, frames_ > 1 ? (frames_ - 1) * 1e6 / double(last_ - first_) : 0.0,
+            ms(longest_gap_));
+        krkrvita_boot_trace(message);
+    }
+
+    bool active_ = false;
+    std::uint64_t pressed_ = 0, first_ = 0, last_ = 0, longest_gap_ = 0;
+    unsigned frames_ = 0;
+};
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -185,10 +232,16 @@ int main(int argc, char** argv) {
         const char* perf_option = option_value(argc, argv, "-perf=");
         krkrvita::perf_enabled = perf_option && std::string(perf_option) == "yes";
         LoopPerf loop_perf;
+        ResponsePerf response_perf;
+        unsigned presses_seen = 0;
         std::uint64_t next_perf_log = 5u * 1000u * 1000u;
         while (!Application->IsTarminate()) {
             const std::uint64_t loop_started = sceKernelGetProcessTimeWide();
             krkrvita_yuri_input_pump();
+            if (krkrvita::perf_enabled && krkrvita_yuri_input_presses() != presses_seen) {
+                presses_seen = krkrvita_yuri_input_presses();
+                response_perf.press(loop_started);
+            }
             const std::uint64_t run_started = sceKernelGetProcessTimeWide();
             Application->Run();
             const std::uint64_t run_finished = sceKernelGetProcessTimeWide();
@@ -200,6 +253,7 @@ int main(int argc, char** argv) {
                 loop_perf.run_us += run_us;
                 if (run_us > loop_perf.run_max_us) loop_perf.run_max_us = run_us;
                 loop_perf.present_us += sceKernelGetProcessTimeWide() - run_finished;
+                response_perf.loop(sceKernelGetProcessTimeWide(), presented);
             }
             const std::uint64_t recycled_before =
                 krkrvita_yuri_recycled_texture_count();
