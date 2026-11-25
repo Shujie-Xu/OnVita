@@ -663,6 +663,24 @@ foreach(KRKRVITA_TJS_NATIVE_CALL IN ITEMS
 endforeach()
 file(WRITE "${KRKRVITA_YURI_TJS_GENERATED_DIR}/tjsNative.cpp" "${KRKRVITA_TJS_NATIVE_PATCHED}")
 
+# The low-memory tier the Vita falls into sets TJSObjectHashBitsLimit to 0, so
+# every object, the global one included, keeps its members in one chain and a
+# lookup walks it. Lifting the limit gives each small object a table of empty
+# slots and exhausts the 128 MiB newlib heap. The periodic rehash instead sizes
+# a table at two to four members per bucket: members beyond a bucket's first are
+# chain nodes either way, so this costs about what the one chain does, and
+# objects with fewer than four members keep their single bucket.
+file(READ "${KRKRVITA_YURI_TJS_GENERATED_DIR}/tjsObject.cpp" KRKRVITA_TJS_OBJECT_TEXT)
+string(REPLACE
+    "\ttjs_int newhashbits = r + ((0xffffaa50 >> v) &0x03) + 2;\n\tif(newhashbits > TJSObjectHashBitsLimit) newhashbits = TJSObjectHashBitsLimit;\n"
+    "\t(void)r;\n\ttjs_int newhashbits = 0;\n\twhile((tjs_int(4) << newhashbits) <= requestcount && newhashbits < 30) ++newhashbits;\n\tif(newhashbits > 0) {\n\t\tstatic bool grown_reported = false;\n\t\tif(!grown_reported) { krkrvita_boot_trace(\"yuri-tjs-hash-grown\"); grown_reported = true; }\n\t}\n"
+    KRKRVITA_TJS_OBJECT_PATCHED "${KRKRVITA_TJS_OBJECT_TEXT}")
+if(KRKRVITA_TJS_OBJECT_PATCHED STREQUAL KRKRVITA_TJS_OBJECT_TEXT)
+    message(FATAL_ERROR "Yuri object hash sizing patch no longer applies")
+endif()
+file(WRITE "${KRKRVITA_YURI_TJS_GENERATED_DIR}/tjsObject.cpp"
+    "#include \"krkrvita/retail_bootstrap.hpp\"\n${KRKRVITA_TJS_OBJECT_PATCHED}")
+
 include(cmake/YuriVmPaths.cmake)
 
 file(GLOB KRKRVITA_YURI_TJS_SOURCES CONFIGURE_DEPENDS
