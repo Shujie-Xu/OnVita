@@ -114,7 +114,10 @@ writes back with the same box filter and frees it. While it exists the bitmap
 costs its full logical size plus the reduced size; a plugin that keeps a
 buffer pointer across render operations reads a released shadow. `getMainPixel`
 and `setMainPixel` address the physical pixel under the logical point
-without a shadow. Detail finer than one physical pixel is lost: a pixel set
+without a shadow. Asking only for the pitch does not expand one: `drawText`
+does that for every target before drawing into the physical pixels, and on a
+1920x648 RIDDLE JOKER layer the expansion cost about 70 ms per call, 3 s in
+one step. Detail finer than one physical pixel is lost: a pixel set
 and read back through the shadow round-trips, but after the next render it
 reads the box average of its block.
 
@@ -245,6 +248,32 @@ emptied (981,640 bytes in the run that traced it); the other logged a script
 exception while resizing a layer. A small bitmap that the heap refuses now goes to a memblock as well. The
 two runs measured with that change had no failed allocation, so the fallback
 itself has not run on the PSV yet.
+
+The same detection puts the Vita in Kirikiri's lowest memory tier, which also
+caps every TJS object's member table at one bucket (`TJSObjectHashBitsLimit
+= 0`): each member lookup walks a chain through all of the object's members.
+Lifting the cap to the desktop default gave every small object a table of empty
+slots and ran the heap out (`std::bad_alloc` within 30 advances). Instead the
+periodic rehash sizes each table at two to four members per bucket, which
+costs about what the chain does, and objects with fewer than four members
+keep one bucket. The heap peak over 120 advances stayed within 1 MiB of the
+build before.
+
+Measured on the PSV (RIDDLE JOKER, 30 advances 3 s apart, two runs each, PR 47
+build first): frames presented 946-992 → 1040-1049; first frame after a press
+153 ms → 133 ms (median); longest gap after a press 0.94-1.02 s → 0.90-0.91 s
+(median); text frame rate 10.8-11.6 → 11.3-13.1 (median); shadow expansions
+about 850 → 23. Over 120 advances (one run each) presses with a gap over 2 s
+went from 8 to 4. Screenshots every third press match the PR 47 build through
+press 24; the PR 47 run crashed before press 27 (below), so later lines were
+not compared.
+
+Long runs on both builds sometimes end in `C2-12828-1`: the audio decode
+thread reads a voice through the XP3 extraction filter, the filter's script
+engine for that thread is created on first use, its script raises
+`TJS::eTJSScriptError`, and nothing on the thread catches it. It happened once
+in each build here (a screenshot run of the PR 47 build and a profiled 120-press
+run of this one); the cause of the script error is not known yet.
 
 ---
 
