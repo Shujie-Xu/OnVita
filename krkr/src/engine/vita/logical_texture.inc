@@ -43,7 +43,7 @@ public:
     // Resized or copy-on-write copy; the overlapping area keeps its content.
     static iTVPTexture2D* copy(unsigned w, unsigned h, iTVPTexture2D* source) {
         auto* logical = dynamic_cast<tTVPSoftwareTexture2D_logical*>(source);
-        const auto scale = logical ? logical->scale_ : krkrvita::bitmap_scale();
+        const auto scale = logical ? logical->scale() : krkrvita::bitmap_scale();
         if (!scale.reduced() || source->GetFormat() == TVPTextureFormat::RGB) return nullptr;
         auto* texture = new tTVPSoftwareTexture2D_logical(w, h, source->GetFormat(), scale, false);
         const tTVPRect area(0, 0, std::min(w, source->GetWidth()), std::min(h, source->GetHeight()));
@@ -93,10 +93,29 @@ public:
         return texture.release();
     }
 
-    const krkrvita::BitmapScale& scale() const { return scale_; }
+    // A bitmap made while the canvas had another size (the primary layer before the game sets its
+    // resolution) moves to the current scale when it is next used, so drawing it onto bitmaps
+    // made since is a 1:1 copy instead of a resample every time. A reduced bitmap stays reduced
+    // when the canvas no longer needs it, since its detail is already gone.
+    void follow_canvas() {
+        const auto current = krkrvita::bitmap_scale();
+        if (!current.reduced() || current == scale_) return;
+        auto& pixels = shadow();
+        scale_ = current;
+        storage_.reset(new tTVPSoftwareTexture2D(nullptr, 0, scale_.size(Width), scale_.size(Height), Format));
+        reduce(pixels.GetScanLineForRead(0), pixels.GetPitch(), tTVPRect(0, 0, Width, Height));
+        shadow_.reset();
+        shadow_written_ = false;
+    }
+
+    const krkrvita::BitmapScale& scale() {
+        follow_canvas();
+        return scale_;
+    }
 
     // The pixels render operations use; folds a held logical shadow back first.
     tTVPSoftwareTexture2D* physical() {
+        follow_canvas();
         if (shadow_) {
             if (shadow_written_)
                 reduce(shadow_->GetScanLineForRead(0), shadow_->GetPitch(), tTVPRect(0, 0, Width, Height));

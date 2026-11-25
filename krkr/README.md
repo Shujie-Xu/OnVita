@@ -81,10 +81,16 @@ The scale boundary is the software render manager
 and plugins and keeps only the physical pixels. `OperateRect`,
 `OperateTriangles` and `OperatePerspective` map their logical rectangles and
 points onto those pixels, so copy, stretch, affine, operate, fill, colour,
-piled copy, transitions, provinces and masks need no per-call code. An input
-stored at another scale than the target is resampled into a temporary tile of
-the destination size. Loaded images and JPEGs are decoded straight to the
-reduced size, and the window presents the physical surface. Text is laid out
+piled copy, transitions, provinces and masks need no per-call code. The scale
+follows the canvas: a bitmap made while the canvas had another size (RIDDLE
+JOKER creates 34 of them, full-screen layers included, while its primary layer
+is 1920x1440 for 0.9 s before it becomes 1920x1080) is reduced again to the
+current scale the next time it is used, once, instead of being resampled on
+every draw. A reduced bitmap stays reduced if the canvas later fits the
+display. An input still stored at another scale than the target is resampled
+into a temporary tile of the destination size. Loaded images and JPEGs are
+decoded straight to the reduced size, and the window presents the physical
+surface. Text is laid out
 and rasterised at the physical font size and blended into the physical pixels;
 `getTextWidth` and other metrics stay logical.
 
@@ -117,9 +123,21 @@ Verification:
 - `tests/fixtures/logical-bitmaps/startup.tjs` is the same scene as a TJS
   project for the engine; it records its checks in the data directory. It
   needs a Vita build to run.
-- Vita: the engine compiles and links with VitaSDK. It has not been run in
-  Vita3K or on hardware with this change; memory and timing on the Vita are
-  not measured.
+- Vita: the engine compiles and links with VitaSDK 2026.08.
+- PSV, one scenario (RIDDLE JOKER, cold start, New Game, 30 dialogue advances
+  3 s apart, default CPU clock), measured with the `-perf=yes` stage timers
+  of the `claude/krkr-perf` branch plus a temporary counter of draws between
+  bitmaps of different scales; three runs without the change, two with it.
+  Those draws went from 665-746 (4.0-4.2 s) to none, all rendering from
+  10.8-11.3 s to 8.7-8.8 s, and busy event-loop time from 67.3-68.2 s to
+  65.5-65.7 s. Boot to the title and to the first line took as long as before
+  (205 s and 71 s). The final screens are identical, also with this branch
+  built without the timers. The remaining 2.9 s of resampled copies are
+  rectangles whose reduced source and target round to sizes one pixel apart. Memory was not measured: by the sizes involved, each
+  1920x1440 layer moved from 17/45 to 1/2 grows from 1.6 MB to 2.8 MB, and
+  holds a logical-size shadow (11 MB) while it is reduced again. The host
+  harness above was not rerun for this change: built with GCC on macOS it
+  crashes in its font stub with or without it.
 
 ---
 
