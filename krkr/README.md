@@ -68,6 +68,18 @@ The test executable also accepts `--self-test` or
 
 The rest of this file is the upstream README.
 
+## Logs
+
+`ux0:data/krkrvita/engine.log` receives every engine log line, including the KAG
+parser's scenario lines, macros and calls, which are logged for every game.
+Lines are kept in memory and a background thread appends them to the file every
+200 ms; important lines and message boxes are written at once. After a crash the
+last 200 ms of ordinary lines can be missing. `boot-status.txt` in the same
+directory is still written synchronously, one stage per line.
+
+Desktop check of the sink against stubbed Vita calls: 400,000 lines from two
+threads arrived complete and in order in 15 writes. Not measured on a Vita.
+
 ## Reduced-resolution bitmaps
 
 A game whose canvas is larger than the 960x544 display stores every bitmap at

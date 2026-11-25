@@ -174,8 +174,6 @@ int main(int argc, char** argv) {
 
         krkrvita_boot_trace("yuri-event-loop-entered");
         const std::uint64_t event_loop_started = sceKernelGetProcessTimeWide();
-        const char* force_log = option_value(argc, argv, "-forcelog=");
-        const bool memory_logging = force_log && std::string(force_log) == "yes";
         std::uint64_t next_memory_log = 0;
         bool five_second_proof_written = false;
         bool thirty_second_proof_written = false;
@@ -209,7 +207,7 @@ int main(int argc, char** argv) {
             }
             const std::uint64_t elapsed =
                 sceKernelGetProcessTimeWide() - event_loop_started;
-            if (memory_logging && elapsed >= next_memory_log) {
+            if (elapsed >= next_memory_log) {
                 log_memory(elapsed);
                 next_memory_log = elapsed + 5u * 1000u * 1000u;
             }

@@ -1269,13 +1269,13 @@ require_text_count("${GENERATED_DIR}/KAGParser.cpp"
     "Vita routes every KAG simple scenario-log gate through release policy")
 require_text_count("${GENERATED_DIR}/KAGParser.cpp"
     "krkrvita::vita_kag_should_emit_log(DebugLevel, tkdlVerbose)" 4
-    "Vita disables every KAG verbose per-tag log gate")
+    "Vita routes every KAG verbose per-tag log gate through the log policy")
 forbid_text("${GENERATED_DIR}/KAGParser.cpp"
     "if(DebugLevel >= tkdlVerbose)"
     "raw KAG verbose gates bypass the Vita log policy")
 require_text("${GENERATED_DIR}/KAGParser.cpp"
-    "krkrvita_boot_trace(\"yuri-kag-debug-log-disabled\")"
-    "the disabled KAG debug-log policy is observable on hardware")
+    "krkrvita_boot_trace(\"yuri-kag-debug-log-verbose\")"
+    "the KAG debug-log policy is observable on hardware")
 require_text("${GENERATED_DIR}/KAGParser.cpp"
     "krkrvita::assemble_kag_inline_script<tjs_char>"
     "KAG inline scripts use bounded pre-sized assembly")
@@ -1294,8 +1294,8 @@ require_text("${GENERATED_DIR}/KAGParser.cpp"
     "yuri-kag-large-inline-execution-complete"
     "large KAG inline execution completion is observable on hardware")
 require_text("${SOURCE_DIR}/include/krkrvita/kag_log_policy.hpp"
-    "return 0;"
-    "the release KAG policy disables debug diagnostics")
+    "return 2;"
+    "the KAG policy logs every game at tkdlVerbose")
 require_text("${SOURCE_DIR}/src/platform/vita/yuri_pvr.cpp"
     "krkrvita_boot_trace(\"yuri-direct-texture-fallback\")"
     "unsupported direct textures fall back observably to Yuri's bitmap loaders")
