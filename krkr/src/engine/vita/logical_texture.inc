@@ -11,6 +11,7 @@ class tTVPSoftwareTexture2D_logical : public iTVPSoftwareTexture2D {
     int bytes() const { return Format == TVPTextureFormat::Gray ? 1 : 4; }
     tTVPSoftwareTexture2D& shadow() {
         if (!shadow_) {
+            krkrvita::PerfTimer timer(&krkrvita::perf_expand);
             shadow_.reset(new tTVPSoftwareTexture2D(nullptr, 0, Width, Height, Format));
             krkrvita::expand_pixels(storage_->GetScanLineForRead(0), storage_->GetPitch(),
                 bytes(), Width, Height, shadow_->GetScanLineForWrite(0), shadow_->GetPitch(), scale_);
@@ -126,6 +127,7 @@ public:
     }
 
     void reduce(const void* pixels, int pitch, const tTVPRect& rect) {
+        krkrvita::PerfTimer timer(&krkrvita::perf_reduce);
         krkrvita::reduce_pixels(pixels, pitch, bytes(), rect.left, rect.top, rect.right, rect.bottom,
             storage_->GetScanLineForWrite(0), storage_->GetPitch(), scale_);
     }
@@ -245,9 +247,17 @@ static bool TVPOperateLogicalRect(iTVPRenderManager* manager, iTVPRenderMethod* 
         source.right = source.left + rect.get_width();
         source.bottom = source.top + rect.get_height();
     }
-    if (rect.get_width() > 0 && rect.get_height() > 0)
+    if (rect.get_width() > 0 && rect.get_height() > 0) {
+        const bool resampled = inputs.size() == 1 &&
+            inputs[0].second.get_width() == destination.get_width() &&
+            inputs[0].second.get_height() == destination.get_height() &&
+            (mapped[0].second.get_width() != rect.get_width() ||
+             mapped[0].second.get_height() != rect.get_height());
+        krkrvita::PerfTimer render(&krkrvita::perf_render);
+        krkrvita::PerfTimer copy(resampled ? &krkrvita::perf_resampled_copy : nullptr);
         manager->OperateRect(method, TVPPhysicalTexture(target), TVPPhysicalTexture(reference), rect,
                              tRenderTexRectArray(mapped, inputs.size()));
+    }
     return true;
 }
 
@@ -267,6 +277,7 @@ static bool TVPOperateLogicalQuads(iTVPRenderManager* manager, iTVPRenderMethod*
     tRenderTexQuadArray::Element source[] = {{TVPPhysicalTexture(inputs[0].first), mapped.data() + points}};
     iTVPTexture2D* physical = TVPPhysicalTexture(target);
     const tTVPRect rect = TVPPhysicalRect(clip, target_scale);
+    krkrvita::PerfTimer render(&krkrvita::perf_render);
     if (Perspective)
         manager->OperatePerspective(method, count, physical, TVPPhysicalTexture(reference), rect, mapped.data(), source);
     else

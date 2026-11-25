@@ -139,6 +139,26 @@ Verification:
   harness above was not rerun for this change: built with GCC on macOS it
   crashes in its font stub with or without it.
 
+## Stage timers
+
+Start the engine with `-perf=yes` (one line in the game folder's `krkr_args`)
+and `ux0:data/krkrvita/boot-status.txt` gets a line every five seconds:
+
+```text
+vita-perf loops=300 presented=120 run_ms=4200 run_max_ms=350 present_ms=300 render=5200/2900ms resampled_copy=800/700ms expand=6/40ms reduce=6/90ms
+```
+
+`loops` and `presented` count event-loop iterations and presented frames,
+`run_ms` and `run_max_ms` are the total and the longest `Application::Run`
+(script, timers and compositing), `present_ms` the upload and presentation. The
+other fields are calls/time on reduced bitmaps: all render operations, the 1:1
+copies among them whose reduced source and target rectangles differ in size
+and are resampled, expanding a bitmap for direct pixel access, and reducing
+logical pixels (loaded images and written shadows). A game whose canvas fits
+the display has no reduced bitmaps, so these stay zero. Without the option each
+timed stage costs one branch. The line above shows the format; its numbers are
+not measurements.
+
 ---
 
 # Kirikiri Vita
