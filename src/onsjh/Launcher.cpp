@@ -1105,7 +1105,7 @@ std::vector<std::string> Launcher::gameArgs() const
     if (isKirikiri(games[selected].dir)){
         std::string dir = games[selected].dir;
         dir.insert(dir.find(':') + 1, "/"); // Kirikiri wants ux0:/onsemu, not ux0:onsemu
-        std::vector<std::string> args = {KIRIKIRI_ARG, dir, "-datapath=" + dir + "/savedata/", "-debugwin=no", "-krkrprofile=app0:krkr.ini", "-forcelog=yes"};
+        std::vector<std::string> args = {KIRIKIRI_ARG, dir, "-datapath=" + dir + "/savedata/", "-debugwin=no", "-krkrprofile=app0:krkr.ini"};
         // Extra engine options for this game, separated by whitespace.
         if (FILE *file = fopen((games[selected].dir + "/krkr_args").c_str(), "r")){
             char option[256];
