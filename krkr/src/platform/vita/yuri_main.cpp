@@ -36,14 +36,10 @@ extern bool TVPStartupSuccess;
 extern "C" std::uint64_t krkrvita_yuri_recycled_texture_count();
 
 // VitaSDK otherwise reserves a fixed 128 MiB newlib heap and a 256 KiB main
-// stack. ATTRIBUTE2=12 supplies the expanded application budget. Large decoded
-// game images use independently reclaimable cached USER_RW memblocks; the
-// 80 MiB VitaGL threshold keeps 64 MiB available for them plus 16 MiB for
-// non-bitmap allocations outside both fixed pools. The larger stack is a real
-// Vita process parameter:
-// Kirikiri's nested
-// script/render error path exceeded the default stack while reporting an
-// allocation failure on hardware.
+// stack. ATTRIBUTE2=12 supplies the expanded application budget; see
+// vita_memory_budget.hpp for how it is split. The larger stack is a real Vita
+// process parameter: Kirikiri's nested script/render error path exceeded the
+// default stack while reporting an allocation failure on hardware.
 extern "C" {
 unsigned int _newlib_heap_size_user =
     static_cast<unsigned int>(krkrvita::kVitaNewlibHeapBytes);

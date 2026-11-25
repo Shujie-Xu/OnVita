@@ -241,8 +241,9 @@ event empties the cache before the retry. Screenshots 4 s after each of 12
 presses, with and without the cache, show the same lines identically.
 
 Bitmaps of 1 MiB or more go to USER_RW memblocks, smaller ones to the fixed
-128 MiB newlib heap, which is nearly full during play (about 122 MiB used in
-every run) while the kernel still has about 110 MiB free. In two of three runs
+newlib heap. At VitaSDK's default 128 MiB the heap was nearly full during play
+(121-125 MiB used in every run) while the kernel never had less than 80 MiB
+free, so the heap is now 160 MiB (the crash below). In two of three runs
 with the cache, a bitmap failed in the heap and again after the cache was
 emptied (981,640 bytes in the run that traced it); the other logged a script
 exception while resizing a layer. A small bitmap that the heap refuses now goes to a memblock as well. The
@@ -268,12 +269,40 @@ went from 8 to 4. Screenshots every third press match the PR 47 build through
 press 24; the PR 47 run crashed before press 27 (below), so later lines were
 not compared.
 
-Long runs on both builds sometimes end in `C2-12828-1`: the audio decode
+Long runs on both builds sometimes ended in `C2-12828-1`: the audio decode
 thread reads a voice through the XP3 extraction filter, the filter's script
 engine for that thread is created on first use, its script raises
-`TJS::eTJSScriptError`, and nothing on the thread catches it. It happened once
-in each build here (a screenshot run of the PR 47 build and a profiled 120-press
-run of this one); the cause of the script error is not known yet.
+`TJS::eTJSScriptError`, and nothing on the thread catches it. Logging the error
+on the PSV gave `Insufficient memory` at line 137 of the filter script, with
+124 MiB of the 128 MiB heap in use. Each filter engine takes 0.5-0.8 MiB of
+heap, and a run creates five or six. With the heap at 160 MiB this build
+finished two 120-press runs without a crash, one with `-perf=yes` and one with
+`-perf=script`, the setting both crashed 120-press runs used: the heap peaked
+at 131 and 126 MiB, no small bitmap spilled into a memblock (ten earlier runs
+had), and the kernel kept at least 57 MiB free. In each run at least one large
+bitmap found no memblock above the 32 MiB reserve and went into the heap
+instead, as the fallback intends. Two clean runs do not prove the crash is
+gone; it happened in three of about forty measurement runs before.
+
+The lexer's reserved-word table is shared by every script engine, and TJS's
+member lookup moves a member it finds deep in a chain to the front. The filter
+engines compile on reader threads while the main thread compiles too, so the
+lexer now looks words up without reordering (found by reading the source; not
+seen on the PSV).
+
+Glyph metrics (advance and draw rect) are cached in one process-wide table of
+2048 entries (120 KiB, outside the heap), keyed by the shared FreeType face,
+the character, the face options and the pixel height. Before, only the
+bundled MS Gothic face had a per-face cache, `getGlyphDrawRect` had none, and
+the rasterizer recreates its face whenever the font name changes, which threw
+that cache away. A hit returns what a fresh `FT_Load_Glyph` leaves in the slot,
+and the original rounding applies to it; failed loads are not cached. Measured
+on the PSV (30 presses, two runs each, PR 48 build first): text frame rate
+11.1-11.5 → 12.9-13.5 (median), longest gap after a press 898-959 ms →
+825-844 ms (median), presses with a gap over 2 s 1 and 1 → 0 and 0. With the
+heap change as well: 12.4-13.4 fps, 809-841 ms, 1 and 0. Screenshots every
+third press match the build before these changes except the voice playback
+bar.
 
 ---
 

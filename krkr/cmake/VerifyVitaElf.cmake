@@ -119,9 +119,9 @@ foreach(symbol IN LISTS presenter_forbidden)
     endif()
 endforeach()
 
-# VitaSDK's weak default is a fixed 128 MiB heap, which cannot hold Yuri's
-# retail engine graph for 1280x960 titles. The override must be a strong
-# initialized datum in the executable, not another weak declaration.
+# VitaSDK's weak default is a fixed 128 MiB heap, which a retail title fills
+# during play. The override must be a strong initialized datum in the
+# executable, not another weak declaration.
 string(REGEX MATCH "(^|\n)[0-9A-Fa-f]+ [Dd] _newlib_heap_size_user(\n|$)"
     strong_newlib_heap "${symbols}")
 if(NOT strong_newlib_heap)

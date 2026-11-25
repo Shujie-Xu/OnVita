@@ -9,7 +9,13 @@ namespace krkrvita {
 // scripts, TJS objects, SQLite, FreeType and every bitmap below the memblock
 // threshold. Large Kirikiri surfaces deliberately do not live here: they use
 // independently reclaimable USER_RW memblocks instead.
-inline constexpr std::size_t kVitaNewlibHeapBytes = 128u * 1024u * 1024u;
+//
+// At 128 MiB, VitaSDK's default, a retail title used 121-125 MiB of it
+// during play, small bitmaps spilled into memblocks, and a script engine the XP3
+// filter built on an audio thread failed with "Insufficient memory", which
+// aborts the app. The kernel never had less than 80 MiB free in those runs, so
+// the heap takes 32 MiB more and bitmap memblocks keep the rest.
+inline constexpr std::size_t kVitaNewlibHeapBytes = 160u * 1024u * 1024u;
 
 // vglInitExtended's fourth parameter is the free USER_RW the application keeps,
 // not the size of VitaGL's pool: VitaGL claims everything above it. Verified in

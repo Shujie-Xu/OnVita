@@ -1,6 +1,7 @@
 #pragma once
 
 #include "krkrvita/font_metrics.hpp"
+#include "krkrvita/ms_gothic_fast_path.hpp"
 #include <cstdint>
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -32,7 +33,14 @@ struct FreeTypeSource {
     std::exception_ptr error;
 };
 
+inline std::uint32_t next_freetype_face_serial() {
+    std::lock_guard<std::recursive_mutex> lock(freetype_mutex());
+    static std::uint32_t serial = 0;
+    return ++serial;
+}
+
 struct FreeTypeCachedFace {
+    const std::uint32_t serial = next_freetype_face_serial();
     FT_Library library;
     std::shared_ptr<FreeTypeSource> source;
     FT_StreamRec stream{};
@@ -173,6 +181,21 @@ public:
 
 inline FreeTypeFaceCache& freetype_face_cache() {
     static FreeTypeFaceCache cache;
+    return cache;
+}
+
+// The glyph slot values Yuri reads to measure a glyph, captured after
+// FT_Load_Glyph and the bold/italic transforms.
+struct FreeTypeGlyphMetrics {
+    FT_Glyph_Metrics metrics;
+    FT_Vector advance;
+};
+
+// One process-wide table bounds memory however many faces are alive and lets
+// a face's metrics outlive the Yuri objects that come and go around it. Keys
+// carry the shared face's serial, which is never reused.
+inline YuriGlyphMetricsCache<FreeTypeGlyphMetrics, 2048>& freetype_glyph_metrics_cache() {
+    static YuriGlyphMetricsCache<FreeTypeGlyphMetrics, 2048> cache;
     return cache;
 }
 

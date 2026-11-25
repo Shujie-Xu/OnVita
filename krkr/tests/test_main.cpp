@@ -512,6 +512,9 @@ void test_ms_gothic_fast_path_primitives() {
     check(!metrics_cache.find(YuriGlyphCacheKey{0x4ffbu, 0x20000u, 28},
                               found),
           "MS Gothic metrics cache accepted a different glyph key");
+    check(!metrics_cache.find(YuriGlyphCacheKey{0x4ffau, 0x20000u, 28, 1},
+                              found),
+          "glyph metrics cache answered for a different shared face");
 
     // Font tags alternate between dialogue/name/menu heights. Height is part
     // of the exact key, so changing the active FreeType size must not flush
@@ -1166,7 +1169,7 @@ void test_vita_executable_name_contract() {
 void test_vita_memory_budget_contract() {
     check(bitmap_allocation_bytes(1280, 960) == 4915240,
           "Vita bitmap budget no longer matches TVPAllocBitmapBits");
-    check(kVitaNewlibHeapBytes == 128u * 1024u * 1024u,
+    check(kVitaNewlibHeapBytes == 160u * 1024u * 1024u,
           "Vita newlib heap no longer preserves bitmap memblock space");
     // vglInitExtended's threshold is the RAM left to the application, so it
     // must follow the memory that is actually free: a constant hands VitaGL

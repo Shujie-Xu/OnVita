@@ -9,7 +9,7 @@ function(krkrvita_font_cache_header variable)
         string(REGEX REPLACE "(${method}[(][^{};]*[)]( const)? [{])"
             "\\1\n\t\tstd::lock_guard<std::recursive_mutex> font_lock(krkrvita::freetype_mutex());\n\t\tauto font_read = ActivateFace();" body "${body}")
     endforeach()
-    foreach(method SetOption ClearOption GetOption GetHeight GetVitaMsGothicMetricState)
+    foreach(method SetOption ClearOption GetOption GetHeight)
         string(REGEX REPLACE "(${method}[(][^{};]*[)]( const)? [{])"
             "\\1\n\t\tstd::lock_guard<std::recursive_mutex> font_lock(krkrvita::freetype_mutex());" body "${body}")
     endforeach()
@@ -29,7 +29,7 @@ function(krkrvita_font_cache_impl variable)
     string(SUBSTRING "${body}" ${end} -1 suffix)
     file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/vita/freetype_face.inc" cached)
     set(body "${prefix}${cached}\n${suffix}")
-    foreach(method GetGlyphCount GetCharcodeFromGlyphIndex GetFaceNameList SetHeight GetGlyphFromCharcode GetGlyphRectFromCharcode GetGlyphMetricsFromCharcode GetGlyphSizeFromCharcode LoadGlyphSlotFromCharcode GetOulineData)
+    foreach(method GetGlyphCount GetCharcodeFromGlyphIndex GetFaceNameList SetHeight GetGlyphFromCharcode GetGlyphRectFromCharcode GetGlyphMetricsFromCharcode GetGlyphSizeFromCharcode GetCachedGlyphMetrics LoadGlyphSlotFromCharcode GetOulineData)
         string(REGEX REPLACE "(tFreeTypeFace::${method}[(][^{};]*[)][ \t\r\n]*[{])"
             "\\1\n\tstd::lock_guard<std::recursive_mutex> font_lock(krkrvita::freetype_mutex());\n\tauto font_read = ActivateFace();" body "${body}")
     endforeach()
