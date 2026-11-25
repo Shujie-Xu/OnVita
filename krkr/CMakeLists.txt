@@ -561,6 +561,18 @@ if(KRKRVITA_TJS_INTERCODE_PATCHED STREQUAL
    KRKRVITA_TJS_INTERCODE_BEFORE_INDEX)
     message(FATAL_ERROR "Yuri empty-string property-index patch no longer applies")
 endif()
+# -perf=script function times (krkrvita/tjs_profile.hpp). A function is
+# named by its own name, script and line: without the debugger a context does
+# not hold its Parent, which may already be gone.
+string(REPLACE
+    "\ttjs_int num_alloc = MaxVariableCount + VariableReserveCount + 1 + MaxFrameCount;\n"
+    "\tkrkrvita::TjsProfileScope krkrvita_profile(this, [this] {\n\t\treturn (Block->GetLineDescriptionString(CodePosToSrcPos(0)) + TJS_W(\" \") + ttstr(GetContextTypeName()) + TJS_W(\" \") + ttstr(Name ? Name : TJS_W(\"\"))).AsStdString();\n\t});\n\ttjs_int num_alloc = MaxVariableCount + VariableReserveCount + 1 + MaxFrameCount;\n"
+    KRKRVITA_TJS_INTERCODE_PROFILED "${KRKRVITA_TJS_INTERCODE_PATCHED}")
+if(KRKRVITA_TJS_INTERCODE_PROFILED STREQUAL KRKRVITA_TJS_INTERCODE_PATCHED)
+    message(FATAL_ERROR "Yuri script profile patch no longer applies")
+endif()
+set(KRKRVITA_TJS_INTERCODE_PATCHED
+    "#include \"krkrvita/tjs_profile.hpp\"\n${KRKRVITA_TJS_INTERCODE_PROFILED}")
 file(CONFIGURE
     OUTPUT "${KRKRVITA_YURI_TJS_GENERATED_DIR}/tjsInterCodeExec.cpp"
     CONTENT "${KRKRVITA_TJS_INTERCODE_PATCHED}"
@@ -627,6 +639,28 @@ if(NOT KRKRVITA_TJS_CLASS_MEMBERS_RESULT STREQUAL "0")
         "${KRKRVITA_TJS_CLASS_MEMBERS_OUTPUT}${KRKRVITA_TJS_CLASS_MEMBERS_ERROR}")
 endif()
 
+# -perf=script native member times, beside the script functions'. A property's
+# setter is keyed one byte past its getter.
+file(READ "${KRKRVITA_YURI_TJS_GENERATED_DIR}/tjsNative.cpp" KRKRVITA_TJS_NATIVE_TEXT)
+set(KRKRVITA_TJS_NATIVE_PATCHED "#include \"krkrvita/tjs_profile.hpp\"\n${KRKRVITA_TJS_NATIVE_TEXT}")
+foreach(KRKRVITA_TJS_NATIVE_CALL IN ITEMS
+    "this|method|er = Process(result, numparams, param, objthis)"
+    "this|get|er = Get(result, objthis)"
+    "reinterpret_cast<const char*>(this) + 1|set|er = Set(param, objthis)")
+    string(REPLACE "|" ";" KRKRVITA_TJS_NATIVE_PARTS "${KRKRVITA_TJS_NATIVE_CALL}")
+    list(GET KRKRVITA_TJS_NATIVE_PARTS 0 KRKRVITA_TJS_NATIVE_KEY)
+    list(GET KRKRVITA_TJS_NATIVE_PARTS 1 KRKRVITA_TJS_NATIVE_KIND)
+    list(GET KRKRVITA_TJS_NATIVE_PARTS 2 KRKRVITA_TJS_NATIVE_STATEMENT)
+    set(KRKRVITA_TJS_NATIVE_BEFORE "${KRKRVITA_TJS_NATIVE_PATCHED}")
+    string(REPLACE "\t\t${KRKRVITA_TJS_NATIVE_STATEMENT};\n"
+        "\t\tkrkrvita::TjsProfileScope krkrvita_profile(${KRKRVITA_TJS_NATIVE_KEY}, [this] { return krkrvita::native_name(\"native ${KRKRVITA_TJS_NATIVE_KIND}\", *this); });\n\t\t${KRKRVITA_TJS_NATIVE_STATEMENT};\n"
+        KRKRVITA_TJS_NATIVE_PATCHED "${KRKRVITA_TJS_NATIVE_PATCHED}")
+    if(KRKRVITA_TJS_NATIVE_PATCHED STREQUAL KRKRVITA_TJS_NATIVE_BEFORE)
+        message(FATAL_ERROR "Yuri native profile patch no longer applies: ${KRKRVITA_TJS_NATIVE_STATEMENT}")
+    endif()
+endforeach()
+file(WRITE "${KRKRVITA_YURI_TJS_GENERATED_DIR}/tjsNative.cpp" "${KRKRVITA_TJS_NATIVE_PATCHED}")
+
 include(cmake/YuriVmPaths.cmake)
 
 file(GLOB KRKRVITA_YURI_TJS_SOURCES CONFIGURE_DEPENDS
@@ -639,6 +673,7 @@ add_library(krkrvita-yuri-tjs STATIC
 set_target_properties(krkrvita-yuri-tjs PROPERTIES CXX_STANDARD 17)
 target_include_directories(krkrvita-yuri-tjs PUBLIC
     src/yuri/compat
+    include
     "${KRKRVITA_YURI_TJS_GENERATED_DIR}"
     "${KRKRVITA_YURI_SOURCE_DIR}/src/core/environ"
     "${KRKRVITA_YURI_SOURCE_DIR}/src/core/utils"
