@@ -163,15 +163,11 @@ inline std::uint32_t image_scale_small_rgba(const std::uint8_t* row, int pitch,
 
 // Alpha-weighted box filter of the logical rectangle [left,right)x[top,bottom)
 // (pixels points at its top-left) into the physical pixels it covers.
-inline void reduce_pixels(const void* pixels, int pitch, int bytes, int left, int top,
+inline void reduce_pixels_prepared(const void* pixels, int pitch, int bytes, int left, int top,
                           int right, int bottom, void* physical, int physical_pitch,
-                          BitmapScale scale) {
+                          BitmapScale scale, const std::vector<std::array<int, 2>>& columns) {
     if (left >= right || top >= bottom) return;
     const int first = scale.floor(left), end = scale.end(right);
-    std::vector<std::array<int, 2>> columns(end - first);
-    for (int px = first; px < end; ++px)
-        columns[px - first] = {{std::max(left, scale.left(px)),
-                               std::min(right, scale.left(px + 1))}};
     for (int py = scale.floor(top); py < scale.end(bottom); ++py) {
         const int y0 = std::max(top, scale.left(py)), y1 = std::min(bottom, scale.left(py + 1));
         auto* out = static_cast<std::uint8_t*>(physical) + std::int64_t(py) * physical_pitch;
@@ -232,6 +228,19 @@ inline void reduce_pixels(const void* pixels, int pitch, int bytes, int left, in
             std::memcpy(out + output_x * 4, &result, 4);
         }
     }
+}
+
+inline void reduce_pixels(const void* pixels, int pitch, int bytes, int left, int top,
+                          int right, int bottom, void* physical, int physical_pitch,
+                          BitmapScale scale) {
+    if (left >= right || top >= bottom) return;
+    const int first = scale.floor(left), end = scale.end(right);
+    std::vector<std::array<int, 2>> columns(end - first);
+    for (int px = first; px < end; ++px)
+        columns[px - first] = {{std::max(left, scale.left(px)),
+                               std::min(right, scale.left(px + 1))}};
+    reduce_pixels_prepared(pixels, pitch, bytes, left, top, right, bottom,
+                          physical, physical_pitch, scale, columns);
 }
 
 // Nearest expansion of physical pixels into a logical width x height image.
