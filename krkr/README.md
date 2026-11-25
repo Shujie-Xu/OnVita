@@ -304,6 +304,18 @@ heap change as well: 12.4-13.4 fps, 809-841 ms, 1 and 0. Screenshots every
 third press match the build before these changes except the voice playback
 bar.
 
+A KAGEX scenario (`.scn`) is a PSB that `PSBFile` turns into TJS dictionaries
+and arrays all at once. RIDDLE JOKER's first one has about 300,000 nodes and
+245,000 keys and strings, but only a few thousand distinct ones, since a PSB
+stores each once and refers to it by index. `PSBFile` now converts each
+distinct key and string to a TJS string once and shares it, and sets members
+through the shared string's hash. Measured on the PSV (8 presses, PR 49 build
+first): the wait from the first press to the first dialogue 8.1 and 8.0 s →
+6.6, 6.6 and 6.3 s; screenshots match except timing and the voice bar. Most of
+what remains is building the tree (reading about 0.25 s, parsing 0.6 s,
+creating 96,000 dictionaries and arrays about 1.2 s, setting their members
+about 1.3 s), which only building it on demand would remove.
+
 ---
 
 # Kirikiri Vita

@@ -14,6 +14,7 @@
 #include <limits>
 #include <map>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #define NCB_MODULE_NAME TJS_W("psbfile.dll")
@@ -58,7 +59,7 @@ public:
         add(tTJSVariant(static_cast<tjs_real>(value)));
     }
     void string(std::string_view value) override {
-        add(tTJSVariant(utf8_to_tjs(value)));
+        add(tTJSVariant(convert(strings_, value)));
     }
     void binary(const std::uint8_t* data, std::size_t size,
                 std::size_t offset) override {
@@ -75,7 +76,7 @@ public:
         open_.push_back({TJSCreateDictionaryObject(), false, 0, ttstr()});
     }
     void key(std::string_view name) override {
-        open_.back().key = utf8_to_tjs(name);
+        open_.back().key = convert(keys_, name);
     }
     void end_array() override { close(); }
     void end_object() override { close(); }
@@ -94,11 +95,15 @@ private:
             return;
         }
         auto& frame = open_.back();
+        // The shared key string carries its hash; an empty key has none.
+        auto* name = frame.key.AsVariantStringNoAddRef();
         const tjs_error result = frame.array
             ? frame.object->PropSetByNum(TJS_MEMBERENSURE, frame.next++,
                                          &value, frame.object)
-            : frame.object->PropSet(TJS_MEMBERENSURE, frame.key.c_str(),
-                                    nullptr, &value, frame.object);
+            : name ? frame.object->PropSetByVS(TJS_MEMBERENSURE, name, &value,
+                                               frame.object)
+                   : frame.object->PropSet(TJS_MEMBERENSURE, TJS_W(""), nullptr,
+                                           &value, frame.object);
         if (TJS_FAILED(result))
             TVPThrowExceptionMessage(TJS_W("Cannot create PSB value"));
     }
@@ -110,7 +115,19 @@ private:
         add(value);
     }
 
+    // A PSB stores each key and string once and refers to it by index, so
+    // the parser passes the same bytes for every use: convert each once and
+    // let its uses share the TJS string. A scene file has about 245,000 keys
+    // and strings but only a few thousand distinct ones.
+    using Converted = std::unordered_map<const char*, ttstr>;
+    static const ttstr& convert(Converted& converted, std::string_view text) {
+        const auto found = converted.find(text.data());
+        if (found != converted.end()) return found->second;
+        return converted.emplace(text.data(), utf8_to_tjs(text)).first->second;
+    }
+
     std::vector<Frame> open_;
+    Converted keys_, strings_;
 };
 
 std::vector<std::uint8_t> read_storage(const ttstr& path) {
