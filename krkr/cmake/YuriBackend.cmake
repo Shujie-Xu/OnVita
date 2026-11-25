@@ -945,6 +945,13 @@ public:
     krkrvita_require_replace(yuri_xp3_archive_patched
         "tjs_uint TJS_INTF_METHOD tTVPXP3ArchiveStream::Read(void *buffer, tjs_uint read_size)\n{"
         "tjs_uint TJS_INTF_METHOD tTVPXP3ArchiveStream::Read(void *buffer, tjs_uint read_size)\n{\n\tkrkrvita::PerfTimer krkrvita_perf_timer(&krkrvita::perf_archive_read);")
+    # Member streams read ahead in 64 KiB blocks (src/engine/vita/xp3_read_ahead.inc).
+    krkrvita_require_replace(yuri_xp3_archive_patched
+        "tTJSBinaryStream * tTVPXP3Archive::CreateStreamByIndex(tjs_uint idx)\n{"
+        "#include \"krkrvita/read_ahead.hpp\"\n#include \"${CMAKE_CURRENT_SOURCE_DIR}/src/engine/vita/xp3_read_ahead.inc\"\ntTJSBinaryStream * tTVPXP3Archive::CreateStreamByIndex(tjs_uint idx)\n{")
+    krkrvita_require_replace(yuri_xp3_archive_patched
+        "\t\tTVPReleaseCachedArchiveHandle(this, stream);\n\t\tthrow;\n\t}\n\n\treturn out;\n}"
+        "\t\tTVPReleaseCachedArchiveHandle(this, stream);\n\t\tthrow;\n\t}\n\n\treturn new tTVPXP3ReadAheadStream(out);\n}")
     file(CONFIGURE
         OUTPUT "${yuri_generated_dir}/XP3Archive.cpp"
         CONTENT "${yuri_xp3_archive_patched}"
