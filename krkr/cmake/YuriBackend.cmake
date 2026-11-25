@@ -3826,7 +3826,7 @@ void iTVPTexture2D::Release() {
     # display's resolution; see src/engine/vita/logical_texture.inc.
     if(NOT KRKRVITA_ENABLE_OPENGL_COMPOSITOR)
         string(PREPEND yuri_render_manager_patched_4
-            "#include \"krkrvita/image_scale.hpp\"\n#include <memory>\n#include <turbojpeg.h>\n")
+            "#include \"krkrvita/image_scale.hpp\"\n#include \"krkrvita/perf_stats.hpp\"\n#include <memory>\n#include <turbojpeg.h>\n")
         krkrvita_require_replace(yuri_render_manager_patched_4
             "class tTVPRenderMethod_Software :"
             "#include \"${CMAKE_CURRENT_SOURCE_DIR}/src/engine/vita/logical_texture.inc\"\n\nclass tTVPRenderMethod_Software :")
@@ -4611,6 +4611,7 @@ void TJS_INTF_METHOD tTVPBasicDrawDevice::SetDestRectangle(const tTVPRect & rect
         "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/vita/yuri_pvr.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/vita/yuri_screen.cpp"
     )
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/FusedDecode.cmake")
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/DecodeInput.cmake")
     add_library(krkrvita-yuri-visual STATIC EXCLUDE_FROM_ALL
         ${yuri_visual_sources}
@@ -5782,6 +5783,7 @@ static void TVPInitRippleTransformFuncs()
         src/platform/vita/yuri_main.cpp
         src/engine/vita/vita_launch.cpp
         src/engine/vita/early_boot_trace.c
+        ../src/common/devlink.c
     )
     krkrvita_set_yuri_backend_target_defaults(krkrvita-yuri)
     target_link_options(krkrvita-yuri PRIVATE -Wl,--strip-debug
@@ -5816,6 +5818,7 @@ static void TVPInitRippleTransformFuncs()
         krkrvita-yuri-tjs
         ${yuri_presenter_libraries}
         mathneon
+        ScePower_stub
         SceKernelDmacMgr_stub
         SceIofilemgr_stub
         SceLibKernel_stub

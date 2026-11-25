@@ -54,9 +54,11 @@ static void compare_filters() {
     unsigned state = 1, cases = 0;
     const auto random = [&] { state = state * 1664525u + 1013904223u; return state; };
     for (const auto scale : {BitmapScale{1, 1}, {3, 4}, {1, 2}, {1, 4},
-                             {68, 75}, {5, 13}, {1, 8}, {1, 17}})
+                             {68, 75}, {5, 13}, {1, 8}, {1, 17}, {2, 4},
+                             {2, 3}, {7, 10}, {960, 2120}})
     for (const auto size : {std::array<int, 2>{1, 1}, {2, 3}, {7, 5},
-                            {33, 19}, {128, 97}, {67, 61}})
+                            {33, 19}, {128, 97}, {67, 61}, {16, 2}, {17, 3},
+                            {18, 4}, {31, 7}})
     for (const auto origin : {std::array<int, 2>{0, 0}, {5, 9}, {-3, -2}})
     for (int bytes : {1, 4}) for (int pattern = 0; pattern < 5; ++pattern) {
         const int w = size[0], h = size[1], left = origin[0], top = origin[1];
@@ -102,6 +104,31 @@ static void compare_filters() {
         assert(actual == expected);
         ++cases;
     }
+    for (unsigned divisor = 1; divisor <= 1020; ++divisor)
+        for (unsigned color = 0; color <= 255; ++color)
+            for (unsigned remainder : {0u, divisor / 2, divisor - 1}) {
+                const unsigned sum = color * divisor + remainder;
+                assert(image_scale_average(sum, divisor) == (sum + divisor / 2) / divisor);
+            }
+#ifdef __ARM_NEON
+    for (unsigned base = 0; base <= 1020; base += 4)
+        for (unsigned color : {0u, 1u, 127u, 254u, 255u})
+            for (unsigned offset = 0; offset < 3; ++offset) {
+                std::uint32_t sums[4], divisors[4], reciprocals[4], result[4];
+                for (unsigned lane = 0; lane < 4; ++lane) {
+                    const unsigned d = std::min(base + lane, 1020u);
+                    divisors[lane] = d;
+                    sums[lane] = color * d + (offset == 0 ? 0 : offset == 1 ? d / 2 : d ? d - 1 : 0);
+                    reciprocals[lane] = image_scale_reciprocals[d];
+                }
+                vst1q_u32(result, image_scale_average4(vld1q_u32(sums),
+                    vld1q_u32(divisors), vld1q_u32(reciprocals)));
+                for (unsigned lane = 0; lane < 4; ++lane)
+                    assert(result[lane] == (divisors[lane] ?
+                        (sums[lane] + divisors[lane] / 2) / divisors[lane] : 0));
+            }
+    std::puts("IMAGE_SCALE_NEON_PASS four-lanes/all-alpha-sums/zero/rounding-boundaries");
+#endif
     for (unsigned divisor = 1; divisor <= 8192; ++divisor)
         for (unsigned sum : {0u, 1u, divisor - 1, divisor, divisor * 255,
                               UINT32_MAX, UINT32_MAX - divisor / 2, random()})

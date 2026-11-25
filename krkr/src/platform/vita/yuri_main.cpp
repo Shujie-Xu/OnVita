@@ -3,16 +3,19 @@
 #include "Application.h"
 #include "RenderManager.h"
 #include "krkrvita/engine_tick_pacer.hpp"
+#include "krkrvita/perf_stats.hpp"
 #include "krkrvita/retail_bootstrap.hpp"
 #include "krkrvita/threading_self_test.hpp"
 #include "krkrvita/vita_bitmap_allocator.hpp"
 #include "krkrvita/vita_memory_budget.hpp"
 #include "krkrvita/vita_thread_policy.hpp"
 #include "krkrvita/vitagl_presenter.hpp"
+#include "../../../../src/common/devlink.h"
 #include "yuri_input.hpp"
 #include "yuri_window_layer.hpp"
 
 #include <psp2/kernel/processmgr.h>
+#include <psp2/power.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
 #include <exception>
@@ -88,13 +91,52 @@ void log_memory(std::uint64_t elapsed_us) {
     krkrvita_boot_trace(message);
 }
 
+// Event-loop and render-stage times since the previous report, for -perf=yes.
+struct LoopPerf {
+    unsigned loops = 0, presented = 0;
+    std::uint64_t run_us = 0, run_max_us = 0, present_us = 0;
+};
+
+void log_perf(LoopPerf& loop) {
+    const auto take = [](std::atomic<std::uint32_t>& value) {
+        return static_cast<unsigned>(value.exchange(0));
+    };
+    using namespace krkrvita;
+    char message[384];
+    std::snprintf(message, sizeof(message),
+        "vita-perf loops=%u presented=%u run_ms=%llu run_max_ms=%llu present_ms=%llu "
+        "render=%u/%ums resampled_copy=%u/%ums expand=%u/%ums reduce=%u/%ums",
+        loop.loops, loop.presented,
+        static_cast<unsigned long long>(loop.run_us / 1000),
+        static_cast<unsigned long long>(loop.run_max_us / 1000),
+        static_cast<unsigned long long>(loop.present_us / 1000),
+        take(perf_render.calls), take(perf_render.micros) / 1000,
+        take(perf_resampled_copy.calls), take(perf_resampled_copy.micros) / 1000,
+        take(perf_expand.calls), take(perf_expand.micros) / 1000,
+        take(perf_reduce.calls), take(perf_reduce.micros) / 1000);
+    krkrvita_boot_trace(message);
+    loop = {};
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
+    devlink_start(argc, argv);
     krkrvita_boot_trace("main-entered");
     krkrvita_boot_trace("vita-newlib-heap-128m");
     krkrvita_boot_trace("vita-main-thread-stack-2m");
     try {
+        // Applications start below the maximum clocks; run CPU and GPU at full
+        // speed, as the ONScripter engine does.
+        scePowerSetArmClockFrequency(444);
+        scePowerSetBusClockFrequency(222);
+        scePowerSetGpuClockFrequency(222);
+        scePowerSetGpuXbarClockFrequency(166);
+        char clocks[96];
+        std::snprintf(clocks, sizeof(clocks), "vita-clocks arm_mhz=%d bus_mhz=%d gpu_mhz=%d",
+            scePowerGetArmClockFrequency(), scePowerGetBusClockFrequency(),
+            scePowerGetGpuClockFrequency());
+        krkrvita_boot_trace(clocks);
         krkrvita::apply_vita_main_thread_policy();
         krkrvita_boot_trace("vita-main-thread-policy-ready");
         krkrvita_boot_trace("vita-threading-self-test-entered");
@@ -138,11 +180,25 @@ int main(int argc, char** argv) {
         bool five_second_proof_written = false;
         bool thirty_second_proof_written = false;
         bool texture_recycler_proof_written = false;
+        const char* perf_option = option_value(argc, argv, "-perf=");
+        krkrvita::perf_enabled = perf_option && std::string(perf_option) == "yes";
+        LoopPerf loop_perf;
+        std::uint64_t next_perf_log = 5u * 1000u * 1000u;
         while (!Application->IsTarminate()) {
             const std::uint64_t loop_started = sceKernelGetProcessTimeWide();
             krkrvita_yuri_input_pump();
+            const std::uint64_t run_started = sceKernelGetProcessTimeWide();
             Application->Run();
-            krkrvita_yuri_present_frame();
+            const std::uint64_t run_finished = sceKernelGetProcessTimeWide();
+            const bool presented = krkrvita_yuri_present_frame();
+            if (krkrvita::perf_enabled) {
+                const std::uint64_t run_us = run_finished - run_started;
+                ++loop_perf.loops;
+                loop_perf.presented += presented;
+                loop_perf.run_us += run_us;
+                if (run_us > loop_perf.run_max_us) loop_perf.run_max_us = run_us;
+                loop_perf.present_us += sceKernelGetProcessTimeWide() - run_finished;
+            }
             const std::uint64_t recycled_before =
                 krkrvita_yuri_recycled_texture_count();
             iTVPTexture2D::RecycleProcess();
@@ -167,6 +223,10 @@ int main(int argc, char** argv) {
                 krkrvita_vitagl_contentful_frames() > 0) {
                 krkrvita_boot_trace("retail-runtime-30s-stable-with-video");
                 thirty_second_proof_written = true;
+            }
+            if (krkrvita::perf_enabled && elapsed >= next_perf_log) {
+                log_perf(loop_perf);
+                next_perf_log = elapsed + 5u * 1000u * 1000u;
             }
             // Yuri Android lets the Cocos director impose one 60 Hz deadline
             // over update + draw + swap. Do the same here. VitaGL's swap is

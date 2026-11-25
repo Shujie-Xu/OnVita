@@ -52,7 +52,7 @@ if(VITA)
   pkg_check_modules(ENGINE_LIBS REQUIRED SDL2_mixer vorbisfile SDL2_image SDL2_ttf luajit bzip2)
 
   # vita_sbrk.c lifts newlib's 32 MiB heap limit.
-  add_executable(${PROJECT_NAME} ../common/vita_sbrk.c Launcher.cpp ${ONSJH_SOURCES})
+  add_executable(${PROJECT_NAME} ../common/vita_sbrk.c ../common/devlink.c Launcher.cpp ${ONSJH_SOURCES})
   target_link_libraries(${PROJECT_NAME}
     ${ENGINE_LIBS_STATIC_LIBRARIES}
     jpeg

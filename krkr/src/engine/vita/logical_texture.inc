@@ -11,6 +11,7 @@ class tTVPSoftwareTexture2D_logical : public iTVPSoftwareTexture2D {
     int bytes() const { return Format == TVPTextureFormat::Gray ? 1 : 4; }
     tTVPSoftwareTexture2D& shadow() {
         if (!shadow_) {
+            krkrvita::PerfTimer timer(&krkrvita::perf_expand);
             shadow_.reset(new tTVPSoftwareTexture2D(nullptr, 0, Width, Height, Format));
             krkrvita::expand_pixels(storage_->GetScanLineForRead(0), storage_->GetPitch(),
                 bytes(), Width, Height, shadow_->GetScanLineForWrite(0), shadow_->GetPitch(), scale_);
@@ -43,7 +44,7 @@ public:
     // Resized or copy-on-write copy; the overlapping area keeps its content.
     static iTVPTexture2D* copy(unsigned w, unsigned h, iTVPTexture2D* source) {
         auto* logical = dynamic_cast<tTVPSoftwareTexture2D_logical*>(source);
-        const auto scale = logical ? logical->scale_ : krkrvita::bitmap_scale();
+        const auto scale = logical ? logical->scale() : krkrvita::bitmap_scale();
         if (!scale.reduced() || source->GetFormat() == TVPTextureFormat::RGB) return nullptr;
         auto* texture = new tTVPSoftwareTexture2D_logical(w, h, source->GetFormat(), scale, false);
         const tTVPRect area(0, 0, std::min(w, source->GetWidth()), std::min(h, source->GetHeight()));
@@ -57,6 +58,8 @@ public:
             memcpy(texture->storage_->GetScanLineForWrite(y), from->GetScanLineForRead(y), length);
         return texture;
     }
+
+    #include "fused_texture.inc"
 
     static iTVPTexture2D* jpeg(tTJSBinaryStream* stream) {
         const auto scale = krkrvita::bitmap_scale();
@@ -93,10 +96,29 @@ public:
         return texture.release();
     }
 
-    const krkrvita::BitmapScale& scale() const { return scale_; }
+    // A bitmap made while the canvas had another size (the primary layer before the game sets its
+    // resolution) moves to the current scale when it is next used, so drawing it onto bitmaps
+    // made since is a 1:1 copy instead of a resample every time. A reduced bitmap stays reduced
+    // when the canvas no longer needs it, since its detail is already gone.
+    void follow_canvas() {
+        const auto current = krkrvita::bitmap_scale();
+        if (!current.reduced() || current == scale_) return;
+        auto& pixels = shadow();
+        scale_ = current;
+        storage_.reset(new tTVPSoftwareTexture2D(nullptr, 0, scale_.size(Width), scale_.size(Height), Format));
+        reduce(pixels.GetScanLineForRead(0), pixels.GetPitch(), tTVPRect(0, 0, Width, Height));
+        shadow_.reset();
+        shadow_written_ = false;
+    }
+
+    const krkrvita::BitmapScale& scale() {
+        follow_canvas();
+        return scale_;
+    }
 
     // The pixels render operations use; folds a held logical shadow back first.
     tTVPSoftwareTexture2D* physical() {
+        follow_canvas();
         if (shadow_) {
             if (shadow_written_)
                 reduce(shadow_->GetScanLineForRead(0), shadow_->GetPitch(), tTVPRect(0, 0, Width, Height));
@@ -107,6 +129,7 @@ public:
     }
 
     void reduce(const void* pixels, int pitch, const tTVPRect& rect) {
+        krkrvita::PerfTimer timer(&krkrvita::perf_reduce);
         krkrvita::reduce_pixels(pixels, pitch, bytes(), rect.left, rect.top, rect.right, rect.bottom,
             storage_->GetScanLineForWrite(0), storage_->GetPitch(), scale_);
     }
@@ -226,9 +249,17 @@ static bool TVPOperateLogicalRect(iTVPRenderManager* manager, iTVPRenderMethod* 
         source.right = source.left + rect.get_width();
         source.bottom = source.top + rect.get_height();
     }
-    if (rect.get_width() > 0 && rect.get_height() > 0)
+    if (rect.get_width() > 0 && rect.get_height() > 0) {
+        const bool resampled = inputs.size() == 1 &&
+            inputs[0].second.get_width() == destination.get_width() &&
+            inputs[0].second.get_height() == destination.get_height() &&
+            (mapped[0].second.get_width() != rect.get_width() ||
+             mapped[0].second.get_height() != rect.get_height());
+        krkrvita::PerfTimer render(&krkrvita::perf_render);
+        krkrvita::PerfTimer copy(resampled ? &krkrvita::perf_resampled_copy : nullptr);
         manager->OperateRect(method, TVPPhysicalTexture(target), TVPPhysicalTexture(reference), rect,
                              tRenderTexRectArray(mapped, inputs.size()));
+    }
     return true;
 }
 
@@ -248,6 +279,7 @@ static bool TVPOperateLogicalQuads(iTVPRenderManager* manager, iTVPRenderMethod*
     tRenderTexQuadArray::Element source[] = {{TVPPhysicalTexture(inputs[0].first), mapped.data() + points}};
     iTVPTexture2D* physical = TVPPhysicalTexture(target);
     const tTVPRect rect = TVPPhysicalRect(clip, target_scale);
+    krkrvita::PerfTimer render(&krkrvita::perf_render);
     if (Perspective)
         manager->OperatePerspective(method, count, physical, TVPPhysicalTexture(reference), rect, mapped.data(), source);
     else
