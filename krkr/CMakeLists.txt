@@ -666,7 +666,7 @@ file(WRITE "${KRKRVITA_YURI_TJS_GENERATED_DIR}/tjsNative.cpp" "${KRKRVITA_TJS_NA
 # The low-memory tier the Vita falls into sets TJSObjectHashBitsLimit to 0, so
 # every object, the global one included, keeps its members in one chain and a
 # lookup walks it. Lifting the limit gives each small object a table of empty
-# slots and exhausts the 128 MiB newlib heap. The periodic rehash instead sizes
+# slots and exhausts the newlib heap. The periodic rehash instead sizes
 # a table at two to four members per bucket: members beyond a bucket's first are
 # chain nodes either way, so this costs about what the one chain does, and
 # objects with fewer than four members keep their single bucket.
@@ -677,6 +677,21 @@ string(REPLACE
     KRKRVITA_TJS_OBJECT_PATCHED "${KRKRVITA_TJS_OBJECT_TEXT}")
 if(KRKRVITA_TJS_OBJECT_PATCHED STREQUAL KRKRVITA_TJS_OBJECT_TEXT)
     message(FATAL_ERROR "Yuri object hash sizing patch no longer applies")
+endif()
+# The lexer's reserved-word table is one object shared by every script engine,
+# and the XP3 filter's engines compile on reader threads while the main thread
+# compiles too. Find moves a member it reaches deep in a chain to the front, so
+# two lexers relinking one chain could skip a keyword or lose a node (found by
+# reading the source; not yet seen on the PSV). The lexer, GetValueInteger's
+# only caller, looks words up without moving them; the table is written once,
+# by the first lexer on the main thread.
+set(KRKRVITA_TJS_OBJECT_TEXT "${KRKRVITA_TJS_OBJECT_PATCHED}")
+string(REPLACE
+    "tjs_int tTJSCustomObject::GetValueInteger(const tjs_char * name, tjs_uint32 *hint)\n{\n\ttTJSSymbolData *data = Find(name, hint);\n\tif(!data) return -1;\n\treturn (tjs_int)data->Value.Integer;\n}\n"
+    "tjs_int tTJSCustomObject::GetValueInteger(const tjs_char * name, tjs_uint32 *hint)\n{\n\tif(!name || !Symbols) return -1;\n\tauto find = [this, name](tjs_uint32 hash) -> tTJSSymbolData * {\n\t\tfor(auto *data = Symbols + (hash & HashMask); data; data = data->Next)\n\t\t\tif(data->Hash == hash && (data->SymFlags & TJS_SYMBOL_USING) && data->NameMatch(name))\n\t\t\t\treturn data;\n\t\treturn nullptr;\n\t};\n\ttTJSSymbolData *data = hint && *hint ? find(*hint) : nullptr;\n\tif(!data) data = find(tTJSHashFunc<tjs_char *>::Make(name));\n\treturn data ? (tjs_int)data->Value.Integer : -1;\n}\n"
+    KRKRVITA_TJS_OBJECT_PATCHED "${KRKRVITA_TJS_OBJECT_TEXT}")
+if(KRKRVITA_TJS_OBJECT_PATCHED STREQUAL KRKRVITA_TJS_OBJECT_TEXT)
+    message(FATAL_ERROR "Yuri reserved-word lookup patch no longer applies")
 endif()
 file(WRITE "${KRKRVITA_YURI_TJS_GENERATED_DIR}/tjsObject.cpp" "${KRKRVITA_TJS_OBJECT_PATCHED}")
 
