@@ -30,6 +30,7 @@
 #include "sjis2utf16.h"
 #include "version.h"
 #if defined(PSV)
+#include "devlink.h"
 #include "Launcher.h"
 #endif
 
@@ -258,6 +259,7 @@ extern "C"
 int main(int argc, char *argv[])
 {
 #if defined(PSV)
+    devlink_start(argc, argv);
     // Started from the LiveArea: let the user pick a game, then restart with it.
     if (argc <= 1){
         std::vector<std::string> args = runLauncher({"ux0:onsemu", "uma0:onsemu", "imc0:onsemu", "ur0:onsemu"});
