@@ -157,12 +157,13 @@ Start the engine with `-perf=yes` (one line in the game folder's `krkr_args`)
 and `ux0:data/krkrvita/boot-status.txt` gets a line every five seconds:
 
 ```text
-vita-perf loops=138 presented=57 run_ms=4180 run_max_ms=1320 present_ms=116 system=138/4175ms events=138/843ms idle=131/2159ms continuous=17/72ms update=131/1030ms image_load=5/1281ms archive_read=69/284ms text=54/82ms render=2390/1185ms resampled_copy=199/400ms expand=54/16ms reduce=5/0ms
+vita-perf loops=138 presented=57 presses=12 run_ms=4180 run_max_ms=1320 present_ms=116 system=138/4175ms events=138/843ms idle=131/2159ms continuous=17/72ms update=131/1030ms image_load=5/1281ms archive_read=69/284ms text=54/82ms render=2390/1185ms resampled_copy=199/400ms expand=54/16ms reduce=5/0ms
 ```
 
 `loops` and `presented` count event-loop iterations and presented frames,
-`run_ms` and `run_max_ms` are the total and the longest `Application::Run`,
-`present_ms` the upload and presentation. The other fields are calls/time:
+`presses` the button presses and touches since start, `run_ms` and
+`run_max_ms` the total and the longest `Application::Run`, `present_ms` the
+upload and presentation. The other fields are calls/time:
 
 - `system`: the system tick inside `Application::Run`, which delivers events
   and then does housekeeping. Within it, as `TVPDeliverAllEvents` splits them:
@@ -197,11 +198,51 @@ until frames stop changing for a second (or the next press comes), `frames` and
 `fps` the frames and their rate in between, `longest_gap_ms` the longest wait
 between two frames. A press is seen at the start of the next loop iteration,
 so a long `Application::Run` delays it by up to `run_max_ms` before this clock
-starts, and a press released before then is not seen at all. The line above is
-from the same RIDDLE JOKER scenario: over 30 presses 3 s apart, 19-23 were
-seen; the first frame came after a median 136-144 ms, text then played at a
-median 8 frames per second, and every press had a wait of at least 0.9 s
-between two frames (median 1.5 s).
+starts. The controller is read from the system's last 64 samples (about a
+second), so a press released while the engine is busy is still delivered.
+
+When one `Application::Run` takes a quarter second or more, the option also
+writes its stage times (`vita-slow run_ms=1184 idle=1079ms ...`). With
+`-perf=script` instead of `-perf=yes` each of those lines is followed by the
+eight script functions and native members (`native method
+tTJSNC_Layer::tTJSNC_Layer()::NCM_copyRect`) with the most own time in that
+run (`vita-slow-tjs own_ms=528 total_ms=535 calls=2 kaglayer.tjs(1) function
+loadImages`). Script timing costs enough to show (with script functions alone,
+text played at 6.3 instead of 7.6-7.8 frames per second), so `-perf=yes` leaves
+it off and its numbers stay comparable.
+
+The same RIDDLE JOKER scenario (30 presses 3 s apart), two runs each with
+`-perf=yes`, before and after the graphic cache, the controller history and
+the bitmap fallback below: frames presented in the window went from 831-835 to
+946-992; presses that got a `vita-response` line from 21-23 to 28-29 (by
+`presses`, at least 29 of 30 were seen); text played at a median 10.8-11.6
+instead of 7.6-7.8 frames per second; the longest wait between two frames
+after a press fell from a median 1.46 s to 0.94-1.02 s (worst 2.1-2.2 s
+instead of 2.9-3.2 s); tap to first line took 27 s instead of 32-33 s. The
+first changed frame came slightly later, after a median 153-154 ms instead of
+136-140 ms.
+
+## Graphic cache and bitmap memory
+
+Kirikiri sizes its graphic cache from the physical memory it detects. On the
+Vita that comes out as none, so an image is decoded again every time a script
+loads it. In RIDDLE JOKER the message window frame (`psb://window.pimg/11486.tlg`)
+was decoded 45 times in 30 advances, about 280 ms each. With `-gclim=auto` (the
+default) the Vita now gets a 16 MiB cache, enabled from the start; scripts can
+still lower or disable it with `System.graphicCacheLimit`. The cache stays
+under 12 MiB in that scenario, and the frame loads in under a millisecond
+after the first time. When a bitmap allocation fails, the engine's compact
+event empties the cache before the retry. Screenshots 4 s after each of 12
+presses, with and without the cache, show the same lines identically.
+
+Bitmaps of 1 MiB or more go to USER_RW memblocks, smaller ones to the fixed
+128 MiB newlib heap, which is nearly full during play (about 122 MiB used in
+every run) while the kernel still has about 110 MiB free. In two of three runs
+with the cache, a bitmap failed in the heap and again after the cache was
+emptied (981,640 bytes in the run that traced it); the other logged a script
+exception while resizing a layer. A small bitmap that the heap refuses now goes to a memblock as well. The
+two runs measured with that change had no failed allocation, so the fallback
+itself has not run on the PSV yet.
 
 ---
 

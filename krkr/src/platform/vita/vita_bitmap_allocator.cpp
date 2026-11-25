@@ -106,14 +106,9 @@ void initialize_header(AllocationHeader* header, std::uint32_t kind,
     header->reserved[1] = 0;
 }
 
-} // namespace
-
-void* vita_bitmap_allocate(std::size_t size) {
-    if (size == 0 || size > std::numeric_limits<std::uint32_t>::max())
-        return nullptr;
-
-    if (!vita_bitmap_uses_memblock(size)) return allocate_malloc(size);
-
+// A USER_RW memblock for the bitmap, or nullptr when the reserve or the
+// kernel refuses one.
+void* allocate_memblock(std::size_t size) {
     const std::size_t mapped_size = vita_bitmap_memblock_bytes(size);
     if (mapped_size == 0 ||
         mapped_size > std::numeric_limits<std::uint32_t>::max())
@@ -160,6 +155,23 @@ void* vita_bitmap_allocate(std::size_t size) {
             release_budget(mapped_size);
         }
     }
+
+    return nullptr;
+}
+
+} // namespace
+
+void* vita_bitmap_allocate(std::size_t size) {
+    if (size == 0 || size > std::numeric_limits<std::uint32_t>::max())
+        return nullptr;
+
+    if (!vita_bitmap_uses_memblock(size)) {
+        if (void* memory = allocate_malloc(size)) return memory;
+        // The newlib heap is fixed and fragments: a bitmap just under the
+        // threshold can fail there with the kernel still holding plenty.
+        return allocate_memblock(size);
+    }
+    if (void* memory = allocate_memblock(size)) return memory;
 
     // Memblocks are the preferred tier because they are independently
     // reclaimable and immune to newlib fragmentation. This fallback covers the

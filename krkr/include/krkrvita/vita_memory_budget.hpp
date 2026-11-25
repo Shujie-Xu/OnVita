@@ -42,6 +42,12 @@ inline constexpr int kVitaGlMinApplicationRamThresholdBytes =
 inline constexpr std::size_t kVitaBitmapMemblockReserveBytes =
     32u * 1024u * 1024u;
 
+// Kirikiri's graphic cache with -gclim=auto. Its own memory tiers give the
+// Vita none, so every reuse of an image (a message window on each line)
+// decodes it again. When a bitmap allocation fails, the compact event empties
+// the cache before the retry.
+inline constexpr std::size_t kVitaGraphicCacheBytes = 16u * 1024u * 1024u;
+
 // The value to pass to vglInitExtended given the free USER_RW measured just
 // before the call. Leaves the application everything except VitaGL's pool.
 constexpr int vitagl_application_ram_threshold(std::size_t free_user_bytes) {
