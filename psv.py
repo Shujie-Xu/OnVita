@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Operates OnVita on a real PS Vita from a computer in the same network.
 
-Files, starting and stopping, and input go through the Vita Companion plugin (FTP on 1337, commands
-on 1338); screenshots, memory numbers and crashing on purpose go through OnVita's own development
-link (1339, src/common/devlink.c). README.md, 实机开发, has the one-time setup.
+Files, starting and stopping, input and screenshots go through the Vita Companion plugin (FTP on
+1337, commands on 1338); exact pictures of OnVita, memory numbers and crashing on purpose go through
+OnVita's own development link (1339, src/common/devlink.c). README.md, 实机开发, has the one-time setup.
 """
 import argparse
 import concurrent.futures
@@ -21,6 +21,8 @@ TITLE = "ONVT00001"
 FTP_PORT, COMMAND_PORT, LINK_PORT = 1337, 1338, 1339
 START_FILE = "ux0:data/OnVita/start"
 BOOT_LOG = "ux0:data/krkrvita/boot-status.txt"
+ENGINE_KEYS = "ux0:app/ONVT00001/krkr.ini"
+SCREENSHOTS = "ux0:picture/SCREENSHOT/"
 DUMPS = "ux0:data/"
 # Everything else on the card, above all games and their saves, is only read.
 WRITABLE = ("ux0:app/ONVT00001/", "ux0:data/OnVita/", "ux0:data/psp2core-")
@@ -96,7 +98,24 @@ def upload(connection, data, remote):
 
 def status(args):
     print("host       ", args.host)
-    print("companion  ", command(args.host, "version"))
+    print("companion  ", command(args.host, "version"), "/", command(args.host, "nosleep status"))
+    connection = ftp(args.host)
+    # A running engine appends to its log every few seconds; a suspended or hung one does not.
+    try:
+        size = connection.size(BOOT_LOG)
+        time.sleep(6)
+        grown = connection.size(BOOT_LOG) - size
+        stamp = connection.sendcmd("MDTM " + BOOT_LOG).split()[-1]
+        print("engine log ", "+%d bytes in 6 s" % grown if grown else "unchanged for 6 s, last written %s (console clock)" % stamp)
+    except ftplib.error_perm:
+        print("engine log ", "none")
+    # Which button sends Enter or a right click depends on the confirm-button setting.
+    keys = io.BytesIO()
+    try:
+        connection.retrbinary("RETR " + ENGINE_KEYS, keys.write)
+        print("engine keys", " ".join(l for l in keys.getvalue().decode().split() if l.startswith("bind.")) or "defaults")
+    except ftplib.error_perm:
+        print("engine keys", "defaults")
     if not is_open(args.host, LINK_PORT):
         print("onvita      dev link not answering: OnVita is not running or ux0:data/OnVita/devlink is missing")
         return
@@ -149,6 +168,11 @@ def stop(args):
     print(command(args.host, "quit " + TITLE))
 
 
+def front(args):
+    # launch resumes a suspended OnVita without the LiveArea page.
+    print(command(args.host, "screen on; launch " + TITLE))
+
+
 def start(args):
     connection = ftp(args.host)
     game = args.game.rstrip("/").replace(":/", ":")
@@ -165,7 +189,8 @@ def start(args):
             break
     else:
         connection.delete(START_FILE)
-        sys.exit("the launcher did not read %s within 30 s" % START_FILE)
+        sys.exit("the launcher did not read %s within 30 s: an OnVita built before the start file "
+                 "only shows its game list (psv.py shot, then press or tap)" % START_FILE)
     time.sleep(3)
     status(args)
     # The engines are handed ux0:/folder for a game listed as ux0:folder.
@@ -183,7 +208,44 @@ def log(args):
     print("\n".join(text.splitlines()[-args.lines:]))
 
 
+def screenshots(connection):
+    # The system files each screenshot under a short folder name of its own choosing.
+    folders = {SCREENSHOTS + os.path.basename(f.rstrip("/")) for f in connection.nlst(SCREENSHOTS)}
+    return folders, {f + "/" + os.path.basename(n) for f in folders for n in connection.nlst(f)}
+
+
 def shot(args):
+    if args.app:
+        return app_shot(args)
+    connection = ftp(args.host)
+    folders, before = screenshots(connection)
+    # The system's own PS+START screenshot sees whatever is on screen, the home screen and LiveArea
+    # included. With PS held first the system keeps START from the app in front.
+    command(args.host, "press ps; wait 50ms; press start; wait 200ms; release start; wait 50ms; release ps")
+    size = None
+    for _ in range(20):
+        time.sleep(0.5)
+        new = sorted(screenshots(connection)[1] - before)
+        if not new:
+            continue
+        # Fetched once the system has finished writing it.
+        current = connection.size(new[-1])
+        if current and current == size:
+            break
+        size = current
+    else:
+        sys.exit("no screenshot within 10 s: the app in front may not allow them")
+    with open(args.file, "wb") as out:
+        connection.retrbinary("RETR " + new[-1], out.write)
+    # Leave the memory card as it was.
+    connection.delete(new[-1])
+    folder = new[-1].rsplit("/", 1)[0]
+    if folder not in folders:
+        connection.rmd(folder)
+    print("%s (JPEG, 960x544)" % args.file)
+
+
+def app_shot(args):
     data = link(args.host, "GET", "/screen")
     width, height, pitch, pixel_format = struct.unpack_from("<4I", data)
     if pixel_format != 0:
@@ -259,7 +321,8 @@ def main():
             sub.add_argument(name, **options)
         sub.set_defaults(function=function)
 
-    add(status, "plugin version; firmware, arguments and memory of the running OnVita")
+    add(status, "plugin version, whether the engine still writes its log, its button bindings; "
+        "with the dev link also firmware, arguments and memory")
     add(ls, "list a folder", ("path", {}))
     add(push, "copy a file to the console", ("local", {}), ("remote", {}))
     add(pull, "copy a file from the console", ("remote", {}), ("local", {}))
@@ -267,7 +330,9 @@ def main():
     add(start, "close OnVita and start it with a game", ("game", {"help": "game folder, e.g. ux0:onsemu/name"}))
     add(stop, "close OnVita")
     add(log, "print the end of a log", ("path", {"nargs": "?", "default": BOOT_LOG}), ("-n", {"dest": "lines", "type": int, "default": 40}))
-    add(shot, "save what OnVita shows as a PNG", ("file", {}))
+    add(shot, "save what the screen shows as a JPEG; --app saves OnVita's own picture losslessly as a PNG through the dev link",
+        ("file", {}), ("--app", {"action": "store_true"}))
+    add(front, "bring OnVita to the front: resume it from LiveArea, or start its game list")
     add(crash, "fetch the newest crash dump", ("file", {"nargs": "?"}))
     add(abort, "kill a hung OnVita by a crash and fetch the dump of all its threads; unsaved progress is lost", ("file", {"nargs": "?"}))
     add(press, "hold buttons, e.g. cross or l+r", ("buttons", {}), ("--ms", {"type": int, "default": 100}))

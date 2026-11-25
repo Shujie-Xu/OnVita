@@ -165,18 +165,20 @@ test/run.py --engine build-host/src/onsjh/onsjh
 
 ## 实机开发：无线闭环
 
-电脑端只有一个入口 [`psv.py`](psv.py)：只用 Python 标准库，每次调用执行完即返回，开发者和 agent 不碰实机就能部署、启动、观察和操作 OnVita。实机一侧尽量用现成的 [Vita Companion](https://github.com/devnoname120/vitacompanion)（MIT），OnVita 自己只补它做不到的两件事：截图和让卡死的进程留下现场。
+电脑端只有一个入口 [`psv.py`](psv.py)：只用 Python 标准库，每次调用执行完即返回，开发者和 agent 不碰实机就能部署、启动、观察和操作 OnVita。实机一侧尽量用现成的 [Vita Companion](https://github.com/devnoname120/vitacompanion)（MIT），OnVita 自己只补它做不到的两件事：无损取出自己的画面，和让卡死的进程留下现场。
 
 | 能力 | 命令 | 实机一侧 |
 |---|---|---|
 | 传文件 | `push 本地 远端`、`pull 远端 本地`、`ls`、`rm` | Vita Companion 的 FTP（端口 1337）；它随系统界面加载，不依赖 OnVita 是否在运行 |
-| 启动、关闭 | `start ux0:onsemu/游戏`、`stop` | Vita Companion 的 `launch`、`quit`（端口 1338）；游戏目录写入 `ux0:data/OnVita/start`，游戏列表读到后直接进入该游戏 |
-| 日志与内存 | `log [文件] [-n 行数]`、`status` | 引擎写的日志文件，默认 `ux0:data/krkrvita/boot-status.txt`；`status` 另报固件版本、启动参数和当前内存 |
-| 截图 | `shot 文件.png` | OnVita 内的开发连接（端口 1339） |
+| 启动、关闭 | `start ux0:onsemu/游戏`、`stop`、`front` | Vita Companion 的 `launch`、`quit`（端口 1338）；游戏目录写入 `ux0:data/OnVita/start`，游戏列表读到后直接进入该游戏；`front` 把 OnVita 切回前台，挂起的进程原样恢复，不经过 LiveArea |
+| 日志与状态 | `log [文件] [-n 行数]`、`status` | 引擎写的日志文件，默认 `ux0:data/krkrvita/boot-status.txt`；`status` 报插件版本、引擎日志 6 秒内是否还在增长、引擎的按键绑定，开发连接打开时另报固件版本、启动参数和当前内存 |
+| 截图 | `shot 文件.jpg`、`shot --app 文件.png` | 默认合成 PS+START 触发系统截图，任何界面都能截（JPEG，960×544），取回后删除实机上的文件；`--app` 通过 OnVita 内的开发连接（端口 1339）无损取出 OnVita 自己的画面 |
 | 卡死、崩溃定位 | `crash [文件]`、`abort [文件]` | 系统在崩溃时写的 `ux0:data/psp2core-*.psp2dmp`；`abort` 通过开发连接让卡死的 OnVita 当场崩溃，从而得到同样的文件 |
 | 按键、触摸 | `press cross`、`press l+r --ms 500`、`tap 480 272` | Vita Companion 的 `press`、`release` |
 
 实机地址取自 `--host` 或环境变量 `PSV_HOST`，都没有时在本机所在的 /24 网段里找端口 1338。
+
+**按键：**引擎的按键绑定来自 `ux0:app/ONVT00001/krkr.ini`，随系统确认键设置而变，以 `status` 打印的为准；游戏列表跟随系统确认键。KAG 的标题菜单只认鼠标，要用 `tap`。操作前后用 `shot` 确认画面，而不是假设按键已经生效。
 
 **实机上的一次性设置**由用户完成，`psv.py` 不会改动系统插件、固件设置和存档：
 
@@ -195,11 +197,11 @@ test/run.py --engine build-host/src/onsjh/onsjh
 
 `abort` 得到的 dump 里，出错的线程是开发连接自己（`devlink`），要看的是其余线程。
 
-**写入范围：**`psv.py` 只写 `ux0:app/ONVT00001/`、`ux0:data/OnVita/`、`ux0:data/psp2core-*` 和各游戏目录下的 `krkr_args`，其余位置（游戏文件和存档）只读。
+**写入范围：**`psv.py` 只写 `ux0:app/ONVT00001/`、`ux0:data/OnVita/`、`ux0:data/psp2core-*` 和各游戏目录下的 `krkr_args`；`shot` 在 `ux0:picture/SCREENSHOT/` 留下的文件和新建的文件夹取回后删除。其余位置（游戏文件和存档）只读。
 
-**验证状态：**本节的流程目前只有桌面和 Vita3K 上的验证，尚无 PSV 实测。Vita3K 不写 dump，读回的画面全黑，无法验证截图内容和卡死定位；Vita Companion 的行为来自阅读其 1.10 源码，上游只报告过固件 3.60 的实测。
+**验证状态：**2026-11-24 在一台装有 Vita Companion 1.10 的 PSV 上用 `psv.py` 实测：`push`、`pull`、`ls`、`rm`、`log`、`status`、`stop`、`front`、`press`、`tap` 和默认的 `shot` 可用；系统截图在主界面、LiveArea、游戏列表和游戏内都能取到，截图文件取回后删除，相册数据库是否留有旧条目未核实。只靠这些命令从冷启动进到 Kirikiri 游戏正文：`stop`、`front`、`press cross` 选列表中的游戏、`tap` 标题菜单。`start` 直接进入游戏需要带开始文件支持的 OnVita，实机上装的版本早于此功能，只会停在游戏列表，所以目前按列表位置选游戏。开发连接、`shot --app`、`crash` 和 `abort` 只有桌面和 Vita3K 上的验证。
 
-**限制：**实机必须开机并连着 Wi-Fi；系统级崩溃或断网后仍要动手恢复。截图只在 OnVita 运行且开发连接打开时可用，取的是 OnVita 自己的画面，不含系统界面。
+**限制：**实机必须开机并连着 Wi-Fi；系统级崩溃或断网后仍要动手恢复。读图和播放视频时系统截图是黑的。按源码推断，禁止截图的应用在前台时 `shot` 会在 10 秒后报错，这一点未实测。
 
 ## 实现顺序
 
