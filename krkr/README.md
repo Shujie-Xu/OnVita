@@ -157,7 +157,7 @@ Start the engine with `-perf=yes` (one line in the game folder's `krkr_args`)
 and `ux0:data/krkrvita/boot-status.txt` gets a line every five seconds:
 
 ```text
-vita-perf loops=138 presented=57 presses=12 run_ms=4180 run_max_ms=1320 present_ms=116 system=138/4175ms events=138/843ms idle=131/2159ms continuous=17/72ms update=131/1030ms image_load=5/1281ms archive_read=69/284ms text=54/82ms render=2390/1185ms resampled_copy=199/400ms expand=54/16ms reduce=5/0ms
+vita-perf loops=139 presented=73 presses=12 run_ms=2986 run_max_ms=1097 present_ms=166 system=139/2979ms events=139/409ms idle=134/1749ms continuous=15/120ms update=134/621ms image_load=4/0ms archive_read=3/15ms text=68/108ms render=2633/808ms resampled_copy=238/242ms expand=68/19ms reduce=4/1ms
 ```
 
 `loops` and `presented` count event-loop iterations and presented frames,
@@ -180,8 +180,8 @@ upload and presentation. The other fields are calls/time:
   whose canvas fits the display has no reduced bitmaps, so these stay zero.
 
 Nested stages overlap their parents. Without the option each timed stage costs
-one branch. The line above is from RIDDLE JOKER on a PSV (444 MHz). Over its 30
-dialogue advances (one run) `system` took 74.4 s: `events` 34.4 s, `idle`
+one branch. The line above is from RIDDLE JOKER on a PSV (444 MHz). Before the
+graphic cache below, over its 30 dialogue advances (one run) `system` took 74.4 s: `events` 34.4 s, `idle`
 24.2 s, `update` 13.2 s, `continuous` 1.4 s; graphic loads took 14.2 s and text
 1.0 s, so about 35 s of event time is script execution and other work in the
 handlers.
