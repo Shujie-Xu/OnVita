@@ -163,29 +163,51 @@ test/run.py --engine build-host/src/onsjh/onsjh
 
 默认优先兼容。图片缩小、有损音视频转码作为可选策略；图像的逻辑尺寸、裁剪、遮罩、动画单元、点击区域和像素读取语义需要一起验证。缓存采用完整写入后提交的方式，未完成的转换不能成为有效缓存。
 
-## 实机开发：先建立无线闭环
+## 实机开发：无线闭环
 
-首个开发里程碑是让电脑直接获取实机数据，减少人工传包和口述反馈。
+电脑端只有一个入口 [`psv.py`](psv.py)：只用 Python 标准库，每次调用执行完即返回，开发者和 agent 不碰实机就能部署、启动、观察和操作 OnVita。实机一侧尽量用现成的 [Vita Companion](https://github.com/devnoname120/vitacompanion)（MIT），OnVita 自己只补它做不到的两件事：无损取出自己的画面，和让卡死的进程留下现场。
 
-预期流程：
+| 能力 | 命令 | 实机一侧 |
+|---|---|---|
+| 传文件 | `push 本地 远端`、`pull 远端 本地`、`ls`、`rm` | Vita Companion 的 FTP（端口 1337）；它随系统界面加载，不依赖 OnVita 是否在运行 |
+| 启动、关闭 | `start ux0:onsemu/游戏`、`stop`、`front` | Vita Companion 的 `launch`、`quit`（端口 1338）；游戏目录写入 `ux0:data/OnVita/start`，游戏列表读到后直接进入该游戏；`front` 把 OnVita 切回前台，挂起的进程原样恢复，不经过 LiveArea |
+| 日志与状态 | `log [文件] [-n 行数]`、`status` | 引擎写的日志文件，默认 `ux0:data/krkrvita/boot-status.txt`；`status` 报插件版本、引擎日志 6 秒内是否还在增长、引擎的按键绑定，开发连接打开时另报固件版本、启动参数和当前内存 |
+| 截图 | `shot 文件.jpg`、`shot --app 文件.png` | 默认合成 PS+START 触发系统截图，任何界面都能截（JPEG，960×544），取回后删除实机上的文件；`--app` 通过 OnVita 内的开发连接（端口 1339）无损取出 OnVita 自己的画面 |
+| 卡死、崩溃定位 | `crash [文件]`、`abort [文件]` | 系统在崩溃时写的 `ux0:data/psp2core-*.psp2dmp`；`abort` 通过开发连接让卡死的 OnVita 当场崩溃，从而得到同样的文件 |
+| 按键、触摸 | `press cross`、`press l+r --ms 500`、`tap 480 272` | Vita Companion 的 `press`、`release` |
+| 解锁 | `unlock` | 点亮屏幕，从右上角揭开锁屏。只在截图显示锁屏时用：在 LiveArea 上同样的手势会关闭应用 |
 
-```text
-电脑构建 → Wi-Fi 增量部署 → 启动测试场景 → 回收性能数据与日志 → 对比同一场景
+实机地址取自 `--host` 或环境变量 `PSV_HOST`，都没有时在本机所在的 /24 网段里找端口 1338。
+
+**按键：**引擎的按键绑定来自 `ux0:app/ONVT00001/krkr.ini`，随系统确认键设置而变，以 `status` 打印的为准；游戏列表跟随系统确认键。KAG 的标题菜单只认鼠标，要用 `tap`。操作前后用 `shot` 确认画面，而不是假设按键已经生效。
+
+**实机上的一次性设置**由用户完成，`psv.py` 不会改动系统插件、固件设置和存档：
+
+1. 把 Vita Companion 1.10 的 `vitacompanion.suprx` 和 `vitacompanion_kernel.skprx` 放到 `ur0:tai/`。
+2. 在 `ur0:tai/config.txt` 的 `*KERNEL` 下加一行 `ur0:tai/vitacompanion_kernel.skprx`，在 `*main` 下加一行 `ur0:tai/vitacompanion.suprx`，然后重启。它占用端口 1337，装上后不必也不能再开 VitaShell 自带的 FTP。
+3. 开发连接默认关闭。`python3 psv.py push /dev/null ux0:data/OnVita/devlink` 打开，`python3 psv.py rm ux0:data/OnVita/devlink` 关闭，下次启动 OnVita 时生效。没有这个文件时，OnVita 不开端口，也不多建线程。
+
+需要插件的原因：应用内的服务只在 OnVita 运行时存在，崩溃或退出后无法把自己重新启动，也无法替换正在运行的 `eboot.bin`。
+
+**定位卡死和崩溃：**崩溃后用 `psv.py crash` 取回最新的 dump；卡死时用 `psv.py abort`，它让 OnVita 崩溃，等系统写完 dump 后取回。`abort` 会终止进程、丢掉未存档的进度，只在确认卡死后由人或 agent 明确执行，不属于只读诊断。在装有 VitaSDK 的构建机上，用 [psp2_core_parse](https://github.com/shoui520/psp2_core_parse)（MIT）配合同一次构建留下的未剥离 ELF，列出每个线程停在哪个函数：
+
+```sh
+./psp2-core-parse threads psp2core-xxx.psp2dmp
+./psp2-core-parse backtrace psp2core-xxx.psp2dmp 线程名或序号 --image 模块名=构建目录里的ELF
 ```
 
-- **部署与控制：** 评估使用 [Vita Companion](https://github.com/devnoname120/vitacompanion) 的文件传输、应用启动和输入模拟能力。首次安装与必要设备设置由用户在实机上完成，后续尽量通过局域网操作。
-- **性能数据：** 在开发版引擎内埋点，记录构建标识、测试场景、阶段耗时、内存和缓存命中情况。通过有界缓冲和批量回传控制测量开销，保留断线后的本地结果。
-- **可重复测试：** 使用固定场景与输入序列，比较延迟分布及各阶段耗时；静态阅读场景不单凭平均 FPS 判断性能。
-- **工具入口：** 先提供可脚本化的电脑端命令；需要时再封装 MCP 接口。MCP 负责调度，实际测量来自引擎。
+`abort` 得到的 dump 里，出错的线程是开发连接自己（`devlink`），要看的是其余线程。
 
-无线部署需要设备在线。系统崩溃或连接中断后的恢复，仍可能需要实机操作。GPU 提交耗时与真正的 GPU 执行时间必须区分，不能将前者冒充 GPU 时间戳。
+**写入范围：**`psv.py` 只写 `ux0:app/ONVT00001/`、`ux0:data/OnVita/`、`ux0:data/psp2core-*` 和各游戏目录下的 `krkr_args`；`shot` 在 `ux0:picture/SCREENSHOT/` 留下的文件和新建的文件夹取回后删除。其余位置（游戏文件和存档）只读。
 
-[VitaDebugger](https://github.com/zm2283145/VitaDebugger) 的用户态 profiler 可作为后续候选；具体接入需先核对固件、工具链和验证范围。当前未选定调试依赖，也未配置设备连接。
+**验证状态：**2026-11-24 在一台装有 Vita Companion 1.10 的 PSV 上用 `psv.py` 实测：`push`、`pull`、`ls`、`rm`、`log`、`status`、`stop`、`front`、`press`、`tap`、`unlock` 和默认的 `shot` 可用，一张截图约 6 秒；系统截图在主界面、LiveArea、游戏列表和游戏内都能取到，截图文件取回后删除，相册数据库是否留有旧条目未核实。只靠这些命令从冷启动进到 Kirikiri 游戏正文：`stop`、`front`、`press cross` 选列表中的游戏、`tap` 标题菜单。`start` 直接进入游戏需要带开始文件支持的 OnVita，实机上装的版本早于此功能，只会停在游戏列表，所以目前按列表位置选游戏。开发连接、`shot --app`、`crash` 和 `abort` 只有桌面和 Vita3K 上的验证。
+
+**限制：**实机必须开机并连着 Wi-Fi；系统级崩溃或断网后仍要动手恢复。合成的按键和触摸不会让屏幕保持点亮，`nosleep` 只阻止休眠，不阻止熄屏，所以空闲一段时间后屏幕会熄灭，再点亮时停在锁屏，按键都被锁屏吃掉；这时先 `unlock`。Vita Companion 拒绝过长的命令链，整条不执行。引擎运行时 `krkr.bin` 被占用，先 `stop` 再 `push`。读图和播放视频时系统截图是黑的，应用启动的过程中系统拒绝截图。按源码推断，禁止截图的应用在前台时 `shot` 会在 10 秒后报错，这一点未实测。
 
 ## 实现顺序
 
 1. 建立正确优化的兼容引擎基线，并完成首轮画面提交与混合改造。已完成编译、桌面回归和静态验证，等待实机对比。
-2. 打通无线部署、日志回收与可重复的实机测量，确认《素晴日》等测试包的实际瓶颈。
+2. 用上面的无线闭环做可重复的实机测量，确认《素晴日》等测试包的实际瓶颈。
 3. 按数据改造帧提交、文字与图片处理，再推进 GPU 绘图和资源缓存。
 
 每一步以可运行、可验证的结果收尾，不预置空模块或占位实现。

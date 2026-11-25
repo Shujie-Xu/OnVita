@@ -9,6 +9,7 @@
 #include "krkrvita/vita_memory_budget.hpp"
 #include "krkrvita/vita_thread_policy.hpp"
 #include "krkrvita/vitagl_presenter.hpp"
+#include "../../../../src/common/devlink.h"
 #include "yuri_input.hpp"
 #include "yuri_window_layer.hpp"
 
@@ -91,6 +92,7 @@ void log_memory(std::uint64_t elapsed_us) {
 } // namespace
 
 int main(int argc, char** argv) {
+    devlink_start(argc, argv);
     krkrvita_boot_trace("main-entered");
     krkrvita_boot_trace("vita-newlib-heap-128m");
     krkrvita_boot_trace("vita-main-thread-stack-2m");

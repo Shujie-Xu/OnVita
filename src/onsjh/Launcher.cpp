@@ -50,6 +50,7 @@ const char *const FONT_FILE = "app0:default.ttf";
 const std::string DATA_DIR = "ux0:data/OnVita";
 const std::string SETTINGS_FILE = DATA_DIR + "/settings.txt";
 const std::string RECENT_FILE = DATA_DIR + "/recent.txt"; // "time folder" for each game started
+const std::string START_FILE = DATA_DIR + "/start"; // folder of the game psv.py wants started
 const std::string CACHE_DIR = DATA_DIR + "/cache"; // covers and theme names taken from the games
 
 const int SCREEN_W = 960, SCREEN_H = 544;
@@ -1007,6 +1008,17 @@ Launcher::~Launcher()
 
 std::vector<std::string> Launcher::run()
 {
+    if (FILE *fp = fopen(START_FILE.c_str(), "r")){
+        char dir[512] = "";
+        fgets(dir, sizeof(dir), fp);
+        fclose(fp);
+        remove(START_FILE.c_str());
+        for (size_t i = 0; i < games.size(); i++){
+            if (games[i].dir != std::string(dir, strcspn(dir, "\r\n"))) continue;
+            selected = i;
+            return gameArgs();
+        }
+    }
     Uint32 last = SDL_GetTicks();
     for (;;){
         Uint32 now = SDL_GetTicks();
