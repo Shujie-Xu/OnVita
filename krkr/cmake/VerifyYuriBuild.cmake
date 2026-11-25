@@ -822,7 +822,7 @@ require_text("${YURI_SOURCE_DIR}/src/core/visual/LayerIntf.cpp"
     "InternalComplete2(Manager->GetUpdateRegionForCompletion(), drawable);"
     "the finalized region is captured before software completion consumes it")
 require_text("${GENERATED_DIR}/EventIntf.cpp"
-    "// for window content updating\n\t\t\t\tTVPDeliverWindowUpdateEvents();"
+    "// for window content updating\n\t\t\t\tkrkrvita::PerfTimer krkrvita_perf_timer(&krkrvita::perf_update);\n\t\t\t\tTVPDeliverWindowUpdateEvents();"
     "Vita retains Yuri Android's unconditional queued-window delivery")
 require_text("${GENERATED_DIR}/EventIntf.cpp"
     "#include \"krkrvita/event_arguments.hpp\""
