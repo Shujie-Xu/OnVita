@@ -185,6 +185,24 @@ dialogue advances (one run) `system` took 74.4 s: `events` 34.4 s, `idle`
 1.0 s, so about 35 s of event time is script execution and other work in the
 handlers.
 
+After each button press or touch the option also writes a line about what the
+player sees:
+
+```text
+vita-response first_frame_ms=125 settled_ms=3189 frames=34 fps=10.8 longest_gap_ms=1471
+```
+
+`first_frame_ms` is the time to the first changed frame, `settled_ms` the time
+until frames stop changing for a second (or the next press comes), `frames` and
+`fps` the frames and their rate in between, `longest_gap_ms` the longest wait
+between two frames. A press is seen at the start of the next loop iteration,
+so a long `Application::Run` delays it by up to `run_max_ms` before this clock
+starts, and a press released before then is not seen at all. The line above is
+from the same RIDDLE JOKER scenario: over 30 presses 3 s apart, 19-23 were
+seen; the first frame came after a median 136-144 ms, text then played at a
+median 8 frames per second, and every press had a wait of at least 0.9 s
+between two frames (median 1.5 s).
+
 ---
 
 # Kirikiri Vita
