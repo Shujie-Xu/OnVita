@@ -937,7 +937,7 @@ require_text("${SOURCE_DIR}/src/engine/vita/vitagl_presenter.cpp"
     "vglSetupGarbageCollector(127, 0x20000)"
     "VitaGL uses the shipping-port resource collector configuration")
 require_text("${SOURCE_DIR}/include/krkrvita/vita_memory_budget.hpp"
-    "kVitaNewlibHeapBytes = 128u * 1024u * 1024u"
+    "kVitaNewlibHeapBytes = 160u * 1024u * 1024u"
     "the fixed newlib heap leaves kernel space for bitmap memblocks")
 require_text("${SOURCE_DIR}/include/krkrvita/vita_memory_budget.hpp"
     "kVitaGlPoolBytes = 48u * 1024u * 1024u"

@@ -1166,7 +1166,7 @@ void test_vita_executable_name_contract() {
 void test_vita_memory_budget_contract() {
     check(bitmap_allocation_bytes(1280, 960) == 4915240,
           "Vita bitmap budget no longer matches TVPAllocBitmapBits");
-    check(kVitaNewlibHeapBytes == 128u * 1024u * 1024u,
+    check(kVitaNewlibHeapBytes == 160u * 1024u * 1024u,
           "Vita newlib heap no longer preserves bitmap memblock space");
     // vglInitExtended's threshold is the RAM left to the application, so it
     // must follow the memory that is actually free: a constant hands VitaGL
