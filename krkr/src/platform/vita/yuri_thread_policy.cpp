@@ -60,3 +60,17 @@ void apply_vita_render_worker_policy(int task_index) {
 }
 
 } // namespace krkrvita
+
+// VitaSDK's pthread-embedded implements its cancellable wait (sem_wait and
+// sem_timedwait, and through them condition variables and barriers) by
+// polling the thread's cancel flag and re-waiting on the semaphore every 500 us. Each blocked thread then wakes
+// 2000 times a second; with the engine's ~40 mostly idle threads that took
+// about half of all three cores. Nothing in this program calls pthread_cancel,
+// so wait the way the library's own non-cancellable pend does: one blocking
+// sceKernelWaitSema with the same timeout and result codes.
+// Linked with -Wl,--wrap=pte_osSemaphoreCancellablePend (cmake/YuriBackend.cmake).
+extern "C" int pte_osSemaphorePend(SceUID semaphore, unsigned int* timeout_ms);
+extern "C" int __wrap_pte_osSemaphoreCancellablePend(SceUID semaphore,
+                                                     unsigned int* timeout_ms) {
+    return pte_osSemaphorePend(semaphore, timeout_ms);
+}

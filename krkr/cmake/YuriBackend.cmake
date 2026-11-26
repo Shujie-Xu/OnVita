@@ -5958,7 +5958,10 @@ static void TVPInitRippleTransformFuncs()
         ../src/common/devlink.c
     )
     krkrvita_set_yuri_backend_target_defaults(krkrvita-yuri)
+    # --wrap: blocking pthread waits without 500 us cancel polling, see
+    # src/platform/vita/yuri_thread_policy.cpp.
     target_link_options(krkrvita-yuri PRIVATE -Wl,--strip-debug
+        -Wl,--wrap=pte_osSemaphoreCancellablePend
         "-Wl,-T,${CMAKE_CURRENT_SOURCE_DIR}/cmake/VitaSceMetadata.ld")
     set_property(TARGET krkrvita-yuri APPEND PROPERTY LINK_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake/VitaSceMetadata.ld")
