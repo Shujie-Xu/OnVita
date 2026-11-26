@@ -386,6 +386,24 @@ PR 53 build first):
 
 Screenshots every third press match the build before.
 
+Games that link PackinOne, a bundle of wamsoft plug-ins, got its scriptsEx
+part as x86 code under the dynarec. A per-instruction timer in the TJS VM
+showed where each press's pause went: the heaviest KAG text functions ran
+only tens of bytecode instructions, and one of them, `Scripts.clone` on a
+tag, took 23-42 ms per call (profiling build), several calls per line. After PackinOne loads,
+the engine now links the native scriptsEx port (KrKr2-Next), which replaces
+those Scripts members; the bundle's `loadDataPack` stays, since the port's
+is a stub that returns an empty dictionary (the other members are full ports).
+A clone takes 2-2.5 ms in the same profiling build. Over 30
+presses (two runs each, PR 54 build first):
+- the longest gap after a press fell 744 and 694 → 551 and 548 ms (median);
+- presses with a gap over 0.5 s fell 24 and 23 → 16 and 17;
+- the per-line `idle` stall fell 610 and 579 → 410 and 448 ms (median);
+- the text frame rate rose 19.3 and 19.1 → 20.0 and 20.8 fps (median).
+
+Screenshots every third press show the same scenes; the faster build is
+sometimes a line ahead.
+
 ---
 
 # Kirikiri Vita
