@@ -392,7 +392,7 @@ index 61ef697..cd7ef34 100644
  
  
  namespace TJS
-@@ -387,6 +394,316 @@ void tTJSCustomObject::tTJSSymbolData::ReShare()
+@@ -387,6 +394,322 @@ void tTJSCustomObject::tTJSSymbolData::ReShare()
  //---------------------------------------------------------------------------
  
  //---------------------------------------------------------------------------
@@ -538,10 +538,16 @@ index 61ef697..cd7ef34 100644
 +				if(type == typeid(tTJSNativeClassMethod) ||
 +					type == typeid(tTJSNativeClassConstructor) ||
 +					type == typeid(tTJSNativeClassProperty)) return true;
-+				auto *code = dynamic_cast<tTJSInterCodeContext *>(object);
-+				return code && (code->GetContextType() == ctFunction ||
-+					code->GetContextType() == ctExprFunction ||
-+					code->GetContextType() == ctProperty);
++				if(auto *code = dynamic_cast<tTJSInterCodeContext *>(object))
++					return code->GetContextType() == ctFunction ||
++						code->GetContextType() == ctExprFunction ||
++						code->GetContextType() == ctProperty;
++				// Plugin functions and properties, native or x86, are as
++				// stateless as the built-in ones. Asked once per class member.
++				return object->IsInstanceOf(0, nullptr, nullptr, TJS_W("Function"),
++					nullptr) == TJS_S_TRUE ||
++					object->IsInstanceOf(0, nullptr, nullptr, TJS_W("Property"),
++					nullptr) == TJS_S_TRUE;
 +			}
 +
 +			tjs_error TJS_INTF_METHOD FuncCall(tjs_uint32, const tjs_char *, tjs_uint32 *,

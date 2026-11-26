@@ -504,6 +504,41 @@ foreignSource = void;
 )TJS"));
 }
 
+// What a native or x86 plug-in hands TJS as a function: no TJS code behind it.
+struct PluginFunction final : tTJSDispatch {
+    using tTJSDispatch::GetRefCount;
+    tjs_error TJS_INTF_METHOD FuncCall(tjs_uint32, const tjs_char* member, tjs_uint32*,
+                                       tTJSVariant* result, tjs_int, tTJSVariant**,
+                                       iTJSDispatch2* objthis) override {
+        if (member) return TJS_E_MEMBERNOTFOUND;
+        if (result) *result = tTJSVariant(objthis, objthis);
+        return TJS_S_OK;
+    }
+    tjs_error TJS_INTF_METHOD IsInstanceOf(tjs_uint32, const tjs_char* member, tjs_uint32*,
+                                           const tjs_char* name, iTJSDispatch2*) override {
+        return !member && ttstr(name) == TJS_W("Function") ? TJS_S_TRUE : TJS_S_FALSE;
+    }
+};
+
+void test_plugin_function(tTJS& engine) {
+    engine.ExecScript(ttstr(TJS_W("class PluginShape { function own() { return this; } }")));
+    auto* klass = get(engine.GetGlobalNoAddRef(), TJS_W("PluginShape")).AsObjectNoAddRef();
+    Object function(new PluginFunction);
+    set(klass, TJS_W("plugin"), tTJSVariant(function.get()));
+    // The class's shared member table takes one reference with the first instance.
+    std::vector<Object> instances;
+    instances.push_back(create(klass));
+    const auto refs = static_cast<PluginFunction*>(function.get())->GetRefCount();
+    for (int i = 0; i < 3; ++i) instances.push_back(create(klass));
+    check(static_cast<PluginFunction*>(function.get())->GetRefCount() == refs,
+          "instances share a plug-in function without referencing it");
+    tTJSVariant result;
+    check(instances[2]->FuncCall(0, TJS_W("plugin"), nullptr, &result, 0, nullptr,
+                                 instances[2].get()) == TJS_S_OK &&
+          result.AsObjectNoAddRef() == instances[2].get(),
+          "a shared plug-in function is called on its instance");
+}
+
 Object container_tree(int depth, bool array) {
     Object parent(array ? TJSCreateArrayObject() : TJSCreateDictionaryObject());
     constexpr const tjs_char* keys[] = {
@@ -790,6 +825,7 @@ int main(int argc, char** argv) try {
         test_replaced_member_error();
         test_script(*engine);
         test_native_backed_hierarchy(*engine);
+        test_plugin_function(*engine);
         test_container_ownership(*engine);
         test_array_ownership(*engine);
     }
