@@ -353,6 +353,22 @@ up to a pixel apart (no longer squeezed by a pixel and blurred). From the
 24th press on, the dialogue is a line ahead: text finishes sooner, so more of
 the presses (3 s apart) advance instead of completing a line.
 
+Script timers now fire on time. The main loop slept out each 60 Hz frame, so
+an event posted by the timer thread waited until the next loop. KAG scripts
+re-arm one-shot timers from the handler, so each period grew by that wait:
+in RIDDLE JOKER a 40 ms animation timer fired every 52 ms (96 times per 5 s,
+the screen changing as often). Windows wakes the message loop on
+`PostMessage`; now a post from another thread ends the Vita loop's wait the
+same way. The 40 ms timer fires 110-113 times per 5 s (25 Hz is its own
+limit), and a scene left alone shows 111 frames per 5 s instead of 96. Over 30
+presses (two runs each, PR 52 build first):
+- frames shown rose 2220 and 2337 → 3052 and 2894;
+- the text frame rate rose 15.8 and 15.7 → 18.2 and 18.3 fps (median);
+- the longest gap after a press stayed at 738 and 728 → 794 and 726 ms
+  (median); it is script and image loading work, not waiting.
+
+Screenshots every third press match the build before.
+
 ---
 
 # Kirikiri Vita

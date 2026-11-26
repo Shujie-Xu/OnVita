@@ -34,6 +34,7 @@ extern char** _argv;
 extern std::thread::id TVPMainThreadID;
 extern bool TVPStartupSuccess;
 extern "C" std::uint64_t krkrvita_yuri_recycled_texture_count();
+extern "C" void krkrvita_yuri_wait_event_loop(std::uint32_t timeout_us);
 
 // VitaSDK otherwise reserves a fixed 128 MiB newlib heap and a 256 KiB main
 // stack. ATTRIBUTE2=12 supplies the expanded application budget; see
@@ -325,9 +326,12 @@ int main(int argc, char** argv) {
             // timer can be serviced. A slow frame receives no further delay.
             // This cadence also preserves Yuri's engine-frame-based compressed
             // texture lifetime instead of turning it into a millisecond cache.
+            // An event posted by another thread (a script timer, an async
+            // image load) ends the wait early, as PostMessage does on Windows,
+            // so a loop runs per tick or per such event, whichever is sooner.
             const std::uint32_t delay = krkrvita::yuri_frame_delay_us(
                 loop_started, sceKernelGetProcessTimeWide());
-            if (delay != 0) sceKernelDelayThread(delay);
+            if (delay != 0) krkrvita_yuri_wait_event_loop(delay);
         }
         krkrvita_boot_trace("yuri-event-loop-exited");
         krkrvita_yuri_input_shutdown();
