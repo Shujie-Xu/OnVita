@@ -454,9 +454,10 @@ reference crosses into the emulator, about 4.6 us for each AddRef and again
 for each Release, and RIDDLE JOKER's x86 plug-ins add members to classes
 that are instantiated on every press. Any class member that answers
 `instanceof "Function"` or `"Property"` without a bound receiver is now
-shared too (`YuriClassMembers.patch`, `test_plugin_function`). Over 30
+shared too (`YuriClassMembers.patch`, `test_plugin_members`). Over 30
 presses with `-perf=yes` (PR 58 build: two runs; this build: three):
-- AddRef calls on x86 objects fell from about 173k to about 65k;
+- AddRef calls on x86 objects fell from about 173k to about 65k (counted
+  once each with a temporary counter build);
 - the longest gap after a press fell 313 and 310 → 280, 294 and 280 ms
   (median);
 - main-thread busy time fell 34.2 and 34.2 → 33.5, 33.6 and 33.6 s;
