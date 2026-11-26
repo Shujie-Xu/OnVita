@@ -429,6 +429,23 @@ which mixes audio, 84 ms), and the loop took 191 ms mid-game. Over 30 presses (t
 Screenshots every third press show the same scenes; the faster build is
 sometimes a line ahead.
 
+On the PSV `std::chrono::steady_clock::now()` goes through newlib's
+`clock_gettime` and costs about 6.4 us a call, against 0.7 us for
+`sceKernelGetProcessTimeWide` (boot micro-loop, 20000 calls each). A
+`-perf=yes` stage timer cost 13 us, and the render stage alone is timed about
+2400 times a press, so the timers inflated what they measured. The stage
+timers, the `-perf=script` profiler and the x86 runtime's `GetTickCount`,
+`QueryPerformanceCounter` and `timeGetTime` now read
+`sceKernelGetProcessTimeWide`. Over 30 presses with `-perf=yes` (two runs
+each, PR 56 build first):
+- the longest gap after a press fell 332 and 328 → 313 and 310 ms (median);
+- presses with a gap over 0.5 s fell 5 and 5 → 4 and 4;
+- main-thread busy time fell 35.9 and 35.8 → 34.2 and 34.2 s.
+
+Without `-perf` the engine's own clock already used
+`sceKernelGetProcessTimeWide`; there the change only affects x86 plug-ins'
+time calls.
+
 ---
 
 # Kirikiri Vita
