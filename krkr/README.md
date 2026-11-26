@@ -410,12 +410,14 @@ at the same 444 MHz clock. VitaSDK's pthread-embedded implements its
 cancellable wait (`sem_wait`, which condition variables and barriers use) as
 a loop that checks the cancel flag and re-waits with a 500 us timeout, so
 every blocked thread woke 2000 times a second. RIDDLE JOKER keeps about 40
-threads waiting (timers, audio, x86 plug-in threads, render workers), each
-using ~27 ms of CPU a second while idle. Nothing in the engine calls
-`pthread_cancel`, so the link now wraps that wait with the library's own
+threads waiting (the two render workers, OpenAL's playback thread and ~37
+unnamed pthreads), each using ~27 ms of CPU a second while idle. Nothing in
+the engine calls `pthread_cancel` (libstdc++ only takes its address to detect
+threads), so the link now wraps that wait with the library's own
 non-cancellable pend: one blocking `sceKernelWaitSema` with the same timeout
-and results. Waiting threads now use under 7 ms a second (OpenAL playback,
-which mixes audio, 84 ms), and the loop takes 191 ms mid-game. Over 30 presses (two runs each, PR 55 build first):
+and results. In a diagnostic build (one-second sample with the main thread
+asleep), waiting threads then used under 7 ms a second (OpenAL playback,
+which mixes audio, 84 ms), and the loop took 191 ms mid-game. Over 30 presses (two runs each, PR 55 build first):
 - the longest gap after a press fell 551 and 548 → 332 and 328 ms (median);
 - presses with a gap over 0.5 s fell 16 and 17 → 5 and 5;
 - the text frame rate rose 20.0 and 20.8 → 23.2 and 23.3 fps (median), and
