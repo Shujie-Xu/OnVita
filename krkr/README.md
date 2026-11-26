@@ -390,10 +390,11 @@ Games that link PackinOne, a bundle of wamsoft plug-ins, got its scriptsEx
 part as x86 code under the dynarec. A per-instruction timer in the TJS VM
 showed where each press's pause went: the heaviest KAG text functions ran
 only tens of bytecode instructions, and one of them, `Scripts.clone` on a
-tag, took 23-42 ms per call, several calls per line. After PackinOne loads,
+tag, took 23-42 ms per call (profiling build), several calls per line. After PackinOne loads,
 the engine now links the native scriptsEx port (KrKr2-Next), which replaces
 those Scripts members; the bundle's `loadDataPack` stays, since the port's
-is a stub that returns an empty dictionary. A clone takes 2-2.5 ms. Over 30
+is a stub that returns an empty dictionary (the other members are full ports).
+A clone takes 2-2.5 ms in the same profiling build. Over 30
 presses (two runs each, PR 54 build first):
 - the longest gap after a press fell 744 and 694 → 551 and 548 ms (median);
 - presses with a gap over 0.5 s fell 24 and 23 → 16 and 17;
