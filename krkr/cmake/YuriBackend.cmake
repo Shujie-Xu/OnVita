@@ -4903,6 +4903,15 @@ void TJS_INTF_METHOD tTVPBasicDrawDevice::SetDestRectangle(const tTVPRect & rect
     krkrvita_require_replace(yuri_application_patched
         "if (TVPSystemControl) TVPSystemControl->SystemWatchTimerTimer();"
         "if (TVPSystemControl) {\n\t\t\tkrkrvita::PerfTimer krkrvita_perf_timer(&krkrvita::perf_system);\n\t\t\tTVPSystemControl->SystemWatchTimerTimer();\n\t\t}")
+    # Timer, async image load and sound label threads hand their events to the
+    # main thread here. Windows wakes the message loop on PostMessage; wake the
+    # Vita loop out of its frame wait the same way (yuri_platform.cpp).
+    krkrvita_require_replace(yuri_application_patched
+        "\tstd::lock_guard<std::mutex> cs(m_msgQueueLock);\n\tm_lstUserMsg.emplace_back(host, msg, func);\n}"
+        "\t{\n\t\tstd::lock_guard<std::mutex> cs(m_msgQueueLock);\n\t\tm_lstUserMsg.emplace_back(host, msg, func);\n\t}\n\tif (std::this_thread::get_id() != TVPMainThreadID) krkrvita_yuri_wake_event_loop();\n}")
+    krkrvita_require_replace(yuri_application_patched
+        "void tTVPApplication::PostUserMessage("
+        "extern \"C\" void krkrvita_yuri_wake_event_loop();\nvoid tTVPApplication::PostUserMessage(")
     file(CONFIGURE
         OUTPUT "${yuri_generated_dir}/Application.cpp"
         CONTENT "${yuri_application_patched}"

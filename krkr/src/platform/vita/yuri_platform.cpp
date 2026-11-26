@@ -183,6 +183,24 @@ tjs_int TVPGetSystemFreeMemory() {
 
 tjs_int TVPGetSelfUsedMemory() { return 0; }
 
+// The main loop waits out its 60 Hz frame deadline here; another thread's
+// PostUserMessage ends the wait at once. KAG re-arms one-shot timers from
+// their handlers, so a fixed sleep added up to one engine tick to every
+// script timer period. A binary semaphore: posts during a long frame cost one
+// early wake, not one empty loop each.
+static const SceUID krkrvita_event_loop_wake =
+    sceKernelCreateSema("krkrvita_event_loop", 0, 0, 1, nullptr);
+
+extern "C" void krkrvita_yuri_wake_event_loop() {
+    sceKernelSignalSema(krkrvita_event_loop_wake, 1);
+}
+
+extern "C" void krkrvita_yuri_wait_event_loop(std::uint32_t timeout_us) {
+    SceUInt timeout = timeout_us;
+    if (krkrvita_event_loop_wake < 0) sceKernelDelayThread(timeout_us);
+    else sceKernelWaitSema(krkrvita_event_loop_wake, 1, &timeout);
+}
+
 extern "C" int TVPShowSimpleMessageBox(const char* text, const char* caption,
                                          unsigned int, const char**) {
     append_log(std::string(caption ? caption : "Kirikiri Vita") + ": " +
