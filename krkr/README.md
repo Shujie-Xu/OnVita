@@ -329,6 +329,30 @@ time. Over 30 presses (two runs each, PR 50 build first), render time fell
 848 ms → 757 and 774 ms (median). Screenshots every third press match the
 build before.
 
+A 1:1 copy between reduced bitmaps could still be resampled. A logical span
+maps to physical pixels from its own origin, so the source and destination
+spans of one copy could differ by a pixel. affineCopy of an untransformed
+layer went through points mapped as doubles and truncated. Yuri mapped the
+stretch mode scripts ask for, `stFastLinear` (bilinear in Kirikiri), to
+OpenCV's `INTER_AREA`, which took 7-25 ms on the PSV for a copy of about
+100x100 at such a ratio and 0.56 s for 960x540 to 959x539. Now:
+- a single input at the target's scale and of the destination's logical size
+  takes the destination's physical size, as several inputs already did;
+- two triangles that only move a whole-pixel rectangle take the rectangle
+  path;
+- `stFastLinear` maps to `INTER_LINEAR`.
+
+Over 30 presses (two runs each, PR 51 build first):
+- resampled copies took 8.2 and 7.9 s, now none;
+- render time fell 21.3 and 20.4 s → 14.4 and 14.0 s;
+- the text frame rate rose 15.1 and 14.4 → 15.8 and 15.7 fps (median);
+- the longest gap after a press fell 757 and 774 ms → 738 and 728 ms (median).
+
+Screenshots show the same scenes, with the button bar and text edges
+up to a pixel apart (no longer squeezed by a pixel and blurred). From the
+24th press on, the dialogue is a line ahead: text finishes sooner, so more of
+the presses (3 s apart) advance instead of completing a line.
+
 ---
 
 # Kirikiri Vita

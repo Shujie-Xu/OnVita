@@ -3895,6 +3895,12 @@ void iTVPTexture2D::Release() {
         krkrvita_require_replace(yuri_render_manager_patched_4
             "tTVPBBStretchType StretchType;"
             "tTVPBBStretchType StretchType = stNearest;")
+        # Kirikiri's stFastLinear is bilinear. OpenCV's INTER_AREA, which Yuri
+        # maps it to, takes 7-25 ms on the PSV for a ~100x100 copy at a
+        # non-integer ratio (and 0.56 s for 960x540 to 959x539).
+        krkrvita_require_replace(yuri_render_manager_patched_4
+            "cv::INTER_AREA, // stFastLinear"
+            "cv::INTER_LINEAR, // stFastLinear")
         krkrvita_require_replace(yuri_render_manager_patched_4
             "++_drawCount;\n\t\tassert(textures.size() == 1);"
             "if (TVPOperateLogicalQuads<false>(this, method, nTriangles, target, reftar, rcclip, pttar, textures)) return;\n\t\t++_drawCount;\n\t\tassert(textures.size() == 1);")
