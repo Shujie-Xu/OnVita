@@ -223,10 +223,18 @@ static bool TVPOperateLogicalRect(iTVPRenderManager* manager, iTVPRenderMethod* 
     tTVPRect rect = TVPPhysicalRect(destination, scale);
     tRenderTexRectArray::Element mapped[3];
     std::unique_ptr<tTVPSoftwareTexture2D> tiles[3];
+    // Several inputs, or one at the target's scale and of the destination's
+    // logical size, cover the destination 1:1. Rounding can make a physical span
+    // a pixel longer or shorter than the destination's, so such inputs take the
+    // destination's physical size instead of being resampled to it.
+    const bool one_to_one = inputs.size() > 1 ||
+        (inputs.size() == 1 && TVPGetTextureScale(inputs[0].first) == scale &&
+         inputs[0].second.get_width() == destination.get_width() &&
+         inputs[0].second.get_height() == destination.get_height());
     for (size_t i = 0; i < inputs.size(); ++i) {
         mapped[i] = {TVPPhysicalTexture(inputs[i].first),
                      TVPPhysicalRect(inputs[i].second, TVPGetTextureScale(inputs[i].first))};
-        if (inputs.size() == 1) break;
+        if (!one_to_one) break;
         auto& source = mapped[i].second;
         if (TVPGetTextureScale(inputs[i].first) != scale &&
             (source.get_width() != rect.get_width() || source.get_height() != rect.get_height())) {
@@ -248,7 +256,7 @@ static bool TVPOperateLogicalRect(iTVPRenderManager* manager, iTVPRenderMethod* 
         rect.right = rect.left + std::min<int>(rect.get_width(), mapped[i].first->GetWidth() - source.left);
         rect.bottom = rect.top + std::min<int>(rect.get_height(), mapped[i].first->GetHeight() - source.top);
     }
-    for (size_t i = 0; inputs.size() > 1 && i < inputs.size(); ++i) {
+    for (size_t i = 0; one_to_one && i < inputs.size(); ++i) {
         auto& source = mapped[i].second;
         source.right = source.left + rect.get_width();
         source.bottom = source.top + rect.get_height();
@@ -273,6 +281,30 @@ static bool TVPOperateLogicalQuads(iTVPRenderManager* manager, iTVPRenderMethod*
     const tTVPPointD* destination, const tRenderTexQuadArray& inputs) {
     if (inputs.size() != 1 || count <= 0 ||
         (!TVPLogicalTexture(target) && !TVPLogicalTexture(inputs[0].first))) return false;
+    // Two triangles that only move a whole-pixel rectangle (affineCopy of an
+    // untransformed layer) are a 1:1 operation. Mapped to physical pixels as
+    // points they would round to a rectangle a pixel off in size and be
+    // resampled, so they take the rectangle path instead.
+    if (!Perspective && count == 2) {
+        const tTVPPointD *d = destination, *s = inputs[0].second;
+        const auto rectangle = [](const tTVPPointD* p) {
+            return p[1].x == p[3].x && p[1].y == p[3].y && p[2].x == p[4].x && p[2].y == p[4].y &&
+                p[0].y == p[1].y && p[1].x == p[5].x && p[0].x == p[2].x && p[2].y == p[5].y &&
+                p[0].x == int(p[0].x) && p[0].y == int(p[0].y) && p[5].x == int(p[5].x) && p[5].y == int(p[5].y) &&
+                p[5].x > p[0].x && p[5].y > p[0].y;
+        };
+        if (rectangle(d) && rectangle(s) && d[5].x - d[0].x == s[5].x - s[0].x &&
+            d[5].y - d[0].y == s[5].y - s[0].y) {
+            const tTVPRect moved(int(d[0].x), int(d[0].y), int(d[5].x), int(d[5].y));
+            tTVPRect rect;
+            if (!TVPIntersectRect(&rect, clip, moved)) return true;
+            const int dx = int(s[0].x) - moved.left, dy = int(s[0].y) - moved.top;
+            tRenderTexRectArray::Element input[] = {{inputs[0].first,
+                tTVPRect(rect.left + dx, rect.top + dy, rect.right + dx, rect.bottom + dy)}};
+            if (TVPOperateLogicalRect(manager, method, target, reference, rect, tRenderTexRectArray(input, 1)))
+                return true;
+        }
+    }
     const int points = Perspective ? count * 4 : count * 3;
     const auto target_scale = TVPGetTextureScale(target), source_scale = TVPGetTextureScale(inputs[0].first);
     std::vector<tTVPPointD> mapped(points * 2);
