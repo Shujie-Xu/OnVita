@@ -404,6 +404,29 @@ presses (two runs each, PR 54 build first):
 Screenshots every third press show the same scenes; the faster build is
 sometimes a line ahead.
 
+Mid-game, the main thread ran at about half the speed it had at boot: a
+register-only loop took 395 ms instead of 184 ms on each of the three cores,
+at the same 444 MHz clock. VitaSDK's pthread-embedded implements its
+cancellable wait (`sem_wait`, which condition variables and barriers use) as
+a loop that checks the cancel flag and re-waits with a 500 us timeout, so
+every blocked thread woke 2000 times a second. RIDDLE JOKER keeps about 40
+threads waiting (timers, audio, x86 plug-in threads, render workers), each
+using ~27 ms of CPU a second while idle. Nothing in the engine calls
+`pthread_cancel`, so the link now wraps that wait with the library's own
+non-cancellable pend: one blocking `sceKernelWaitSema` with the same timeout
+and results. Waiting threads now use under 7 ms a second (OpenAL playback,
+which mixes audio, 84 ms), and the loop takes 191 ms mid-game. Over 30 presses (two runs each, PR 55 build first):
+- the longest gap after a press fell 551 and 548 → 332 and 328 ms (median);
+- presses with a gap over 0.5 s fell 16 and 17 → 5 and 5;
+- the text frame rate rose 20.0 and 20.8 → 23.2 and 23.3 fps (median), and
+  its minimum 2.6 and 2.9 → 21.9 and 21.7 fps;
+- main-thread busy time fell 55.9 and 54.8 → 35.9 and 35.8 s (image loads
+  2.5 and 2.5 → 1.3 and 1.3 s, render 14.7 and 14.4 → 10.9 and 10.5 s);
+- the first press to dialogue took 12 s instead of 20 and 19 s.
+
+Screenshots every third press show the same scenes; the faster build is
+sometimes a line ahead.
+
 ---
 
 # Kirikiri Vita
