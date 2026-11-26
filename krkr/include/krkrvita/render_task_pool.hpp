@@ -91,6 +91,7 @@ public:
             completed_workers_ = 0;
             task_exception_ = nullptr;
             ++generation_;
+            active_dispatches_.fetch_add(1, std::memory_order_relaxed);
         }
         work_condition_.notify_all();
 
@@ -107,11 +108,18 @@ public:
         current_task_ = nullptr;
         current_task_count_ = 0;
         dispatch_active_ = false;
+        active_dispatches_.fetch_sub(1, std::memory_order_relaxed);
         lock.unlock();
         if (failure) std::rethrow_exception(failure);
     }
 
-    static bool in_worker_context() { return worker_context_; }
+    // Texture adapters ask this on every scanline. Vita thread_local goes
+    // through emulated TLS (~0.8 us a lookup), so answer from a plain counter
+    // when no split draw is running: workers only run jobs inside one.
+    static bool in_worker_context() {
+        return active_dispatches_.load(std::memory_order_relaxed) != 0 &&
+               worker_context_;
+    }
 
 private:
     void worker_loop(int worker_index) {
@@ -189,6 +197,7 @@ private:
     std::exception_ptr startup_exception_;
     std::exception_ptr task_exception_;
 
+    inline static std::atomic<int> active_dispatches_{0};
     inline static thread_local bool worker_context_ = false;
 };
 

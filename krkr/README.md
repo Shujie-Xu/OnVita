@@ -369,6 +369,23 @@ presses (two runs each, PR 52 build first):
 
 Screenshots every third press match the build before.
 
+Each text line draws about 500 small software blits (mostly the dialogue
+window, 64x29-pixel tiles at half scale), so per-row overhead outweighs the
+pixel work. Every row asked `RenderTaskPool::in_worker_context()`, a
+`thread_local` that the Vita toolchain emulates through
+`__emutls_get_address`: about 0.8 us per call, against 0.14 us to fetch the
+row and 1.3 us to blend 20 pixels (PSV, 10 000 calls). The pool now counts
+split draws in a plain atomic and reads the thread flag only while one runs;
+single-lane blits, the common case, skip it. Over 30 presses (two runs each,
+PR 53 build first):
+- render time fell 14.6 and 15.2 → 13.9 and 13.9 s (about 23 ms a press,
+  as the per-row measurement predicts);
+- the text frame rate rose 18.2 and 18.3 → 19.3 and 19.1 fps (median);
+- the longest gap after a press stayed at 794 and 726 → 744 and 694 ms
+  (median); rendering is only ~120 ms of it.
+
+Screenshots every third press match the build before.
+
 ---
 
 # Kirikiri Vita
