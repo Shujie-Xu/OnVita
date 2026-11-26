@@ -316,6 +316,19 @@ what remains is building the tree (reading about 0.25 s, parsing 0.6 s,
 creating 96,000 dictionaries and arrays about 1.2 s, setting their members
 about 1.3 s), which only building it on demand would remove.
 
+Yuri's NEON pixel loops (`visual/ARM/tvpgl_arm.cpp`) load 8 pixels from each
+buffer per step and stall on every cache miss, since the PSV's Cortex-A9
+does not fetch ahead on its own. The build now prefetches 64 pixels ahead in
+the one-source, two-source, transition and in-place loops. Measured on the
+PSV with a startup benchmark (one 960x540 buffer, one thread): alpha blend
+44 → 12-15 ms, colour copy 22-37 → 12-15 ms, overlay 44 → 14-15 ms, against
+8-9 ms for `memcpy`. In RIDDLE JOKER full-screen blends are most of the render
+time. Over 30 presses (two runs each, PR 50 build first), render time fell
+27.8 and 27.2 s → 21.3 and 20.4 s, the text frame rate rose 13.7 and 13.1 →
+15.1 and 14.4 fps (median), and the longest gap after a press fell 849 and
+848 ms → 757 and 774 ms (median). Screenshots every third press match the
+build before.
+
 ---
 
 # Kirikiri Vita
