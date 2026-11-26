@@ -1,7 +1,8 @@
 #pragma once
 
+#include "krkrvita/perf_stats.hpp"
+
 #include <algorithm>
-#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -38,13 +39,12 @@ public:
     template<class Describe> void enter(const void* function, Describe describe) {
         auto& name = names_[function];
         if (name.empty()) name = describe();
-        stack_.push_back({function, std::chrono::steady_clock::now(), 0});
+        stack_.push_back({function, perf_now_us(), 0});
     }
     void leave() {
         const Frame frame = stack_.back();
         stack_.pop_back();
-        const auto us = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
-            std::chrono::steady_clock::now() - frame.started).count());
+        const std::uint64_t us = perf_now_us() - frame.started;
         auto& time = functions_[frame.function];
         ++time.calls;
         time.inclusive_us += us;
@@ -74,7 +74,7 @@ public:
 private:
     struct Frame {
         const void* function;
-        std::chrono::steady_clock::time_point started;
+        std::uint64_t started;
         std::uint64_t children_us;
     };
     bool enabled_ = false;

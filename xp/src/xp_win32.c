@@ -7,6 +7,9 @@
 #include <string.h>
 #include <strings.h>
 #include <time.h>
+#ifdef __vita__
+#include <psp2/kernel/processmgr.h>
+#endif
 
 void xp_set_error(uint32_t error) { *(uint32_t*)(xp_teb() + 0x34) = error; }
 uint32_t xp_error(uint32_t error, uint32_t result) { xp_set_error(error); return result; }
@@ -117,9 +120,14 @@ FN(DuplicateHandle) {
 }
 
 uint64_t xp_ticks(void) {
+#ifdef __vita__
+    // newlib's clock_gettime costs about 6 us a call here, sceKernelGetProcessTimeWide 0.7 us.
+    return sceKernelGetProcessTimeWide() * 1000;
+#else
     struct timespec t = {0};
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (uint64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+#endif
 }
 
 FN(GetLastError) { return *(uint32_t*)(xp_teb() + 0x34); }
