@@ -504,6 +504,53 @@ foreignSource = void;
 )TJS"));
 }
 
+// What a native or x86 plug-in hands TJS as a function or property: no TJS code
+// behind it. Both report the receiver they were reached through.
+struct PluginMember final : tTJSDispatch {
+    explicit PluginMember(const tjs_char* kind) : kind(kind) {}
+    using tTJSDispatch::GetRefCount;
+    tjs_error TJS_INTF_METHOD FuncCall(tjs_uint32, const tjs_char* member, tjs_uint32*,
+                                       tTJSVariant* result, tjs_int, tTJSVariant**,
+                                       iTJSDispatch2* objthis) override {
+        if (member) return TJS_E_MEMBERNOTFOUND;
+        if (result) *result = tTJSVariant(objthis, objthis);
+        return TJS_S_OK;
+    }
+    tjs_error TJS_INTF_METHOD PropGet(tjs_uint32 flag, const tjs_char* member, tjs_uint32* hint,
+                                      tTJSVariant* result, iTJSDispatch2* objthis) override {
+        return FuncCall(flag, member, hint, result, 0, nullptr, objthis);
+    }
+    tjs_error TJS_INTF_METHOD IsInstanceOf(tjs_uint32, const tjs_char* member, tjs_uint32*,
+                                           const tjs_char* name, iTJSDispatch2*) override {
+        return !member && ttstr(name) == kind ? TJS_S_TRUE : TJS_S_FALSE;
+    }
+    const tjs_char* kind;
+};
+
+void test_plugin_members(tTJS& engine) {
+    engine.ExecScript(ttstr(TJS_W("class PluginShape { function own() { return this; } }")));
+    auto* klass = get(engine.GetGlobalNoAddRef(), TJS_W("PluginShape")).AsObjectNoAddRef();
+    auto* function = new PluginMember(TJS_W("Function"));
+    auto* property = new PluginMember(TJS_W("Property"));
+    Object owned[] = {Object(function), Object(property)};
+    set(klass, TJS_W("pluginFunction"), tTJSVariant(function));
+    set(klass, TJS_W("pluginProperty"), tTJSVariant(property));
+    // The class's shared member table takes one reference with the first instance.
+    std::vector<Object> instances;
+    instances.push_back(create(klass));
+    const auto refs = function->GetRefCount() + property->GetRefCount();
+    for (int i = 0; i < 3; ++i) instances.push_back(create(klass));
+    check(function->GetRefCount() + property->GetRefCount() == refs,
+          "instances share plug-in members without referencing them");
+    auto* instance = instances[2].get();
+    tTJSVariant result;
+    check(instance->FuncCall(0, TJS_W("pluginFunction"), nullptr, &result, 0, nullptr,
+                             instance) == TJS_S_OK && result.AsObjectNoAddRef() == instance,
+          "a shared plug-in function is called on its instance");
+    check(get(instance, TJS_W("pluginProperty")).AsObjectNoAddRef() == instance,
+          "a shared plug-in property is read on its instance");
+}
+
 Object container_tree(int depth, bool array) {
     Object parent(array ? TJSCreateArrayObject() : TJSCreateDictionaryObject());
     constexpr const tjs_char* keys[] = {
@@ -790,6 +837,7 @@ int main(int argc, char** argv) try {
         test_replaced_member_error();
         test_script(*engine);
         test_native_backed_hierarchy(*engine);
+        test_plugin_members(*engine);
         test_container_ownership(*engine);
         test_array_ownership(*engine);
     }

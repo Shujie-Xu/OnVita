@@ -446,6 +446,25 @@ Without `-perf` the engine's own clock already used
 `sceKernelGetProcessTimeWide`; there the change only affects x86 plug-ins'
 time calls.
 
+A new TJS instance shares its class's functions and properties instead of
+copying them, but only those the engine recognised as its own (TJS code and
+native class members). Functions and properties from plug-ins were copied
+into every instance, each copy taking a reference. For an x86 plug-in that
+reference crosses into the emulator, about 4.6 us for each AddRef and again
+for each Release, and RIDDLE JOKER's x86 plug-ins add members to classes
+that are instantiated on every press. Any class member that answers
+`instanceof "Function"` or `"Property"` without a bound receiver is now
+shared too (`YuriClassMembers.patch`, `test_plugin_members`). Over 30
+presses with `-perf=yes` (PR 58 build: two runs; this build: three):
+- AddRef calls on x86 objects fell from about 173k to about 65k (counted
+  once each with a temporary counter build);
+- the longest gap after a press fell 313 and 310 → 280, 294 and 280 ms
+  (median);
+- main-thread busy time fell 34.2 and 34.2 → 33.5, 33.6 and 33.6 s;
+- `idle`-stage time fell 6.97 and 6.99 → 6.47, 6.51 and 6.52 s.
+
+Screenshots every third press match the PR 58 build.
+
 ---
 
 # Kirikiri Vita
