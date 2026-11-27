@@ -48,7 +48,8 @@
     X("textrender.dll")                             \
     X("wfbasiceffect.dll")                          \
     X("wftypicaldsp.dll")                           \
-    X("sqlite3.dll")
+    X("sqlite3.dll")                                \
+    X("alphamovie.dll")
 
 namespace krkrvita {
 
@@ -170,6 +171,9 @@ constexpr YuriPluginFidelity yuri_plugin_fidelity(std::string_view module) {
     // so transitions run with the right timing but not the right pixels.
     if (module == "extnagano.dll" || module == "windowex.dll")
         return YuriPluginFidelity::behavioral_subset;
+    // AlphaMovie plays AJPM movies for real but leaves out the members no
+    // game has shown the meaning of (isPlaying, setNextMovieFile, ...).
+    if (module == "alphamovie.dll") return YuriPluginFidelity::behavioral_subset;
     return YuriPluginFidelity::portable_equivalent;
 }
 

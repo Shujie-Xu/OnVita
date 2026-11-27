@@ -1309,6 +1309,8 @@ void run_internal_contract_tests() {
                 YuriPluginFidelity::behavioral_subset &&
             yuri_plugin_fidelity("fbfsteamplugin.dll") ==
                 YuriPluginFidelity::behavioral_subset &&
+            yuri_plugin_fidelity("alphamovie.dll") ==
+                YuriPluginFidelity::behavioral_subset &&
             yuri_plugin_fidelity("scriptsex.dll") ==
                 YuriPluginFidelity::portable_equivalent &&
             yuri_plugin_fidelity("sqlite3.dll") ==
