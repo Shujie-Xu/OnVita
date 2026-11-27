@@ -465,6 +465,25 @@ presses with `-perf=yes` (PR 58 build: two runs; this build: three):
 
 Screenshots every third press match the PR 58 build.
 
+The PSV's memory card reads about 13.6 MB/s whatever the request size (16 MB
+read once each in 16 KiB to 4 MiB requests at boot: 11.9 MB/s at 16 KiB,
+13.2 at 64 KiB, 13.6 from 256 KiB up; a repeat read is not cached). A
+`PSBFile` load reads the whole file, but `psb://` resources kept only their
+offset, so opening an image of the file just loaded read it from the card a
+second time. RIDDLE JOKER's first event CG, a 3.4 MB `.pimg`, was read whole
+and then its 3 MB base layer again (221 ms). The bytes of the PSB file loaded
+last, up to 8 MiB, are now held until the next load, and its resources are
+served in place. Over 30 presses with `-perf=yes` (PR 59 build: three runs;
+this build: two):
+- the `.pimg` is read once (temporary per-file read log);
+- the frame that loads the CG fell 975, 988 and 975 → 722 and 729 ms; frames
+  of 0.6 s or more total 4.22, 4.23 and 4.21 → 3.97 and 3.96 s;
+- the longest gap after a press is unchanged (280, 280, 294 → 291 and 291 ms,
+  median). The CG load now starts before the press after it, so its stall
+  counts in two presses: gaps over 0.5 s 4 → 5.
+
+Screenshots every third press match the PR 59 build.
+
 ---
 
 # Kirikiri Vita
