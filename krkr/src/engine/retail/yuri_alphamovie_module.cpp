@@ -11,6 +11,7 @@
 #include "krkrvita/vita_thread_policy.hpp"
 #include "ncbind/ncbind.hpp"
 
+#include <algorithm>
 #include <array>
 #include <condition_variable>
 #include <cstdint>
@@ -62,9 +63,16 @@ unsigned decode_shift(const krkrvita::AjpmFrame& frame) {
     return 0;
 }
 
-// Reads and decodes the frames from a position onwards, a few ahead of the
-// one being shown. Positions count up without wrapping; position p shows
-// frame p % frame_count.
+// Reads and decodes frames ahead of the one being shown. Positions count up
+// without wrapping; position p shows frame p % frame_count.
+//
+// Scripts play a movie by time: each update they show the next frame and,
+// when that took longer than a frame, seek ahead to the frame the time calls
+// for. So the frames decoded ahead are spaced to match the scripts' last
+// step, and when a step skips frames, the newest ready frame less than a
+// spacing behind is shown rather than waiting for a decode of the exact one.
+// Playback that keeps up steps one frame at a time and gets exactly the
+// frames it asks for.
 class Decoder {
 public:
     Decoder(std::unique_ptr<tTJSBinaryStream> stream, krkrvita::AjpmMovie movie, bool loop)
@@ -84,11 +92,11 @@ public:
     const krkrvita::AjpmMovie& movie() const { return movie_; }
     std::uint64_t position() const {
         std::lock_guard<std::mutex> lock(mutex_);
-        return shown_;
+        return target_;
     }
     bool ended() const {
         std::lock_guard<std::mutex> lock(mutex_);
-        return !loop_ && shown_ >= movie_.frame_count();
+        return !loop_ && target_ >= movie_.frame_count();
     }
 
     void set_loop(bool loop) {
@@ -97,66 +105,90 @@ public:
         changed_.notify_all();
     }
 
-    // Shows `frame` next. Scripts seek forward whenever playback falls a frame
-    // behind, so frames already being decoded up to it are kept.
+    // Shows `frame` next, seeking forward (wrapping for a looped movie).
     void seek(std::size_t frame) {
         std::lock_guard<std::mutex> lock(mutex_);
         const std::uint64_t count = movie_.frame_count();
-        const std::uint64_t target = shown_ + (frame + count - shown_ % count) % count;
-        if (target >= claimed_ || (!loop_ && target >= count)) {
-            restart(frame);
-            return;
-        }
-        for (; shown_ < target; ++shown_) {
-            auto& slot = slots_[shown_ % slots_.size()];
-            if (slot.state != Slot::Busy) slot.state = Slot::Empty;
+        const std::uint64_t target = target_ + (frame + count - target_ % count) % count;
+        if (!loop_ && target >= count) {
+            // Back to an earlier frame of a movie that does not loop.
+            target_ = done_ = frame;
+            step_ = 1;
+            restart();
+        } else {
+            target_ = target;
         }
         changed_.notify_all();
     }
 
-    // Waits for the frame at the current position and hands it to `use`,
-    // then moves on to the next position. A frame decoded for a bitmap scale
-    // that has changed since is decoded again.
+    // Hands the frame for the current position to `use`, then moves on to the
+    // next position. A frame decoded for a bitmap scale that has changed since
+    // is decoded again.
     template <typename Use>
     void show(Use&& use) {
         std::unique_lock<std::mutex> lock(mutex_);
+        Slot* slot = nullptr;
         for (;;) {
-            auto& slot = slots_[shown_ % slots_.size()];
-            changed_.wait(lock, [&] {
-                return (slot.state == Slot::Ready || slot.state == Slot::Failed) &&
-                       slot.position == shown_;
-            });
-            if (slot.state == Slot::Failed) {
-                const std::string error = slot.error;
-                restart(shown_);
-                TVPThrowExceptionMessage(ttstr(error.c_str()).c_str());
+            slot = nullptr;
+            const std::uint64_t lowest =
+                std::max(done_, target_ + 1 > step_ ? target_ + 1 - step_ : 0);
+            bool coming = next_ >= lowest && next_ <= target_;
+            for (auto& candidate : slots_) {
+                if (candidate.state == Slot::Empty || candidate.generation != generation_ ||
+                    candidate.position < lowest || candidate.position > target_)
+                    continue;
+                if (candidate.state == Slot::Busy)
+                    coming = true;
+                else if (!slot || candidate.position > slot->position)
+                    slot = &candidate;
             }
-            if (slot.picture.shift != decode_shift(slot.picture.frame)) {
-                restart(shown_);
-                continue;
+            if (slot) {
+                if (slot->state == Slot::Failed) {
+                    const std::string error = slot->error;
+                    done_ = target_;
+                    restart();
+                    TVPThrowExceptionMessage(ttstr(error.c_str()).c_str());
+                }
+                if (slot->picture.shift == decode_shift(slot->picture.frame))
+                    break;
+                slot->state = Slot::Empty;
+                coming = false;
             }
-            // Workers only reuse a slot once the position it holds is shown.
-            lock.unlock();
-            use(slot.picture);
-            lock.lock();
-            slot.state = Slot::Empty;
-            ++shown_;
-            changed_.notify_all();
-            return;
+            if (!coming) {
+                // Nothing on its way: decode exactly the frame asked for.
+                done_ = target_;
+                restart();
+            }
+            changed_.wait(lock);
         }
+        // Workers only reuse a slot once it is emptied here.
+        lock.unlock();
+        use(slot->picture);
+        lock.lock();
+        // Two thirds of the last step, so that a step up to a third shorter
+        // still finds a frame it can show.
+        if (shown_any_) step_ = std::max<std::uint64_t>(1, (target_ - shown_target_) * 2 / 3);
+        shown_any_ = true;
+        shown_target_ = target_;
+        done_ = ++target_;
+        for (auto& stale : slots_)
+            if (stale.state != Slot::Busy && stale.position < done_) stale.state = Slot::Empty;
+        changed_.notify_all();
     }
 
 private:
     struct Slot {
         enum State { Empty, Busy, Ready, Failed } state = Empty;
         std::uint64_t position = 0;
+        unsigned generation = 0;
         Picture picture;
         std::string error;
     };
 
-    void restart(std::uint64_t position) {
+    // Starts decoding again from the current position.
+    void restart() {
         ++generation_;
-        shown_ = claimed_ = position;
+        next_ = target_;
         for (auto& slot : slots_)
             if (slot.state != Slot::Busy) slot.state = Slot::Empty;
         changed_.notify_all();
@@ -170,34 +202,38 @@ private:
         TVPOnThreadExited();
     }
 
+    Slot* claimable() {
+        if (!loop_ && next_ >= movie_.frame_count()) return nullptr;
+        if (next_ >= target_ + step_ * slots_.size()) return nullptr;
+        for (auto& slot : slots_)
+            if (slot.state == Slot::Empty) return &slot;
+        return nullptr;
+    }
+
     void run() {
         std::unique_lock<std::mutex> lock(mutex_);
         for (;;) {
-            changed_.wait(lock, [&] {
-                return stopping_ ||
-                       (claimed_ < shown_ + slots_.size() &&
-                        (loop_ || claimed_ < movie_.frame_count()) &&
-                        slots_[claimed_ % slots_.size()].state == Slot::Empty);
-            });
+            Slot* slot = nullptr;
+            changed_.wait(lock, [&] { return stopping_ || (slot = claimable()); });
             if (stopping_) return;
-            const std::uint64_t position = claimed_++;
-            const unsigned generation = generation_;
-            auto& slot = slots_[position % slots_.size()];
-            slot.state = Slot::Busy;
-            slot.position = position;
+            const std::uint64_t position = next_;
+            next_ += step_;
+            slot->state = Slot::Busy;
+            slot->position = position;
+            slot->generation = generation_;
             lock.unlock();
 
             std::string error;
-            const bool decoded = decode(position % movie_.frame_count(), slot.picture, error);
+            const bool decoded = decode(position % movie_.frame_count(), slot->picture, error);
 
             lock.lock();
-            if (generation != generation_ || position < shown_) {
-                slot.state = Slot::Empty;
+            if (slot->generation != generation_ || position < done_) {
+                slot->state = Slot::Empty;
             } else if (decoded) {
-                slot.state = Slot::Ready;
+                slot->state = Slot::Ready;
             } else {
-                slot.state = Slot::Failed;
-                slot.error = error;
+                slot->state = Slot::Failed;
+                slot->error = error;
             }
             changed_.notify_all();
         }
@@ -235,7 +271,11 @@ private:
     bool loop_;
     bool stopping_ = false;
     unsigned generation_ = 0;
-    std::uint64_t shown_ = 0, claimed_ = 0;
+    // target_ is the position to show next; positions before done_ are past.
+    // Workers decode next_, then every step_ positions on.
+    std::uint64_t target_ = 0, done_ = 0, shown_target_ = 0;
+    std::uint64_t next_ = 0, step_ = 1;
+    bool shown_any_ = false;
     std::array<Slot, 5> slots_;
     std::array<std::thread, 3> workers_;
 };
