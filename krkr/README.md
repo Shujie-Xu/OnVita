@@ -487,6 +487,25 @@ Over 30 presses with `-perf=yes` (PR 59 build: three runs; this build: two):
 
 Screenshots every third press match the PR 59 build.
 
+The memory tiers also cut Kirikiri's glyph cache from 1300 characters to 100
+(`TVPSetFontCacheForLowMem`). A page of Japanese text with its blurred
+shadows needs more than that, so most characters were rasterised again on
+each draw. With a temporary timer build over 30 presses, 1321 of 2151 glyph
+lookups missed the cache, and rasterising them took 1026 of the 1208 ms spent
+drawing text; blending a glyph took 0.03 ms. With the full cache, 643 missed
+(mostly characters seen for the first time) and drawing text took 486 ms. The
+Vita now keeps the full cache. Its glyphs are drawn at the reduced bitmap's
+size, so it holds a few MB at most. Over 30 presses with `-perf=yes` (PR 60
+build: three runs; this build: two):
+- `text`-stage time fell 1198, 1193 and 1196 → 477 and 480 ms;
+- the longest gap after a press fell 303, 298 and 301 → 264 and 264 ms
+  (median);
+- main-thread busy time fell 33.6, 33.4 and 33.4 → 32.6 and 32.5 s;
+- peak heap use is unchanged (122.2-123.2 → 122.1 and 123.3 MB, from the
+  periodic `vita-memory` lines).
+
+Screenshots every third press match the PR 60 build.
+
 ---
 
 # Kirikiri Vita
