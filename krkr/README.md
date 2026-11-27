@@ -487,6 +487,30 @@ Over 30 presses with `-perf=yes` (PR 59 build: three runs; this build: two):
 
 Screenshots every third press match the PR 59 build.
 
+The memory tiers also cut Kirikiri's glyph cache from 1300 characters to 100
+(`TVPSetFontCacheForLowMem`). A page of Japanese text with its blurred
+shadows needs more than that, so most characters were rasterised again on
+each draw. With a temporary timer build over 30 presses, 1321 of 2151 glyph
+lookups missed the cache, and rasterising them took 1026 of the 1208 ms spent
+drawing text; blending a glyph took 0.03 ms. With the full cache, 643 missed
+and drawing text took 486 ms. The Vita now keeps the full cache. The cache
+limits the number of glyphs, not their bytes; on a reduced bitmap they are
+drawn at its physical size. Over 30 presses with `-perf=yes` (PR 60
+build: three runs; this build: two):
+- `text`-stage time fell 1198, 1193 and 1196 → 477 and 480 ms;
+- the longest gap after a press fell 303, 298 and 301 → 264 and 264 ms
+  (median);
+- main-thread busy time fell 33.6, 33.4 and 33.4 → 32.6 and 32.5 s;
+- peak heap use is unchanged (116.6, 117.2 and 117.5 → 116.4 and 117.6 MiB);
+  over 116 presses of a 120-press run (one run each) it was 118.4 → 119.7 MiB.
+
+Both 120-press runs then crashed in the same scene change (press 120 on the
+PR 60 build, 118 on this one, which advances the text sooner), with the same
+uncaught `TJS::eTJSScriptError`. That crash predates this change.
+
+Screenshots every third press match the PR 60 build, except the voice-volume
+bar at press 18 in one run, likely its animation's timing.
+
 ---
 
 # Kirikiri Vita

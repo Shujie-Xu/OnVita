@@ -1503,6 +1503,13 @@ public:
     krkrvita_require_replace(yuri_sysinit_impl_patched
         "//\tTVPGraphicCacheSystemLimit = 1*1024*1024; // DEBUG \n"
         "\tif(limitmb == -1)\n\t{\n\t\tTVPGraphicCacheSystemLimit = krkrvita::kVitaGraphicCacheBytes;\n\t\tTVPSetGraphicCacheLimit(TVPGraphicCacheSystemLimit);\n\t}\n")
+    # The same tiers cut the glyph cache from 1300 characters to 100. A page
+    # of Japanese text with its shadows needs more than that, so most glyphs
+    # were rasterised again on every draw (~0.8 ms each on the Vita). On a
+    # reduced bitmap glyphs are drawn at its physical size.
+    krkrvita_require_replace(yuri_sysinit_impl_patched
+        "\tif(TVPTotalPhysMemory <= 64*1024*1024)\n\t\tTVPSetFontCacheForLowMem();\n"
+        "")
     krkrvita_require_replace(yuri_sysinit_impl_patched
         "#include \"krkrvita/retail_bootstrap.hpp\"\n"
         "#include \"krkrvita/retail_bootstrap.hpp\"\n#include \"krkrvita/vita_memory_budget.hpp\"\n")
