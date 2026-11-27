@@ -21,7 +21,13 @@ constexpr VitaThreadPolicy kVitaRenderWorkerPolicies[] = {
     {64, 0x00040000},
 };
 
+// Background decoders (AlphaMovie frames) run on any core just below the
+// engine thread, so a frame being decoded never holds the engine off its
+// core; the decoders take the time the engine leaves.
+constexpr int kVitaBackgroundWorkerPriority = kVitaMainThreadPolicy.priority + 1;
+
 void apply_vita_main_thread_policy();
 void apply_vita_render_worker_policy(int task_index);
+void apply_vita_background_worker_policy();
 
 } // namespace krkrvita

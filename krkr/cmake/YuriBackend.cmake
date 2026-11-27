@@ -5120,6 +5120,12 @@ void tTVPStringStream::flush() {
         "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/retail/yuri_sqlite_module.cpp")
     list(APPEND yuri_plugin_sources
         "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/retail/yuri_windowex_module.cpp")
+    # AlphaMovie writes the reduced pixels of the software compositor's
+    # bitmaps; the OpenGL compositor build keeps the game's x86 plug-in.
+    if(NOT KRKRVITA_ENABLE_OPENGL_COMPOSITOR)
+        list(APPEND yuri_plugin_sources
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/engine/retail/yuri_alphamovie_module.cpp")
+    endif()
     # Kirikiri's table of plugin-callable functions, which x86 plugins link against. Yuri never built
     # it; three of its includes do not exist here.
     file(READ "${yuri_core}/base/win32/FuncStubs.cpp" yuri_func_stubs)

@@ -10,6 +10,10 @@
 #include <memory>
 #include <vector>
 
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
+
 // Yuri uses a very small OpenCV surface: BGRA/gray resize, box filtering, and
 // affine/perspective warps.  Pulling the Android OpenCV stack onto Vita would
 // be wasteful, so this compatibility layer implements precisely that CPU image
@@ -784,6 +788,48 @@ inline void resizeRows(const Mat& source, Mat& destination, Size size,
     }
 
     if (interpolation == INTER_LINEAR || interpolation == INTER_AREA) {
+#if defined(__ARM_NEON)
+        // The same fixed-point arithmetic as the loop below, one 4-channel
+        // pixel per step.
+        if (channels == 4) {
+            for (int y = row_begin; y < row_end; ++y) {
+                const int source_y = workspace.y_offsets[y];
+                const int32x4_t beta0 = vdupq_n_s32(workspace.y_coefficients[y * 2]);
+                const int32x4_t beta1 = vdupq_n_s32(workspace.y_coefficients[y * 2 + 1]);
+                const auto* input0 = source.ptr(std::clamp(source_y, 0, source.rows - 1));
+                const auto* input1 = source.ptr(std::clamp(source_y + 1, 0, source.rows - 1));
+                auto* output = destination.ptr(y);
+                // Pixels go between memory and NEON registers directly: on
+                // the Vita's Cortex-A9 a move from NEON to ARM registers stalls.
+                const auto pair = [](const std::uint8_t* row, int x0, int x1) {
+                    uint32x2_t pixels = vdup_n_u32(0);
+                    pixels = vld1_lane_u32(reinterpret_cast<const std::uint32_t*>(row) + x0, pixels, 0);
+                    pixels = vld1_lane_u32(reinterpret_cast<const std::uint32_t*>(row) + x1, pixels, 1);
+                    return vreinterpretq_s16_u16(vmovl_u8(vreinterpret_u8_u32(pixels)));
+                };
+                for (int x = 0; x < size.width; ++x) {
+                    const int source_x = workspace.x_offsets[x];
+                    const int source_x1 = std::min(source_x + 1, source.cols - 1);
+                    const std::int16_t alpha0 = workspace.x_coefficients[x * 2];
+                    const std::int16_t alpha1 = workspace.x_coefficients[x * 2 + 1];
+                    const int16x8_t top = pair(input0, source_x, source_x1);
+                    const int16x8_t bottom = pair(input1, source_x, source_x1);
+                    const int32x4_t horizontal0 = vmlal_n_s16(
+                        vmull_n_s16(vget_low_s16(top), alpha0), vget_high_s16(top), alpha1);
+                    const int32x4_t horizontal1 = vmlal_n_s16(
+                        vmull_n_s16(vget_low_s16(bottom), alpha0), vget_high_s16(bottom), alpha1);
+                    const int32x4_t sum = vaddq_s32(
+                        vshrq_n_s32(vmulq_s32(beta0, vshrq_n_s32(horizontal0, 4)), 16),
+                        vshrq_n_s32(vmulq_s32(beta1, vshrq_n_s32(horizontal1, 4)), 16));
+                    const uint16x4_t value = vqmovun_s32(vshrq_n_s32(vaddq_s32(sum, vdupq_n_s32(2)), 2));
+                    const uint8x8_t bytes = vqmovn_u16(vcombine_u16(value, value));
+                    vst1_lane_u32(reinterpret_cast<std::uint32_t*>(output) + x,
+                                  vreinterpret_u32_u8(bytes), 0);
+                }
+            }
+            return;
+        }
+#endif
         for (int y = row_begin; y < row_end; ++y) {
             const int source_y = workspace.y_offsets[y];
             const std::int16_t beta0 = workspace.y_coefficients[y * 2];

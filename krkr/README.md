@@ -530,6 +530,26 @@ to the end (148 presses seen): heap use (121 MiB) and kernel free memory
 ended by then, so its frames being freed has not been observed. While it
 plays the scene runs at under one frame a second (x86 JPEG decoding).
 
+AlphaMovie.dll is now native (`src/engine/retail/yuri_alphamovie_module.cpp`,
+decoder in `src/common/ajpm.cpp`); the game's x86 DLL is no longer loaded.
+Three worker threads read and decode frames ahead, at the reduced
+resolution the layer's bitmap is stored at (half size here), and copy them
+straight into its pixels. Alone, one 1920x1088 frame decodes in about 175 ms
+on one core of the PSV. The script plays the movie by time and seeks ahead
+when a frame took longer than 1/15 s; at first every such step overshot the
+read-ahead and threw away the frames in flight (about five decodes per frame
+shown). The read-ahead now follows two thirds of the last step, and a step
+that skips frames shows the newest ready frame less than a spacing behind
+the requested one. Frames presented in the stealth scene per second of
+main-thread time over 160-press runs, one run each: x86 DLL 105 in 138 s
+(0.8 fps), first native version 417 in 174 s (2.4 fps), this version 415 in
+125 s (3.3 fps). Heap use in the scene is about 133.5 MiB with 70 MB of
+kernel memory free. Compositing now limits the scene: about 140 ms of each
+frame, of which four full-screen alpha blends take about 55 ms and the
+script's 1.2x zoom of the movie layer (a bilinear stretch) about 40 ms,
+down from 69 ms with the NEON path added to the software renderer's
+bilinear resize (output identical to the scalar loop on the Mac).
+
 ---
 
 # Kirikiri Vita
