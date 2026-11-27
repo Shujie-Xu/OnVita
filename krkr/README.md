@@ -506,10 +506,29 @@ build: three runs; this build: two):
 
 Both 120-press runs then crashed in the same scene change (press 120 on the
 PR 60 build, 118 on this one, which advances the text sooner), with the same
-uncaught `TJS::eTJSScriptError`. That crash predates this change.
+data abort in x86-translated code. That crash predates this change.
 
 Screenshots every third press match the PR 60 build, except the voice-volume
 bar at press 18 in one run, likely its animation's timing.
+
+That scene plays `ステルス_倉庫50.amv` (210 frames of 1920x1088 at 15 fps)
+through the game's x86 `AlphaMovie.dll`. The DLL holds five decoded frames
+of 8.36 MB each, plus a 2 MB buffer it frees after each frame. An x86
+plug-in's `malloc` and Win32 heaps were the Vita's fixed newlib heap, already
+at about 111 MiB in that scene, so the fifth frame failed and the DLL wrote
+through the null pointer (the dumps' THREAD_INFO stop reason is 0x30004, with
+the pc in the "x86 translation" memblock; temporary large-allocation logging
+showed the frames). A plug-in's allocations of 1 MiB or more now take
+memblocks of their own (`xp/src/xp_memory.c`) while the kernel keeps the
+32 MiB reserve that large engine bitmaps keep, and fall back to the heap past
+that. In a 120-press run with a temporary counter, four frames took memblocks
+and the fifth, with the kernel near the reserve, the heap: heap peak 120.6
+MiB, kernel free memory down to 36.7 MB, no crash. A run of the final build
+also passed press 120 with the same peaks and no new crash dump. A 160-press run of the final build stayed in that scene
+to the end (148 presses seen): heap use (121 MiB) and kernel free memory
+(37 MB) held steady from press 122 on, with no crash. The movie had not
+ended by then, so its frames being freed has not been observed. While it
+plays the scene runs at under one frame a second (x86 JPEG decoding).
 
 ---
 
