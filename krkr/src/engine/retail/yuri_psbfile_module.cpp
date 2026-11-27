@@ -11,6 +11,7 @@
 #include <climits>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <limits>
 #include <map>
 #include <string>
@@ -170,25 +171,30 @@ public:
         name.ToLowerCase();
     }
     bool TJS_INTF_METHOD CheckExistentStorage(const ttstr& name) override {
+        std::lock_guard<std::mutex> lock(mutex_);
         return resources_.count(key(name)) != 0;
     }
     tTJSBinaryStream* TJS_INTF_METHOD Open(const ttstr& name,
                                            tjs_uint32 flags) override {
-        const auto found = resources_.find(key(name));
-        if (flags != TJS_BS_READ || found == resources_.end())
-            TVPThrowExceptionMessage(TJS_W("Cannot open PSB resource"));
-        const auto& entry = found->second;
-        auto bytes = std::make_shared<std::vector<std::uint8_t>>(entry.size);
-        if (entry.unpacked) {
-            std::copy_n(entry.unpacked->begin() + entry.offset, entry.size,
-                        bytes->begin());
-        } else {
-            std::unique_ptr<tTJSBinaryStream> stream(
-                TVPCreateStream(entry.storage, TJS_BS_READ));
-            stream->SetPosition(entry.offset);
-            stream->ReadBuffer(bytes->data(), static_cast<tjs_uint>(entry.size));
+        Entry entry;
+        PsbBinary held;
+        {
+            // The asynchronous image loader opens resources on its own thread.
+            std::lock_guard<std::mutex> lock(mutex_);
+            const auto found = resources_.find(key(name));
+            if (flags != TJS_BS_READ || found == resources_.end())
+                TVPThrowExceptionMessage(TJS_W("Cannot open PSB resource"));
+            entry = found->second;
+            held = entry.unpacked;
+            if (!held && entry.storage == recent_storage_) held = recent_;
         }
-        return new Stream(std::move(bytes));
+        if (held) return new Stream(std::move(held), entry.offset, entry.size);
+        auto bytes = std::make_shared<std::vector<std::uint8_t>>(entry.size);
+        std::unique_ptr<tTJSBinaryStream> stream(
+            TVPCreateStream(entry.storage, TJS_BS_READ));
+        stream->SetPosition(entry.offset);
+        stream->ReadBuffer(bytes->data(), static_cast<tjs_uint>(entry.size));
+        return new Stream(std::move(bytes), 0, entry.size);
     }
     void TJS_INTF_METHOD GetListAt(const ttstr&, iTVPStorageLister*) override {}
     void TJS_INTF_METHOD GetLocallyAccessibleName(ttstr& name) override {
@@ -196,9 +202,18 @@ public:
     }
 
     // Replaces the resources of one file, so reloading it does not leak.
-    // Only their location is kept: a UI file embeds megabytes of images.
+    // Only their location is kept: a UI file embeds megabytes of images. The
+    // bytes of the last loaded file that has images are held as well
+    // (`bytes`, null for an MDF file, whose payload `unpacked` holds; up to
+    // recent_limit), since its images are usually opened right after it is
+    // loaded and the memory card reads only about 14 MB/s.
     void set(const ttstr& storage, const std::vector<TjsSink::Resource>& found,
-             PsbBinary unpacked) {
+             PsbBinary unpacked, PsbBinary bytes) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (bytes && !found.empty()) {
+            recent_storage_ = storage;
+            recent_ = bytes->size() <= recent_limit ? std::move(bytes) : nullptr;
+        }
         ttstr domain = TVPExtractStorageName(storage);
         domain.ToLowerCase();
         const ttstr prefix = domain + TJS_W("/");
@@ -215,11 +230,14 @@ public:
     }
 
 private:
+    static constexpr std::size_t recent_limit = 8u * 1024u * 1024u;
+
+    // A resource read in place from the bytes that hold it.
     class Stream final : public tTVPMemoryStream {
     public:
-        explicit Stream(PsbBinary bytes)
-            : tTVPMemoryStream(bytes->data(),
-                               static_cast<tjs_uint>(bytes->size())),
+        Stream(PsbBinary bytes, std::size_t offset, std::size_t size)
+            : tTVPMemoryStream(bytes->data() + offset,
+                               static_cast<tjs_uint>(size)),
               bytes_(std::move(bytes)) {}
     private:
         PsbBinary bytes_;
@@ -242,7 +260,10 @@ private:
         PsbBinary unpacked;
     };
 
+    std::mutex mutex_;
     std::map<ttstr, Entry> resources_;
+    ttstr recent_storage_;
+    PsbBinary recent_;
 };
 
 PsbMedia& psb_media() {
@@ -268,16 +289,17 @@ public:
     void load(const tTJSVariant& source) {
         const std::uint8_t* data = nullptr;
         std::size_t size = 0;
-        std::vector<std::uint8_t> storage;
+        std::shared_ptr<std::vector<std::uint8_t>> storage;
         if (source.Type() == tvtOctet) {
             const auto* octet = source.AsOctetNoAddRef();
             if (!octet) TVPThrowExceptionMessage(TJS_W("Empty PSB octet"));
             data = octet->GetData();
             size = octet->GetLength();
         } else if (source.Type() == tvtString) {
-            storage = read_storage(ttstr(source));
-            data = storage.data();
-            size = storage.size();
+            storage = std::make_shared<std::vector<std::uint8_t>>(
+                read_storage(ttstr(source)));
+            data = storage->data();
+            size = storage->size();
         } else {
             TVPThrowExceptionMessage(TJS_W("PSBFile requires a storage or octet"));
         }
@@ -286,7 +308,7 @@ public:
             auto payload = std::make_shared<std::vector<std::uint8_t>>();
             if (!krkrvita::unpack_mdf(data, size, *payload))
                 TVPThrowExceptionMessage(TJS_W("Cannot decompress PSB"));
-            storage = {};
+            storage.reset();
             data = payload->data();
             size = payload->size();
             unpacked = std::move(payload);
@@ -299,7 +321,8 @@ public:
         }
         root_ = sink.root;
         if (source.Type() == tvtString)
-            psb_media().set(ttstr(source), sink.resources, unpacked);
+            psb_media().set(ttstr(source), sink.resources, unpacked,
+                            std::move(storage));
     }
 
     const tTJSVariant& root() const { return root_; }
