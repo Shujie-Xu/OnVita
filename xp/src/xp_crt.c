@@ -12,10 +12,10 @@
 
 #define RET(x) ((uint32_t)(x))
 #define S(i) ((const char*)P(i))
-FN(c_malloc) { return GUEST(malloc(A(0))); }
-FN(c_calloc) { return GUEST(calloc(A(0), A(1))); }
-FN(c_realloc) { return GUEST(realloc(P(0), A(1))); }
-FN(c_free) { free(P(0)); return 0; }
+FN(c_malloc) { return GUEST(xp_mem_alloc(A(0))); }
+FN(c_calloc) { return GUEST(xp_mem_calloc(A(0), A(1))); }
+FN(c_realloc) { return GUEST(xp_mem_realloc(P(0), A(1))); }
+FN(c_free) { xp_mem_free(P(0)); return 0; }
 FN(c_memcpy) { return GUEST(memcpy(P(0), P(1), A(2))); }
 FN(c_memmove) { return GUEST(memmove(P(0), P(1), A(2))); }
 FN(c_memset) { return GUEST(memset(P(0), A(1), A(2))); }

@@ -3,6 +3,10 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __vita__
+#include <malloc.h>
+#include <psp2/kernel/sysmem.h>
+#endif
 #ifdef __linux__
 #undef mprotect
 #include <sys/mman.h>
@@ -18,6 +22,78 @@ struct heap { heap* next; block* blocks; uint32_t limit, used; };
 enum { PROCESS_HEAP = 0x80, ZERO_MEMORY = 8, IN_PLACE_ONLY = 16 };
 static heap process_heap, *heaps = &process_heap;
 static pthread_mutex_t memory_lock = PTHREAD_MUTEX_INITIALIZER;
+
+#ifdef __vita__
+// The Vita's newlib heap is one fixed block shared with the engine
+// (krkr/include/krkrvita/vita_memory_budget.hpp). A plug-in's large buffers,
+// such as an x86 movie decoder's 1920x1088 frames, get memblocks of their own
+// while the kernel keeps the engine's 32 MiB reserve, as large engine bitmaps
+// do; past that they fall back to the heap.
+enum { LARGE_BYTES = 1 << 20, LARGE_PAGE = 4096, LARGE_RESERVE = 32 << 20 };
+typedef struct { uint32_t magic; SceUID uid; size_t size; uint32_t unused[5]; } large_block;
+_Static_assert(sizeof(large_block) == 32, "large block header");
+#define LARGE_MAGIC 0x4c425058u
+
+static void* large_alloc(size_t size) {
+    if (size > SIZE_MAX - sizeof(large_block) - LARGE_PAGE) return NULL;
+    size_t mapped = (size + sizeof(large_block) + LARGE_PAGE - 1) & ~(size_t)(LARGE_PAGE - 1);
+    SceKernelFreeMemorySizeInfo info = {.size = sizeof info};
+    if (sceKernelGetFreeMemorySize(&info) < 0 || (size_t)info.size_user < mapped + LARGE_RESERVE) return NULL;
+    SceUID uid = sceKernelAllocMemBlock("xp large", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW, mapped, NULL);
+    void* base = NULL;
+    if (uid < 0) return NULL;
+    if (sceKernelGetMemBlockBase(uid, &base) < 0) { sceKernelFreeMemBlock(uid); return NULL; }
+    large_block* b = base;
+    *b = (large_block){.magic = LARGE_MAGIC, .uid = uid, .size = size};
+    return b + 1;
+}
+
+// A payload sits 32 bytes into its block's first page; the magic and the
+// kernel's own base for the UID rule out a heap pointer that happens to match.
+static large_block* large_of(void* p) {
+    if (((uintptr_t)p & (LARGE_PAGE - 1)) != sizeof(large_block)) return NULL;
+    large_block* b = (large_block*)p - 1;
+    void* base = NULL;
+    if (b->magic != LARGE_MAGIC || sceKernelGetMemBlockBase(b->uid, &base) < 0 || base != b) return NULL;
+    return b;
+}
+
+void* xp_mem_alloc(size_t size) {
+    void* p = size >= LARGE_BYTES ? large_alloc(size) : NULL;
+    return p ? p : malloc(size);
+}
+
+void xp_mem_free(void* p) {
+    large_block* b = large_of(p);
+    if (!b) { free(p); return; }
+    b->magic = 0;
+    sceKernelFreeMemBlock(b->uid);
+}
+
+void* xp_mem_realloc(void* p, size_t size) {
+    large_block* b = large_of(p);
+    if (!b && size < LARGE_BYTES) return realloc(p, size);
+    if (!p) return xp_mem_alloc(size);
+    if (b && size >= LARGE_BYTES && size <= b->size) return p;
+    void* moved = xp_mem_alloc(size);
+    if (!moved) return NULL;
+    size_t old = b ? b->size : malloc_usable_size(p);
+    memcpy(moved, p, old < size ? old : size);
+    xp_mem_free(p);
+    return moved;
+}
+#else
+void* xp_mem_alloc(size_t size) { return malloc(size); }
+void xp_mem_free(void* p) { free(p); }
+void* xp_mem_realloc(void* p, size_t size) { return realloc(p, size); }
+#endif
+
+void* xp_mem_calloc(size_t count, size_t size) {
+    if (size && count > SIZE_MAX / size) return NULL;
+    void* p = xp_mem_alloc(count * size);
+    if (p) memset(p, 0, count * size);
+    return p;
+}
 
 uint32_t xp_heap_process(void) { return PROCESS_HEAP; }
 
@@ -47,7 +123,7 @@ static uint32_t heap_alloc(uint32_t id, uint32_t flags, uint32_t size) {
     block* b = NULL;
     if (h && size <= UINT32_MAX - sizeof *b && size <= UINT32_MAX - h->used &&
         (!h->limit || size <= h->limit - h->used)) {
-        b = malloc(sizeof *b + (size ? size : 1));
+        b = xp_mem_alloc(sizeof *b + (size ? size : 1));
         if (b) {
             b->owner = h;
             b->size = size;
@@ -99,7 +175,7 @@ static uint32_t heap_free(uint32_t id, void* ptr) {
     unlink_block(h, b);
     h->used -= b->size;
     pthread_mutex_unlock(&memory_lock);
-    free(b);
+    xp_mem_free(b);
     return 1;
 }
 
@@ -126,7 +202,7 @@ FN(HeapReAlloc) {
         if (size <= UINT32_MAX - sizeof *b && size <= UINT32_MAX - used &&
             (!h->limit || size <= h->limit - used) && (!(A(1) & IN_PLACE_ONLY) || size <= old)) {
             unlink_block(h, b);
-            block* grown = (A(1) & IN_PLACE_ONLY) ? b : realloc(b, sizeof *b + (size ? size : 1));
+            block* grown = (A(1) & IN_PLACE_ONLY) ? b : xp_mem_realloc(b, sizeof *b + (size ? size : 1));
             link_block(h, grown ? grown : b);
             if (grown) {
                 grown->size = size;
@@ -160,7 +236,7 @@ FN(HeapDestroy) {
     if (h == &process_heap) { pthread_mutex_unlock(&memory_lock); return xp_error(WIN_INVALID_HANDLE, 0); }
     *list = h->next;
     pthread_mutex_unlock(&memory_lock);
-    for (block* b = h->blocks; b;) { block* next = b->next; free(b); b = next; }
+    for (block* b = h->blocks; b;) { block* next = b->next; xp_mem_free(b); b = next; }
     free(h);
     return 1;
 }
