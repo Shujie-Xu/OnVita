@@ -5,8 +5,10 @@
 #include "MsgIntf.h"
 #include "RenderManager.h"
 #include "StorageIntf.h"
+#include "ThreadImpl.h"
 #include "krkrvita/ajpm.hpp"
 #include "krkrvita/image_scale.hpp"
+#include "krkrvita/vita_thread_policy.hpp"
 #include "ncbind/ncbind.hpp"
 
 #include <array>
@@ -95,10 +97,21 @@ public:
         changed_.notify_all();
     }
 
-    // Shows `position` next; frames decoded for other positions are dropped.
-    void seek(std::uint64_t position) {
+    // Shows `frame` next. Scripts seek forward whenever playback falls a frame
+    // behind, so frames already being decoded up to it are kept.
+    void seek(std::size_t frame) {
         std::lock_guard<std::mutex> lock(mutex_);
-        restart(position);
+        const std::uint64_t count = movie_.frame_count();
+        const std::uint64_t target = shown_ + (frame + count - shown_ % count) % count;
+        if (target >= claimed_ || (!loop_ && target >= count)) {
+            restart(frame);
+            return;
+        }
+        for (; shown_ < target; ++shown_) {
+            auto& slot = slots_[shown_ % slots_.size()];
+            if (slot.state != Slot::Busy) slot.state = Slot::Empty;
+        }
+        changed_.notify_all();
     }
 
     // Waits for the frame at the current position and hands it to `use`,
@@ -110,8 +123,8 @@ public:
         for (;;) {
             auto& slot = slots_[shown_ % slots_.size()];
             changed_.wait(lock, [&] {
-                return slot.state == Slot::Failed ||
-                       (slot.state == Slot::Ready && slot.position == shown_);
+                return (slot.state == Slot::Ready || slot.state == Slot::Failed) &&
+                       slot.position == shown_;
             });
             if (slot.state == Slot::Failed) {
                 const std::string error = slot.error;
@@ -150,6 +163,14 @@ private:
     }
 
     void work() {
+        krkrvita::apply_vita_background_worker_policy();
+        run();
+        // What engine threads do on exit: per-thread state such as the XP3
+        // filter's script engine goes back to the engine for reuse.
+        TVPOnThreadExited();
+    }
+
+    void run() {
         std::unique_lock<std::mutex> lock(mutex_);
         for (;;) {
             changed_.wait(lock, [&] {
@@ -170,7 +191,7 @@ private:
             const bool decoded = decode(position % movie_.frame_count(), slot.picture, error);
 
             lock.lock();
-            if (generation != generation_) {
+            if (generation != generation_ || position < shown_) {
                 slot.state = Slot::Empty;
             } else if (decoded) {
                 slot.state = Slot::Ready;
@@ -306,7 +327,7 @@ public:
     }
     void setFrame(tjs_int frame) {
         if (decoder_ && frame >= 0 && frame < getNumOfFrame())
-            decoder_->seek(static_cast<std::uint64_t>(frame));
+            decoder_->seek(static_cast<std::size_t>(frame));
     }
     tjs_int getNumOfFrame() const {
         return decoder_ ? static_cast<tjs_int>(decoder_->movie().frame_count()) : 0;

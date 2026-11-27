@@ -59,6 +59,14 @@ void apply_vita_render_worker_policy(int task_index) {
     apply_policy("render-worker", kVitaRenderWorkerPolicies[task_index - 1]);
 }
 
+void apply_vita_background_worker_policy() {
+    const int result = sceKernelChangeThreadPriority(sceKernelGetThreadId(),
+                                                     kVitaBackgroundWorkerPriority);
+    if (result < 0)
+        throw std::runtime_error("Cannot set Vita background-worker priority (" +
+                                 std::to_string(result) + ")");
+}
+
 } // namespace krkrvita
 
 // VitaSDK's pthread-embedded implements its cancellable wait (sem_wait and
