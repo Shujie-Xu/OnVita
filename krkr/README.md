@@ -550,6 +550,30 @@ script's 1.2x zoom of the movie layer (a bilinear stretch) about 40 ms,
 down from 69 ms with the NEON path added to the software renderer's
 bilinear resize (output identical to the scalar loop on the Mac).
 
+On the PSV, reading memory with ARM loads is slow (startup benchmark, 2 MiB,
+one thread: about 107 MB/s with or without prefetch), NEON loads with
+prefetch reach about 290 MB/s, and three threads about 540 MB/s together.
+Writes run at about 460 MB/s. In this scene the four full-screen layers are
+almost entirely runs of fully transparent or fully opaque pixels: one is
+transparent everywhere, one opaque everywhere, one about 95% transparent.
+The NEON `AlphaBlend` and `AlphaBlend_d` now test 32 source pixels at a time
+(`src/engine/vita/uniform_blend.inc`): a transparent run leaves the
+destination untouched, an opaque one overwrites it unread, and other runs
+take Yuri's loop (results byte-identical to it on random data, all
+alignments, lengths 0-299). The bilinear resize keeps each source row's
+horizontal pass for the next output row. Per frame in the movie scene: the
+four blends 55 → 28 ms, the zoom about 40 → 30 ms, the dialog box's blends
+unchanged. Over 160 presses (two runs), render time per frame in the movie
+123 → 86 ms and 3.3 → 3.9 frames per second; the frames now mostly wait for
+the movie decoder.
+
+The read-ahead could freeze the screen: after a forward seek every slot
+could hold a frame too far behind to show, so no worker could take the frame
+being waited for. Slots are now freed as soon as they fall behind. Before,
+every 160-press run froze in the stealth scene (at about press 150, and
+about 125 with the faster compositing); both runs after the fix played the
+whole scene.
+
 ---
 
 # Kirikiri Vita

@@ -384,6 +384,8 @@ struct ResizeTaskWorkspace {
     int area_next_slot = 0;
     std::vector<int> cubic_rows;
     std::array<int, 4> cubic_source_rows{{-1, -1, -1, -1}};
+    std::vector<std::int16_t> linear_rows;
+    std::array<int, 2> linear_source_rows{{-1, -1}};
 };
 
 inline void prepareResizeTaskWorkspace(const Mat& source, Size size,
@@ -398,6 +400,9 @@ inline void prepareResizeTaskWorkspace(const Mat& source, Size size,
     } else if (interpolation == INTER_CUBIC) {
         workspace.cubic_rows.resize(row_elements * 4);
     }
+    if (channels == 4 &&
+        (interpolation == INTER_LINEAR || interpolation == INTER_AREA))
+        workspace.linear_rows.resize(row_elements * 2);
 }
 
 inline void append_area_contributions(
@@ -789,42 +794,61 @@ inline void resizeRows(const Mat& source, Mat& destination, Size size,
 
     if (interpolation == INTER_LINEAR || interpolation == INTER_AREA) {
 #if defined(__ARM_NEON)
-        // The same fixed-point arithmetic as the loop below, one 4-channel
-        // pixel per step.
-        if (channels == 4) {
-            for (int y = row_begin; y < row_end; ++y) {
-                const int source_y = workspace.y_offsets[y];
-                const int32x4_t beta0 = vdupq_n_s32(workspace.y_coefficients[y * 2]);
-                const int32x4_t beta1 = vdupq_n_s32(workspace.y_coefficients[y * 2 + 1]);
-                const auto* input0 = source.ptr(std::clamp(source_y, 0, source.rows - 1));
-                const auto* input1 = source.ptr(std::clamp(source_y + 1, 0, source.rows - 1));
-                auto* output = destination.ptr(y);
-                // Pixels go between memory and NEON registers directly: on
-                // the Vita's Cortex-A9 a move from NEON to ARM registers stalls.
-                const auto pair = [](const std::uint8_t* row, int x0, int x1) {
-                    uint32x2_t pixels = vdup_n_u32(0);
-                    pixels = vld1_lane_u32(reinterpret_cast<const std::uint32_t*>(row) + x0, pixels, 0);
-                    pixels = vld1_lane_u32(reinterpret_cast<const std::uint32_t*>(row) + x1, pixels, 1);
-                    return vreinterpretq_s16_u16(vmovl_u8(vreinterpret_u8_u32(pixels)));
-                };
+        // The same fixed-point arithmetic as the loop below. A source row's
+        // horizontal pass (already >> 4, which fits 16 bits) is kept for the
+        // next output row: when enlarging, consecutive output rows share
+        // source rows. Rows y and y + 1 land in different slots.
+        if (channels == 4 && task_workspace.linear_rows.size() >=
+                                 static_cast<std::size_t>(size.width) * 8) {
+            auto& cached = task_workspace.linear_source_rows;
+            cached = {{-1, -1}};
+            // Pixels go between memory and NEON registers directly: on
+            // the Vita's Cortex-A9 a move from NEON to ARM registers stalls.
+            const auto horizontal = [&](int source_y) {
+                source_y = std::clamp(source_y, 0, source.rows - 1);
+                std::int16_t* row = task_workspace.linear_rows.data() +
+                    static_cast<std::size_t>(source_y & 1) * size.width * 4;
+                if (cached[source_y & 1] == source_y) return row;
+                cached[source_y & 1] = source_y;
+                const auto* input = reinterpret_cast<const std::uint32_t*>(source.ptr(source_y));
                 for (int x = 0; x < size.width; ++x) {
                     const int source_x = workspace.x_offsets[x];
-                    const int source_x1 = std::min(source_x + 1, source.cols - 1);
-                    const std::int16_t alpha0 = workspace.x_coefficients[x * 2];
-                    const std::int16_t alpha1 = workspace.x_coefficients[x * 2 + 1];
-                    const int16x8_t top = pair(input0, source_x, source_x1);
-                    const int16x8_t bottom = pair(input1, source_x, source_x1);
-                    const int32x4_t horizontal0 = vmlal_n_s16(
-                        vmull_n_s16(vget_low_s16(top), alpha0), vget_high_s16(top), alpha1);
-                    const int32x4_t horizontal1 = vmlal_n_s16(
-                        vmull_n_s16(vget_low_s16(bottom), alpha0), vget_high_s16(bottom), alpha1);
-                    const int32x4_t sum = vaddq_s32(
-                        vshrq_n_s32(vmulq_s32(beta0, vshrq_n_s32(horizontal0, 4)), 16),
-                        vshrq_n_s32(vmulq_s32(beta1, vshrq_n_s32(horizontal1, 4)), 16));
-                    const uint16x4_t value = vqmovun_s32(vshrq_n_s32(vaddq_s32(sum, vdupq_n_s32(2)), 2));
-                    const uint8x8_t bytes = vqmovn_u16(vcombine_u16(value, value));
+                    uint32x2_t pixels = vdup_n_u32(0);
+                    pixels = vld1_lane_u32(input + source_x, pixels, 0);
+                    pixels = vld1_lane_u32(input + std::min(source_x + 1, source.cols - 1), pixels, 1);
+                    const int16x8_t pair = vreinterpretq_s16_u16(vmovl_u8(vreinterpret_u8_u32(pixels)));
+                    const int32x4_t sum = vmlal_n_s16(
+                        vmull_n_s16(vget_low_s16(pair), workspace.x_coefficients[x * 2]),
+                        vget_high_s16(pair), workspace.x_coefficients[x * 2 + 1]);
+                    vst1_s16(row + x * 4, vshrn_n_s32(sum, 4));
+                }
+                return row;
+            };
+            const auto vertical = [](int16x4_t top, int16x4_t bottom, std::int16_t beta0,
+                                     std::int16_t beta1) {
+                const int32x4_t sum = vaddq_s32(vshrq_n_s32(vmull_n_s16(top, beta0), 16),
+                                                vshrq_n_s32(vmull_n_s16(bottom, beta1), 16));
+                return vqmovun_s32(vshrq_n_s32(vaddq_s32(sum, vdupq_n_s32(2)), 2));
+            };
+            for (int y = row_begin; y < row_end; ++y) {
+                const int source_y = workspace.y_offsets[y];
+                const std::int16_t beta0 = workspace.y_coefficients[y * 2];
+                const std::int16_t beta1 = workspace.y_coefficients[y * 2 + 1];
+                const std::int16_t* top = horizontal(source_y);
+                const std::int16_t* bottom = horizontal(source_y + 1);
+                auto* output = destination.ptr(y);
+                int x = 0;
+                for (; x + 2 <= size.width; x += 2) {
+                    const int16x8_t t = vld1q_s16(top + x * 4), b = vld1q_s16(bottom + x * 4);
+                    vst1_u8(output + x * 4, vqmovn_u16(vcombine_u16(
+                        vertical(vget_low_s16(t), vget_low_s16(b), beta0, beta1),
+                        vertical(vget_high_s16(t), vget_high_s16(b), beta0, beta1))));
+                }
+                if (x < size.width) {
+                    const uint16x4_t value = vertical(vld1_s16(top + x * 4),
+                                                      vld1_s16(bottom + x * 4), beta0, beta1);
                     vst1_lane_u32(reinterpret_cast<std::uint32_t*>(output) + x,
-                                  vreinterpret_u32_u8(bytes), 0);
+                                  vreinterpret_u32_u8(vqmovn_u16(vcombine_u16(value, value))), 0);
                 }
             }
             return;
