@@ -134,8 +134,16 @@ public:
                 std::max(done_, target_ + 1 > step_ ? target_ + 1 - step_ : 0);
             bool coming = next_ >= lowest && next_ <= target_;
             for (auto& candidate : slots_) {
-                if (candidate.state == Slot::Empty || candidate.generation != generation_ ||
-                    candidate.position < lowest || candidate.position > target_)
+                if (candidate.state == Slot::Empty || candidate.generation != generation_)
+                    continue;
+                if (candidate.position < lowest && candidate.state != Slot::Busy) {
+                    // Too far behind to be shown. Holding it could leave no
+                    // slot for the frame on its way, and this would wait forever.
+                    candidate.state = Slot::Empty;
+                    changed_.notify_all();
+                    continue;
+                }
+                if (candidate.position < lowest || candidate.position > target_)
                     continue;
                 if (candidate.state == Slot::Busy)
                     coming = true;
