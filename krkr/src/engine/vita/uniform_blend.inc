@@ -10,6 +10,11 @@
 // test costs one NEON-to-ARM move per run, since each move stalls the A9.
 template <typename CFunc, typename OPFunc>
 static void do_blend_uniform(CFunc c_func, OPFunc branch, tjs_uint32 *dest, const tjs_uint32 *src, tjs_int len) {
+	// It reads further ahead than do_blend, so a shifted self-blend would differ.
+	if (dest != src && dest < src + len && src < dest + len) {
+		do_blend(c_func, branch, dest, src, len);
+		return;
+	}
 	tjs_uint32 *const end = dest + len;
 	tjs_int pre = ((-(((tjs_int)(intptr_t)dest) & 7)) & 7) / sizeof(*dest);
 	if (pre > len) pre = len;
