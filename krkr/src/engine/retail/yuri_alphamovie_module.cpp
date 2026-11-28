@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <cstring>
@@ -66,13 +67,15 @@ unsigned decode_shift(const krkrvita::AjpmFrame& frame) {
 // Reads and decodes frames ahead of the one being shown. Positions count up
 // without wrapping; position p shows frame p % frame_count.
 //
-// Scripts play a movie by time: each update they show the next frame and,
-// when that took longer than a frame, seek ahead to the frame the time calls
-// for. So the frames decoded ahead are spaced to match the scripts' last
-// step, and when a step skips frames, the newest ready frame less than a
-// spacing behind is shown rather than waiting for a decode of the exact one.
-// Playback that keeps up steps one frame at a time and gets exactly the
-// frames it asks for.
+// Scripts play a movie by time: once per frame time they show the next frame
+// and, when frames were skipped, seek to the frame the time calls for. When
+// decoding is slower than that, waiting for each frame asked for would hold
+// up the game and throw away the decodes still running. Instead each decode
+// aims at the position the movie will have reached by the time it is done,
+// each show takes the newest frame ready up to the current position, and when
+// none is ready yet the last frame stays up. Only the first frame after
+// opening or a seek back is waited for. Playback that keeps up gets exactly
+// the frames it asks for.
 class Decoder {
 public:
     Decoder(std::unique_ptr<tTJSBinaryStream> stream, krkrvita::AjpmMovie movie, bool loop)
@@ -113,7 +116,6 @@ public:
         if (!loop_ && target >= count) {
             // Back to an earlier frame of a movie that does not loop.
             target_ = done_ = frame;
-            step_ = 1;
             restart();
         } else {
             target_ = target;
@@ -121,24 +123,30 @@ public:
         changed_.notify_all();
     }
 
-    // Hands the frame for the current position to `use`, then moves on to the
-    // next position. A frame decoded for a bitmap scale that has changed since
-    // is decoded again.
+    // Hands the newest frame ready between the last one shown and the
+    // current position to `use` and returns true, or returns false when none
+    // is ready, leaving the last one up. Either way the position moves on. A
+    // frame decoded for a bitmap scale that has changed since is decoded again.
     template <typename Use>
-    void show(Use&& use) {
+    bool show(Use&& use) {
         std::unique_lock<std::mutex> lock(mutex_);
         Slot* slot = nullptr;
         for (;;) {
             slot = nullptr;
+            // The last frame of a movie that does not loop is waited for, as
+            // the movie stays on it.
+            const bool last = !loop_ && target_ + 1 >= movie_.frame_count();
+            // Frames well over a decode behind are too old to show.
+            const std::uint64_t behind = 2 * lead() + 2;
             const std::uint64_t lowest =
-                std::max(done_, target_ + 1 > step_ ? target_ + 1 - step_ : 0);
-            bool coming = next_ >= lowest && next_ <= target_;
+                last ? target_ : std::max(done_, target_ > behind ? target_ - behind : 0);
+            bool coming = false;
             for (auto& candidate : slots_) {
                 if (candidate.state == Slot::Empty || candidate.generation != generation_)
                     continue;
                 if (candidate.position < lowest && candidate.state != Slot::Busy) {
                     // Too far behind to be shown. Holding it could leave no
-                    // slot for the frame on its way, and this would wait forever.
+                    // slot for a frame being waited for.
                     candidate.state = Slot::Empty;
                     changed_.notify_all();
                     continue;
@@ -160,31 +168,33 @@ public:
                 if (slot->picture.shift == decode_shift(slot->picture.frame))
                     break;
                 slot->state = Slot::Empty;
-                coming = false;
+                changed_.notify_all();
+                continue;
             }
-            if (!coming) {
-                // Nothing on its way: decode exactly the frame asked for.
-                done_ = target_;
-                restart();
+            if (shown_any_ && !last) {
+                ++target_;
+                return false;
             }
+            // Nothing on its way: decode exactly the frame asked for.
+            if (!coming) restart();
             changed_.wait(lock);
         }
         // Workers only reuse a slot once it is emptied here.
         lock.unlock();
         use(slot->picture);
         lock.lock();
-        // Two thirds of the last step, so that a step up to a third shorter
-        // still finds a frame it can show.
-        if (shown_any_) step_ = std::max<std::uint64_t>(1, (target_ - shown_target_) * 2 / 3);
         shown_any_ = true;
-        shown_target_ = target_;
-        done_ = ++target_;
+        done_ = slot->position + 1;
+        ++target_;
         for (auto& stale : slots_)
             if (stale.state != Slot::Busy && stale.position < done_) stale.state = Slot::Empty;
         changed_.notify_all();
+        return true;
     }
 
 private:
+    using Clock = std::chrono::steady_clock;
+
     struct Slot {
         enum State { Empty, Busy, Ready, Failed } state = Empty;
         std::uint64_t position = 0;
@@ -193,10 +203,17 @@ private:
         std::string error;
     };
 
-    // Starts decoding again from the current position.
+    // How far the position moves while one frame is read and decoded.
+    std::uint64_t lead() const {
+        return static_cast<std::uint64_t>(decode_us_ * movie_.frames_per_second() / 1e6);
+    }
+
+    // Starts decoding again from the current position, and waits for its frame.
     void restart() {
         ++generation_;
         next_ = target_;
+        exact_ = true;
+        shown_any_ = false;
         for (auto& slot : slots_)
             if (slot.state != Slot::Busy) slot.state = Slot::Empty;
         changed_.notify_all();
@@ -210,9 +227,18 @@ private:
         TVPOnThreadExited();
     }
 
+    // The position to decode next: after the last one claimed, and no earlier
+    // than where the movie will be when it is done, though not past the last
+    // frame of a movie that does not loop.
+    std::uint64_t claim_position() const {
+        if (exact_) return next_;
+        std::uint64_t position = std::max(next_, target_ + lead());
+        if (!loop_) position = std::min(position, std::max<std::uint64_t>(next_, movie_.frame_count() - 1));
+        return position;
+    }
+
     Slot* claimable() {
-        if (!loop_ && next_ >= movie_.frame_count()) return nullptr;
-        if (next_ >= target_ + step_ * slots_.size()) return nullptr;
+        if (!loop_ && claim_position() >= movie_.frame_count()) return nullptr;
         for (auto& slot : slots_)
             if (slot.state == Slot::Empty) return &slot;
         return nullptr;
@@ -224,17 +250,21 @@ private:
             Slot* slot = nullptr;
             changed_.wait(lock, [&] { return stopping_ || (slot = claimable()); });
             if (stopping_) return;
-            const std::uint64_t position = next_;
-            next_ += step_;
+            const std::uint64_t position = claim_position();
+            next_ = position + 1;
+            exact_ = false;
             slot->state = Slot::Busy;
             slot->position = position;
             slot->generation = generation_;
             lock.unlock();
 
             std::string error;
+            const auto started = Clock::now();
             const bool decoded = decode(position % movie_.frame_count(), slot->picture, error);
+            const double us = std::chrono::duration<double, std::micro>(Clock::now() - started).count();
 
             lock.lock();
+            decode_us_ += (us - decode_us_) / 4;
             if (slot->generation != generation_ || position < done_) {
                 slot->state = Slot::Empty;
             } else if (decoded) {
@@ -280,10 +310,11 @@ private:
     bool stopping_ = false;
     unsigned generation_ = 0;
     // target_ is the position to show next; positions before done_ are past.
-    // Workers decode next_, then every step_ positions on.
-    std::uint64_t target_ = 0, done_ = 0, shown_target_ = 0;
-    std::uint64_t next_ = 0, step_ = 1;
-    bool shown_any_ = false;
+    // Workers decode next_ or later; exact_ holds them to it.
+    std::uint64_t target_ = 0, done_ = 0, next_ = 0;
+    bool exact_ = true, shown_any_ = false;
+    // How long reading and decoding a frame takes, averaged.
+    double decode_us_ = 0;
     std::array<Slot, 5> slots_;
     std::array<std::thread, 3> workers_;
 };
@@ -325,6 +356,7 @@ public:
 
     void open(ttstr name) {
         decoder_.reset();
+        shown_ = -1;
         const ttstr path = TVPSearchPlacedPath(name);
         std::unique_ptr<tTJSBinaryStream> stream(TVPCreateStream(path, TJS_BS_READ));
         auto* source = stream.get();
@@ -346,7 +378,8 @@ public:
     void stop() { playing_ = false; }
 
     // Shows the next frame in `layer` and returns its number, or -1 when
-    // nothing is playing.
+    // nothing is playing. While the next frame is not decoded yet, the last
+    // one stays and its number is returned again.
     static tjs_error TJS_INTF_METHOD showNextImage(tTJSVariant* result, tjs_int count,
                                                     tTJSVariant** args, NativeAlphaMovie* self) {
         if (count < 1) return TJS_E_BADPARAMCOUNT;
@@ -362,8 +395,9 @@ public:
         if (self->playing_ && decoder && !decoder->ended()) {
             decoder->show([&](const Picture& picture) {
                 present(*layer, picture);
-                shown = static_cast<tjs_int>(picture.frame.index);
+                self->shown_ = static_cast<tjs_int>(picture.frame.index);
             });
+            shown = self->shown_;
         }
         if (result) *result = shown;
         return TJS_S_OK;
@@ -394,6 +428,7 @@ public:
 
 private:
     std::unique_ptr<Decoder> decoder_;
+    tjs_int shown_ = -1;
     bool loop_ = false;
     bool playing_ = false;
 };
