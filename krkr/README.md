@@ -563,9 +563,16 @@ take Yuri's loop (results byte-identical to it on random data, all
 alignments, lengths 0-299). The bilinear resize keeps each source row's
 horizontal pass for the next output row. Per frame in the movie scene: the
 four blends 55 → 28 ms, the zoom about 40 → 30 ms, the dialog box's blends
-unchanged. Over 160 presses, median render time per frame in the movie
-121 → 85 ms and 3.3 → 3.8 frames per second; the frames now mostly wait for
+unchanged. Over 160 presses (two runs), render time per frame in the movie
+123 → 86 ms and 3.3 → 3.9 frames per second; the frames now mostly wait for
 the movie decoder.
+
+The read-ahead could freeze the screen: after a forward seek every slot
+could hold a frame too far behind to show, so no worker could take the frame
+being waited for. Slots are now freed as soon as they fall behind. Before,
+every 160-press run froze in the stealth scene (at about press 150, and
+about 125 with the faster compositing); both runs after the fix played the
+whole scene.
 
 ---
 
