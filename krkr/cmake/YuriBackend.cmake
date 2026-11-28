@@ -4765,6 +4765,14 @@ void TJS_INTF_METHOD tTVPBasicDrawDevice::SetDestRectangle(const tTVPRect & rect
     krkrvita_require_replace(yuri_tvpgl_arm_patched
         "uint8x8x4_t s1 = vld4_u8((uint8_t *)__builtin_assume_aligned(src1, 8));"
         "${yuri_neon_prefetch_src2}uint8x8x4_t s1 = vld4_u8((uint8_t *)__builtin_assume_aligned(src1, 8));")
+    # Full-screen layers are mostly fully transparent or fully opaque; those
+    # blocks skip the destination read (see src/engine/vita/uniform_blend.inc).
+    krkrvita_require_replace(yuri_tvpgl_arm_patched
+        "static void TVPAlphaBlend_NEON(tjs_uint32 *dest, const tjs_uint32 *src, tjs_int len) {\n\tdo_blend(TVPAlphaBlend_HDA_c, do_AlphaBlend_branch, dest, src, len);"
+        "#include \"${CMAKE_CURRENT_SOURCE_DIR}/src/engine/vita/uniform_blend.inc\"\nstatic void TVPAlphaBlend_NEON(tjs_uint32 *dest, const tjs_uint32 *src, tjs_int len) {\n\tdo_blend_uniform(TVPAlphaBlend_HDA_c, do_AlphaBlend_branch, dest, src, len);")
+    krkrvita_require_replace(yuri_tvpgl_arm_patched
+        "do_blend(TVPAlphaBlend_d_c, do_AlphaBlend_d_branch, dest, src, len);"
+        "do_blend_uniform(TVPAlphaBlend_d_c, do_AlphaBlend_d_branch, dest, src, len);")
     file(CONFIGURE
         OUTPUT "${yuri_generated_dir}/tvpgl_arm.cpp"
         CONTENT "${yuri_tvpgl_arm_patched}"
