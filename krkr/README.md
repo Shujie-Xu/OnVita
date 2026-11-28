@@ -574,6 +574,25 @@ every 160-press run froze in the stealth scene (at about press 150, and
 about 125 with the faster compositing); both runs after the fix played the
 whole scene.
 
+The decoder then decoded about three frames for each one shown (PSV, 82 s
+of the scene: 734 decodes, 244 shows, 266 thrown away unfinished). A frame
+takes a worker about 345 ms: about 27 ms waiting for the file, 80 ms
+reading it (the XP3 filter about 5 ms of that), 238 ms decoding. The
+script's `flipUpdate` shows the next frame once per frame time and then
+seeks if frames were skipped. Whenever the frame asked for was not on its
+way, all decodes in flight were thrown away and the game waited a whole
+decode for it, about every third frame. Now each decode aims at where the
+movie will be when it is done (the averaged decode time at the movie's
+frame rate). A show takes the newest ready frame since the last one shown,
+and when none is ready the last frame stays and its number is returned
+again (the script skips `flipAssign` only for a negative result). Only the
+first frame after opening or a seek back, and the last frame of a movie
+that does not loop, are waited for. A Mac model of the scheduling with the
+measured timings (scratch, not kept) went from 2.9 to 7.2 movie frames a
+second at 1.1 decodes per new frame, and still played every frame when the
+decoder keeps up. On the PSV, over the presses of the movie scene in two
+160-press runs each: 3.27/3.30 → 6.13/5.82 frames presented per second.
+
 ---
 
 # Kirikiri Vita
